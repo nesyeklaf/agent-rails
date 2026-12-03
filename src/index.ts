@@ -1,0 +1,320 @@
+import { randomBytes } from "node:crypto";
+import type { AskStation, Rail, RunStation, SpawnStation } from "./define.ts";
+import { preflight } from "./define.ts";
+import { expandArgv, sandboxed, sandboxMode } from "./exec.ts";
+import { ENTRY, type JournalRecord, type JourneyState, journeys, latestOpen } from "./journal.ts";
+import { Aborted, type AskAnswer, type AskQuestion, createJourney, type Executors, Paused, type StationInfo } from "./journey.ts";
+import { type SkillRef, stationPrompt } from "./prompt.ts";
+import { findRail, listRails } from "./registry.ts";
+import { check, coerce, parseAnswer } from "./schema.ts";
+import { type Ctx, installSession, type Pi } from "./session.ts";
+import { runChild } from "./spawn.ts";
+
+type Active = { id: string; rail: Rail; abort: AbortController; station?: string; boarded: boolean };
+
+const PASS = "Pass it to the next station";
+const PAUSE = "Pause the journey and send it normally";
+const STOP = "Abort the journey";
+
+export default function rails(pi: Pi) {
+	let active: Active | undefined;
+	let latest: Ctx | undefined;
+	let pendingBoard: { rail: Rail; input: unknown } | undefined;
+	let held: string[] = [];
+	let note = "";
+	const skills = new Map<string, SkillRef>();
+
+	const session = installSession(pi, () => Boolean(active));
+	const remember = (ctx: Ctx | undefined) => {
+		if (ctx) latest = ctx;
+	};
+	const learnSkills = (list: { name: string; filePath: string; baseDir: string }[] | undefined) => {
+		for (const skill of list ?? []) skills.set(skill.name, { name: skill.name, filePath: skill.filePath, baseDir: skill.baseDir });
+	};
+
+	pi.on("session_start", (_event, ctx) => {
+		remember(ctx);
+		const open = latestOpen(ctx.sessionManager.getBranch());
+		if (open && ctx.hasUI) ctx.ui.notify(`Rail ${open.start.rail}: journey ${open.start.journey} is unfinished. /rail resume continues it.`, "info");
+	});
+	pi.on("before_agent_start", (event: { systemPromptOptions?: { skills?: SkillRef[] } }, ctx) => {
+		remember(ctx);
+		learnSkills(event.systemPromptOptions?.skills);
+	});
+	pi.on("agent_settled", (_event, ctx) => {
+		remember(ctx);
+		if (!pendingBoard || active) return;
+		const board = pendingBoard;
+		pendingBoard = undefined;
+		setTimeout(() => void begin(ctx, board.rail, board.input, { boarded: true }), 0);
+	});
+	pi.on("input", (event: { text: string; source?: string }, ctx) => {
+		remember(ctx);
+		if (!active || event.source === "extension") return { action: "continue" };
+		held.push(event.text);
+		if (ctx.hasUI) ctx.ui.notify(`Rail ${active.rail.name} is driving this session. Your message waits for the next station boundary.`, "info");
+		return { action: "handled" };
+	});
+
+	const record = (data: JournalRecord) => pi.appendEntry(ENTRY, data);
+	const status = (ctx: Ctx, text: string | undefined) => {
+		if (ctx.hasUI) ctx.ui.setStatus("rails", text);
+	};
+
+	async function boundary(ctx: Ctx): Promise<void> {
+		if (active?.abort.signal.aborted) throw new Aborted("aborted with /rail abort");
+		if (!held.length) return;
+		const text = held.join("\n\n");
+		held = [];
+		if (!ctx.hasUI) {
+			note = note ? `${note}\n\n${text}` : text;
+			return;
+		}
+		const choice = await ctx.ui.select(`You wrote during the journey: "${text.slice(0, 200)}". What now?`, [PASS, PAUSE, STOP]);
+		if (choice === STOP) throw new Aborted("aborted by the owner at a station boundary");
+		if (choice === PAUSE) {
+			setTimeout(() => pi.sendUserMessage(text), 0);
+			throw new Paused("paused by the owner to talk; /rail resume continues");
+		}
+		note = note ? `${note}\n\n${text}` : text;
+	}
+
+	function executors(ctx: Ctx, rail: Rail, signal: AbortSignal): Executors {
+		const stopped = async <T>(work: () => Promise<T>): Promise<T> => {
+			try {
+				return await work();
+			} catch (error) {
+				if (signal.aborted && !(error instanceof Aborted)) throw new Aborted("aborted with /rail abort");
+				throw error;
+			}
+		};
+		const takeNote = () => {
+			const text = note;
+			note = "";
+			return text || undefined;
+		};
+		return {
+			drive: (station, info, vars) =>
+				stopped(() => {
+					const prompt = stationPrompt(rail, station, info, vars, { skills, note: takeNote(), answerBy: "tool" });
+					return session.drive(ctx, info.station, prompt, station.tools, station.output);
+				}),
+			spawn: (station: SpawnStation, info, vars) => stopped(() => spawnStation(station, info, vars)),
+			run: (station: RunStation, info, args) => stopped(() => runStation(station, info, args)),
+			async ask(station: AskStation, info: StationInfo, question: AskQuestion): Promise<AskAnswer> {
+				if (!ctx.hasUI) throw new Paused(`station ${info.station} needs an answer from a person; resume in the TUI or over RPC`);
+				const choices = question.choices.map(String);
+				const choice = await ctx.ui.select(`[${rail.name}] ${question.text ?? station.title}`, choices);
+				if (choice === undefined) throw new Paused(`station ${info.station} was not answered; /rail resume asks again`);
+				if (!question.comment) return choice;
+				const comment = choice === choices[0] ? "" : ((await ctx.ui.input(`[${rail.name}] Comment for "${choice}"`, "")) ?? "");
+				return { choice, comment };
+			},
+			today: () => new Date().toISOString().slice(0, 10),
+			now: () => new Date().toISOString(),
+		};
+
+		async function spawnStation(station: SpawnStation, info: StationInfo, vars: Record<string, unknown>) {
+			const model = ctx.model ? `${ctx.model.provider}/${ctx.model.id}` : undefined;
+			let problem = "";
+			for (let attempt = 0; attempt < 2; attempt++) {
+				const prompt =
+					stationPrompt(rail, station, info, vars, { skills, answerBy: "text" }) +
+					(problem ? `\n\nYour last answer was rejected: ${problem}. Answer again.` : "");
+				const text = await runChild({ cwd: ctx.cwd, prompt, model, thinking: pi.getThinkingLevel(), tools: station.tools, signal });
+				if (!station.output) return { said: text };
+				const parsed = parseAnswer(text);
+				const value = parsed === undefined ? undefined : coerce(parsed, station.output);
+				problem = value === undefined ? "it held no JSON value" : (check(value, station.output) ?? "");
+				if (!problem) return value;
+			}
+			throw new Error(`subagent of station ${info.station} gave no valid value: ${problem}`);
+		}
+
+		async function runStation(station: RunStation, _info: StationInfo, args: string[]) {
+			const mode = sandboxMode();
+			const argv = sandboxed([...expandArgv(station.argv, rail.dir), ...args], { cwd: ctx.cwd, net: station.net, mode });
+			const result = await pi.exec(argv[0], argv.slice(1), { cwd: ctx.cwd, timeout: station.timeout * 1000, signal });
+			const clip = (text: string) => (text.length > 20_000 ? `…${text.slice(-20_000)}` : text);
+			return { ok: result.code === 0 && !result.killed, code: result.code, stdout: clip(result.stdout), stderr: clip(result.stderr), sandbox: mode };
+		}
+	}
+
+	async function begin(ctx: Ctx, rail: Rail, input: unknown, options: { boarded?: boolean; resume?: JourneyState } = {}) {
+		if (active) {
+			if (ctx.hasUI) ctx.ui.notify(`Journey ${active.id} of rail ${active.rail.name} is still running.`, "warning");
+			return;
+		}
+		const problems = preflight(rail, { tools: new Set(pi.getAllTools().map((tool) => tool.name)), skills: skills.size ? new Set(skills.keys()) : undefined });
+		if (problems.length) {
+			if (ctx.hasUI) ctx.ui.notify(`Rail ${rail.name} cannot start:\n- ${problems.join("\n- ")}`, "error");
+			return;
+		}
+		const activeTools = pi.getActiveTools();
+		const needed = Object.values(rail.stations).flatMap((station) => (station.kind === "drive" ? station.tools : []));
+		const missing = [...new Set(needed)].filter((tool) => !activeTools.includes(tool));
+		if (missing.length) pi.setActiveTools([...activeTools, ...missing]);
+		const id = options.resume?.start.journey ?? `j-${randomBytes(3).toString("hex")}`;
+		const current: Active = { id, rail, abort: new AbortController(), boarded: Boolean(options.boarded) };
+		active = current;
+		note = "";
+		if (!options.resume) record({ t: "start", journey: id, rail: rail.name, hash: rail.hash, input, at: new Date().toISOString() });
+		if (ctx.hasUI) ctx.ui.notify(`Rail ${rail.name}: journey ${id} ${options.resume ? "resumes" : "starts"}.`, "info");
+		const journey = createJourney({
+			id,
+			rail,
+			input,
+			replay: options.resume?.calls ?? new Map(),
+			executors: executors(ctx, rail, current.abort.signal),
+			record,
+			beforeStation: () => boundary(ctx),
+			onStation: (info, phase) => {
+				if (phase === "start") {
+					current.station = info.station;
+					status(ctx, `rail ${rail.name} › ${info.station}`);
+				}
+			},
+		});
+		const outcome = await journey.start();
+		active = undefined;
+		status(ctx, undefined);
+		const summary =
+			outcome.outcome === "done"
+				? `done: ${JSON.stringify(outcome.result)}`
+				: outcome.outcome === "paused"
+					? `paused: ${outcome.reason}`
+					: `${outcome.outcome}: ${outcome.error}`;
+		if (ctx.hasUI) ctx.ui.notify(`Rail ${rail.name} (${id}) ${summary.slice(0, 400)}`, outcome.outcome === "failed" ? "error" : "info");
+		pi.sendMessage(
+			{ customType: ENTRY, content: `[rail ${rail.name} · journey ${id}] ${summary}`, display: true, details: outcome },
+			{ triggerTurn: current.boarded && outcome.outcome === "done" },
+		);
+		if (held.length) {
+			const text = held.join("\n\n");
+			held = [];
+			setTimeout(() => pi.sendUserMessage(text), 0);
+		}
+	}
+
+	function parseInput(rail: Rail, text: string): unknown {
+		const trimmed = text.trim();
+		let value: unknown;
+		if (trimmed.startsWith("{")) value = JSON.parse(trimmed);
+		else {
+			const first = (rail.input.required ?? [])[0] ?? Object.keys(rail.input.properties ?? {})[0];
+			value = first && trimmed ? { [first]: trimmed } : {};
+		}
+		const problem = check(coerce(value, rail.input), rail.input, "input");
+		if (problem) throw new Error(`${problem}. Input shape: ${JSON.stringify(rail.input.properties ?? {})}`);
+		return coerce(value, rail.input);
+	}
+
+	const trusted = (ctx: Ctx) => ctx.isProjectTrusted?.() !== false;
+
+	function describe(rail: Rail): string {
+		const lines = [`${rail.name} (${rail.hash}): ${rail.description}`];
+		for (const [id, station] of Object.entries(rail.stations)) {
+			if (station.kind === "run") lines.push(`  ${id}: run ${station.argv.join(" ")}${station.net ? " [network]" : ""}`);
+			else if (station.kind === "ask") lines.push(`  ${id}: ask`);
+			else
+				lines.push(
+					`  ${id}: ${station.kind} tools=${station.tools.join(",") || "none"}${station.skills.length ? ` skills=${station.skills.join(",")}` : ""}${station.output ? " → value" : ""}`,
+				);
+		}
+		return lines.join("\n");
+	}
+
+	function logbook(state: JourneyState): string {
+		const lines = [
+			`journey ${state.start.journey} · rail ${state.start.rail} (${state.start.hash}) · input ${JSON.stringify(state.start.input).slice(0, 200)}`,
+		];
+		for (const call of [...state.calls.values()].sort((a, b) => a.seq - b.seq))
+			lines.push(`  #${call.seq} ${call.kind} ${call.station} → ${JSON.stringify(call.value).slice(0, 160)}`);
+		for (const pause of state.pauses) lines.push(`  paused: ${pause.reason}`);
+		lines.push(state.end ? `  ${state.end.outcome}${state.end.error ? `: ${state.end.error}` : ""}` : "  open");
+		return lines.join("\n");
+	}
+
+	pi.registerCommand("rail", {
+		description: "Rails: /rail <name> [input] starts a journey; /rail list, check <name>, resume, abort, log",
+		handler: async (args, ctx) => {
+			remember(ctx);
+			learnSkills(ctx.getSystemPromptOptions?.().skills);
+			const [word = "list", ...rest] = args.trim().split(/\s+/).filter(Boolean);
+			const tail = args.trim().slice(word.length).trim();
+			const say = (text: string, level: "info" | "warning" | "error" = "info") => (ctx.hasUI ? ctx.ui.notify(text, level) : console.log(text));
+			try {
+				if (word === "list") {
+					const all = listRails(ctx.cwd);
+					say(
+						all.length
+							? all.map((place) => `${place.name} (${place.scope}) ${place.dir}`).join("\n")
+							: "No rails. Put one in .pi/rails/<name>/rail.js or ~/.pi/agent/rails/<name>/rail.js.",
+					);
+				} else if (word === "check") {
+					say(describe(findRail(ctx.cwd, rest[0] ?? "", trusted(ctx))));
+				} else if (word === "log") {
+					const all = journeys(ctx.sessionManager.getBranch());
+					const state = rest[0] ? all.get(rest[0]) : [...all.values()].at(-1);
+					say(state ? logbook(state) : "No journeys in this session.");
+				} else if (word === "abort") {
+					if (active) {
+						active.abort.abort();
+						ctx.abort();
+						say(`Aborting journey ${active.id}.`);
+					} else {
+						const open = latestOpen(ctx.sessionManager.getBranch());
+						if (!open) return say("Nothing to abort.");
+						record({ t: "end", journey: open.start.journey, outcome: "aborted", error: "aborted with /rail abort", at: new Date().toISOString() });
+						say(`Journey ${open.start.journey} closed.`);
+					}
+				} else if (word === "resume") {
+					const all = journeys(ctx.sessionManager.getBranch());
+					const state = rest[0] ? all.get(rest[0]) : latestOpen(ctx.sessionManager.getBranch());
+					if (!state || state.end) return say("No unfinished journey to resume.", "warning");
+					const rail = findRail(ctx.cwd, state.start.rail, trusted(ctx));
+					if (rail.hash !== state.start.hash) {
+						if (!ctx.hasUI) return say(`Rail ${rail.name} changed since journey ${state.start.journey} started; resume it in the TUI to confirm.`, "warning");
+						const go = await ctx.ui.select(
+							`Rail ${rail.name} changed since this journey started (${state.start.hash} → ${rail.hash}). Resume on the new version?`,
+							["Resume", "Cancel"],
+						);
+						if (go !== "Resume") return;
+					}
+					void begin(ctx, rail, state.start.input, { resume: state });
+				} else {
+					const rail = findRail(ctx.cwd, word, trusted(ctx));
+					void begin(ctx, rail, parseInput(rail, tail));
+				}
+			} catch (error) {
+				say((error as Error).message, "error");
+			}
+		},
+	});
+
+	pi.registerTool({
+		name: "rail_board",
+		label: "Rail board",
+		description:
+			"Start a rail: a program that drives this session station by station. The journey starts when your turn ends; end your turn right after this call. Its result arrives as a message when it is done.",
+		promptSnippet: "Start a rail (a programmed procedure) in this session",
+		promptGuidelines: ["Use rail_board when a task matches an installed rail; list them with /rail list. End your turn right after rail_board."],
+		parameters: {
+			type: "object",
+			properties: { rail: { type: "string", description: "The rail's name" }, input: { description: "The rail's input, an object matching its input shape" } },
+			required: ["rail"],
+		},
+		async execute(_id: string, params: { rail: string; input?: unknown }, _signal: unknown, _update: unknown, ctx: Ctx) {
+			remember(ctx);
+			try {
+				if (active) throw new Error(`journey ${active.id} is running`);
+				const rail = findRail(ctx.cwd, params.rail, trusted(ctx));
+				const raw = typeof params.input === "string" ? params.input : JSON.stringify(params.input ?? {});
+				pendingBoard = { rail, input: parseInput(rail, raw) };
+				return { content: [{ type: "text", text: `Rail ${rail.name} boards when this turn ends. End your turn now.` }], details: undefined, terminate: true };
+			} catch (error) {
+				return { content: [{ type: "text", text: (error as Error).message }], details: undefined, isError: true };
+			}
+		},
+	});
+}

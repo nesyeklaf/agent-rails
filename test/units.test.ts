@@ -1,0 +1,97 @@
+import assert from "node:assert/strict";
+import { mkdtempSync, mkdirSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { test } from "node:test";
+import { render, sections, yaml } from "../src/brief.ts";
+import { loadRail } from "../src/define.ts";
+import { sandboxed } from "../src/exec.ts";
+import { check, coerce, parseAnswer, toSchema } from "../src/schema.ts";
+
+test("shapes become JSON schema", () => {
+	const schema = toSchema({ name: "text", tags: "text[]", size: "lite | full", n: "number?", items: [{ ok: "bool" }], kinds: "(a | b)[]" });
+	assert.deepEqual(schema.required, ["name", "tags", "size", "items", "kinds"]);
+	assert.equal(schema.properties?.size.enum?.join(","), "lite,full");
+	assert.equal(schema.properties?.items.items?.properties?.ok.type, "boolean");
+	assert.equal(schema.properties?.kinds.items?.enum?.length, 2);
+	assert.throws(() => toSchema({ x: "string" }), /unknown shape/);
+});
+
+test("check names the first problem and its path", () => {
+	const schema = toSchema({ options: [{ name: "text", cons: "text[]" }] });
+	assert.equal(check({ options: [{ name: "a", cons: [] }] }, schema), undefined);
+	assert.equal(check({ options: [{ name: "a" }] }, schema), "value.options[0].cons is missing");
+	assert.equal(check({ options: [{ name: 1, cons: [] }] }, schema), "value.options[0].name must be text, got number");
+});
+
+test("coerce parses JSON strings some providers send", () => {
+	const schema = toSchema({ n: "number", list: "text[]" });
+	assert.deepEqual(coerce('{"n": 2, "list": ["a"]}', schema), { n: 2, list: ["a"] });
+	assert.deepEqual(coerce({ n: "3", list: '["b"]' }, schema), { n: 3, list: ["b"] });
+});
+
+test("parseAnswer finds the JSON in a reply", () => {
+	assert.deepEqual(parseAnswer('Here:\n```json\n{"a": 1}\n```'), { a: 1 });
+	assert.deepEqual(parseAnswer('Result {"a": [1, 2]}'), { a: [1, 2] });
+	assert.equal(parseAnswer("no json here"), undefined);
+});
+
+test("briefs render values and refuse missing ones", () => {
+	const brief = sections("# x\n\n## frame\n\nQuestion: $question\n\nSize $spec.words words, sections $spec.sections.\n\nFrame: $frame\n\n## other\n\n$nope");
+	const text = render(
+		brief.get("frame") as string,
+		{ question: "Why?", spec: { words: 900, sections: ["A", "B"] }, frame: { goal: "g", touches: ["data"] } },
+		"frame",
+	);
+	assert.match(text, /Question: Why\?/);
+	assert.match(text, /Size 900 words, sections A, B\./);
+	assert.match(text, /goal: g\ntouches: data/);
+	assert.throws(() => render(brief.get("other") as string, {}, "brief other"), /brief other uses \$nope/);
+	assert.equal(yaml([{ a: 1, b: ["x", "y"] }]), "- a: 1\n  b: x, y");
+});
+
+test("the rfc rail loads with every station and brief resolved", () => {
+	const rail = loadRail(join(import.meta.dirname, "..", "rails", "rfc"), "rfc");
+	assert.equal(rail.stations.frame.kind, "drive");
+	assert.equal(rail.stations["lens-security"].kind, "spawn");
+	assert.equal(rail.stations.check.kind, "run");
+	assert.deepEqual(rail.input.required, ["question"]);
+	assert.match(rail.principles, /One decision per RFC/);
+	assert.equal(rail.hash.length, 16);
+});
+
+function railDir(code: string, briefs = "## a\n\nDo $x.\n"): string {
+	const dir = mkdtempSync(join(tmpdir(), "rail-unit-"));
+	mkdirSync(dir, { recursive: true });
+	writeFileSync(join(dir, "rail.js"), code);
+	writeFileSync(join(dir, "briefs.md"), briefs);
+	return dir;
+}
+
+test("a rail cannot import, use the clock or randomness", async () => {
+	assert.throws(
+		() => loadRail(railDir('import fs from "node:fs";\nexport default rail({ description: "x", stations: {}, async run() {} });'), "x"),
+		/cannot import/,
+	);
+	const clock = loadRail(railDir('export default rail({ description: "x", stations: {}, async run() { return Date.now(); } });'), "x");
+	await assert.rejects(() => clock.run({}, {}), /Date is not allowed/);
+	const dice = loadRail(railDir('export default rail({ description: "x", stations: {}, async run() { return Math.random(); } });'), "x");
+	await assert.rejects(() => dice.run({}, {}), /Math.random is not allowed/);
+});
+
+test("a station whose brief is missing is refused at load", () => {
+	assert.throws(
+		() => loadRail(railDir('export default rail({ description: "x", stations: { b: drive("b") }, async run() {} });'), "x"),
+		/no "## b" in briefs.md/,
+	);
+});
+
+test("the sandbox wraps a command and opens the network only when asked", () => {
+	const off = sandboxed(["git", "status"], { cwd: "/w", net: false, mode: "off" });
+	assert.deepEqual(off, ["git", "status"]);
+	const closed = sandboxed(["git", "status"], { cwd: "/w", net: false, mode: "bwrap" });
+	assert.equal(closed[0], "bwrap");
+	assert.ok(closed.includes("--unshare-all") && !closed.includes("--share-net"));
+	assert.deepEqual(closed.slice(-3), ["--", "git", "status"]);
+	assert.ok(sandboxed(["git", "push"], { cwd: "/w", net: true, mode: "bwrap" }).includes("--share-net"));
+});

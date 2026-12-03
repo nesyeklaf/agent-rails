@@ -1,0 +1,42 @@
+export const ENTRY = "rail";
+
+export type StartRecord = { t: "start"; journey: string; rail: string; hash: string; input: unknown; at: string };
+export type CallRecord = { t: "call"; journey: string; seq: number; kind: string; station: string; value: unknown; at: string };
+export type PauseRecord = { t: "pause"; journey: string; reason: string; at: string };
+export type EndRecord = { t: "end"; journey: string; outcome: "done" | "failed" | "aborted"; result?: unknown; error?: string; at: string };
+export type JournalRecord = StartRecord | CallRecord | PauseRecord | EndRecord;
+
+export type JourneyState = {
+	start: StartRecord;
+	calls: Map<number, CallRecord>;
+	pauses: PauseRecord[];
+	end?: EndRecord;
+};
+
+type EntryLike = { type?: string; customType?: string; data?: unknown };
+
+export function records(entries: readonly EntryLike[]): JournalRecord[] {
+	return entries
+		.filter((entry) => entry.type === "custom" && entry.customType === ENTRY && entry.data && typeof entry.data === "object")
+		.map((entry) => entry.data as JournalRecord);
+}
+
+export function journeys(entries: readonly EntryLike[]): Map<string, JourneyState> {
+	const result = new Map<string, JourneyState>();
+	for (const record of records(entries)) {
+		if (record.t === "start") {
+			result.set(record.journey, { start: record, calls: new Map(), pauses: [] });
+			continue;
+		}
+		const state = result.get(record.journey);
+		if (!state) continue;
+		if (record.t === "call") state.calls.set(record.seq, record);
+		else if (record.t === "pause") state.pauses.push(record);
+		else if (record.t === "end") state.end = record;
+	}
+	return result;
+}
+
+export function latestOpen(entries: readonly EntryLike[]): JourneyState | undefined {
+	return [...journeys(entries).values()].filter((state) => !state.end).at(-1);
+}

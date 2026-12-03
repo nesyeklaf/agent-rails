@@ -1,0 +1,49 @@
+import { readFileSync } from "node:fs";
+import { render } from "./brief.ts";
+import { briefText, type DriveStation, type Rail, type SpawnStation } from "./define.ts";
+import type { StationInfo } from "./journey.ts";
+
+export type SkillRef = { name: string; filePath: string; baseDir: string };
+
+export const SUBMIT = "rail_submit";
+
+export function header(info: StationInfo): string {
+	return `[rail ${info.rail} · station ${info.station} · journey ${info.journey}]`;
+}
+
+function skillBlock(skill: SkillRef): string {
+	const body = readFileSync(skill.filePath, "utf8")
+		.replace(/^---\n[\s\S]*?\n---\n/, "")
+		.trim();
+	return `<skill name="${skill.name}" location="${skill.filePath}">\nReferences are relative to ${skill.baseDir}.\n\n${body}\n</skill>`;
+}
+
+export function stationPrompt(
+	rail: Rail,
+	station: DriveStation | SpawnStation,
+	info: StationInfo,
+	vars: Record<string, unknown>,
+	options: { skills: Map<string, SkillRef>; note?: string; answerBy: "tool" | "text" },
+): string {
+	const parts = [header(info)];
+	if (rail.principles) parts.push(`<principles>\n${rail.principles}\n</principles>`);
+	for (const name of station.skills) {
+		const skill = options.skills.get(name);
+		if (!skill) throw new Error(`station ${info.station}: skill ${name} is not installed`);
+		parts.push(skillBlock(skill));
+	}
+	for (const ref of station.brief) parts.push(render(briefText(rail, ref), vars, `brief ${ref}`));
+	if (options.note) parts.push(`Note from the owner, sent during this journey:\n${options.note}`);
+	parts.push(station.tools.length ? `Tools in this station: ${station.tools.join(", ")}. Other tools are blocked.` : "This station allows no tools.");
+	if (station.output) {
+		const schema = JSON.stringify(station.output);
+		parts.push(
+			options.answerBy === "tool"
+				? `When you are done, call ${SUBMIT} once with \`value\` matching this JSON schema. The station ends with that call.\n${schema}`
+				: `When you are done, answer with only a JSON value matching this JSON schema, in a \`\`\`json block.\n${schema}`,
+		);
+	} else {
+		parts.push("When you are done, end your turn with one or two sentences on what you did.");
+	}
+	return parts.join("\n\n");
+}

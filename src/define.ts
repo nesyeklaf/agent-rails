@@ -1,0 +1,162 @@
+import { createHash } from "node:crypto";
+import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { join, relative } from "node:path";
+import vm from "node:vm";
+import { sections, splitRef } from "./brief.ts";
+import { type JsonSchema, type Shape, toSchema } from "./schema.ts";
+
+export type DriveStation = { kind: "drive"; brief: string[]; tools: string[]; skills: string[]; output?: JsonSchema };
+export type SpawnStation = { kind: "spawn"; brief: string[]; tools: string[]; skills: string[]; output?: JsonSchema };
+export type RunStation = { kind: "run"; argv: string[]; net: boolean; timeout: number };
+export type AskStation = { kind: "ask"; title: string };
+export type Station = DriveStation | SpawnStation | RunStation | AskStation;
+
+export type Rail = {
+	name: string;
+	dir: string;
+	hash: string;
+	description: string;
+	input: JsonSchema;
+	stations: Record<string, Station>;
+	principles: string;
+	briefs: Map<string, Map<string, string>>;
+	run: (j: unknown, input: unknown) => Promise<unknown>;
+};
+
+type Raw = Record<string, unknown>;
+
+function list(value: unknown, what: string): string[] {
+	if (value === undefined) return [];
+	if (!Array.isArray(value) || value.some((item) => typeof item !== "string")) throw new Error(`${what} must be a list of names`);
+	return value as string[];
+}
+
+const helpers = {
+	drive: (brief: string | string[], options: Raw = {}) => ({ __station: "drive", brief, ...options }),
+	spawn: (brief: string | string[], options: Raw = {}) => ({ __station: "spawn", brief, ...options }),
+	run: (argv: string[], options: Raw = {}) => ({ __station: "run", argv, ...options }),
+	ask: (title?: string) => ({ __station: "ask", title }),
+	rail: (definition: Raw) => ({ __rail: true, ...definition }),
+};
+
+const PRELUDE = `
+Math.random = () => { throw new Error("Math.random is not allowed in a rail: a journey must replay the same way"); };
+{
+	const refuse = () => { throw new Error("Date is not allowed in a rail: use await j.today()"); };
+	globalThis.Date = new Proxy(function () {}, { get: refuse, apply: refuse, construct: refuse });
+}
+`;
+
+function evaluate(code: string, filename: string): Raw {
+	if (/^\s*import\s|\brequire\s*\(/m.test(code))
+		throw new Error(`${filename}: a rail cannot import or require; it gets drive, spawn, run, ask and rail as globals`);
+	const exported = { value: undefined as unknown };
+	const context = vm.createContext({ ...helpers, __export: exported, console: { log: () => {} } });
+	vm.runInContext(PRELUDE, context);
+	const source = code.replace(/^export default\s+/m, "__export.value = ");
+	if (source === code) throw new Error(`${filename}: missing "export default rail({...})"`);
+	vm.runInContext(source, context, { filename, timeout: 1000 });
+	const value = exported.value as Raw | undefined;
+	if (!value || value.__rail !== true) throw new Error(`${filename}: the default export must be rail({...})`);
+	return value;
+}
+
+function hashDir(dir: string): string {
+	const hash = createHash("sha256");
+	const walk = (path: string) => {
+		for (const name of readdirSync(path).sort()) {
+			if (name.startsWith(".")) continue;
+			const full = join(path, name);
+			if (statSync(full).isDirectory()) walk(full);
+			else hash.update(relative(dir, full)).update("\0").update(readFileSync(full)).update("\0");
+		}
+	};
+	walk(dir);
+	return hash.digest("hex").slice(0, 16);
+}
+
+function shapeSchema(shape: unknown, where: string): JsonSchema | undefined {
+	if (shape === undefined) return undefined;
+	try {
+		return toSchema(shape as Shape);
+	} catch (error) {
+		throw new Error(`${where}: ${(error as Error).message}`);
+	}
+}
+
+export function loadRail(dir: string, name: string): Rail {
+	const file = join(dir, "rail.js");
+	const raw = evaluate(readFileSync(file, "utf8"), file);
+	if (typeof raw.run !== "function") throw new Error(`${file}: rail({...}) needs an async run(j, input)`);
+	if (typeof raw.description !== "string" || !raw.description.trim()) throw new Error(`${file}: rail({...}) needs a description`);
+	const briefs = new Map<string, Map<string, string>>();
+	const briefFile = (fileName: string) => {
+		if (!briefs.has(fileName)) {
+			const path = join(dir, fileName);
+			briefs.set(fileName, existsSync(path) ? sections(readFileSync(path, "utf8")) : new Map());
+		}
+		return briefs.get(fileName) as Map<string, string>;
+	};
+	const stations: Record<string, Station> = {};
+	for (const [id, value] of Object.entries((raw.stations ?? {}) as Record<string, Raw>)) {
+		const where = `station ${id}`;
+		const kind = value?.__station;
+		if (kind === "drive" || kind === "spawn") {
+			const brief = typeof value.brief === "string" ? [value.brief] : list(value.brief, `${where}: brief`);
+			for (const ref of brief) {
+				const { file: f, section } = splitRef(ref);
+				if (!briefFile(f).has(section)) throw new Error(`${where}: no "## ${section}" in ${f}`);
+			}
+			stations[id] = {
+				kind,
+				brief,
+				tools: list(value.tools, `${where}: tools`),
+				skills: list(value.skills, `${where}: skills`),
+				output: shapeSchema(value.output, `${where}: output`),
+			};
+		} else if (kind === "run") {
+			const argv = list(value.argv, `${where}: argv`);
+			if (!argv.length) throw new Error(`${where}: run needs a command`);
+			stations[id] = { kind, argv, net: value.net === true, timeout: typeof value.timeout === "number" ? value.timeout : 600 };
+		} else if (kind === "ask") {
+			stations[id] = { kind, title: typeof value.title === "string" ? value.title : id };
+		} else {
+			throw new Error(`${where}: not made with drive, spawn, run or ask`);
+		}
+	}
+	const principlesPath = join(dir, "principles.md");
+	return {
+		name,
+		dir,
+		hash: hashDir(dir),
+		description: raw.description.trim(),
+		input: shapeSchema(raw.input ?? {}, "input") as JsonSchema,
+		stations,
+		principles: existsSync(principlesPath) ? readFileSync(principlesPath, "utf8").trim() : "",
+		briefs: new Map([...briefs.entries()]),
+		run: raw.run as Rail["run"],
+	};
+}
+
+export function briefText(rail: Rail, ref: string): string {
+	const { file, section } = splitRef(ref);
+	let map = rail.briefs.get(file);
+	if (!map) {
+		const path = join(rail.dir, file);
+		map = existsSync(path) ? sections(readFileSync(path, "utf8")) : new Map();
+		rail.briefs.set(file, map);
+	}
+	const text = map.get(section);
+	if (text === undefined) throw new Error(`no "## ${section}" in ${file}`);
+	return text;
+}
+
+export function preflight(rail: Rail, known: { tools?: Set<string>; skills?: Set<string> }): string[] {
+	const problems: string[] = [];
+	for (const [id, station] of Object.entries(rail.stations)) {
+		if (station.kind !== "drive" && station.kind !== "spawn") continue;
+		if (known.tools) for (const tool of station.tools) if (!known.tools.has(tool)) problems.push(`station ${id}: unknown tool ${tool}`);
+		if (known.skills) for (const skill of station.skills) if (!known.skills.has(skill)) problems.push(`station ${id}: skill ${skill} is not installed`);
+	}
+	return problems;
+}

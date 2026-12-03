@@ -1,0 +1,117 @@
+import type { AskStation, DriveStation, Rail, RunStation, SpawnStation, Station } from "./define.ts";
+import type { CallRecord, JournalRecord } from "./journal.ts";
+
+export type RunResult = { ok: boolean; code: number; stdout: string; stderr: string };
+export type AskQuestion = { text?: string; choices: string[]; comment?: boolean };
+export type AskAnswer = string | { choice: string; comment: string };
+
+export type StationInfo = { journey: string; rail: string; station: string; kind: string; seq: number };
+
+export type Executors = {
+	drive(station: DriveStation, info: StationInfo, vars: Record<string, unknown>): Promise<unknown>;
+	spawn(station: SpawnStation, info: StationInfo, vars: Record<string, unknown>): Promise<unknown>;
+	run(station: RunStation, info: StationInfo, args: string[]): Promise<RunResult>;
+	ask(station: AskStation, info: StationInfo, question: AskQuestion): Promise<AskAnswer>;
+	today(): string;
+	now(): string;
+};
+
+export class Paused extends Error {
+	constructor(reason: string) {
+		super(reason);
+		this.name = "Paused";
+	}
+}
+
+export class Aborted extends Error {
+	constructor(reason: string) {
+		super(reason);
+		this.name = "Aborted";
+	}
+}
+
+export type JourneyOptions = {
+	id: string;
+	rail: Rail;
+	input: unknown;
+	replay: Map<number, CallRecord>;
+	executors: Executors;
+	record(record: JournalRecord): void;
+	beforeStation?(info: StationInfo): Promise<void>;
+	onStation?(info: StationInfo, phase: "start" | "replayed" | "done"): void;
+};
+
+export type JourneyOutcome = { outcome: "done"; result: unknown } | { outcome: "paused"; reason: string } | { outcome: "failed" | "aborted"; error: string };
+
+function plain(value: unknown): unknown {
+	return value === undefined ? undefined : JSON.parse(JSON.stringify(value));
+}
+
+export function createJourney(options: JourneyOptions) {
+	const { id, rail, replay, executors } = options;
+	let seq = 0;
+	let stopped: Error | undefined;
+
+	const expect = <K extends Station["kind"]>(station: string, kind: K): Extract<Station, { kind: K }> => {
+		const definition = rail.stations[station];
+		if (!definition) throw new Error(`rail ${rail.name} has no station ${station}`);
+		if (definition.kind !== kind) throw new Error(`station ${station} is a ${definition.kind} station, called as ${kind}`);
+		return definition as Extract<Station, { kind: K }>;
+	};
+
+	async function call<T>(kind: string, station: string, perform: (info: StationInfo) => Promise<T>): Promise<T> {
+		if (stopped) throw stopped;
+		const mine = seq++;
+		const info: StationInfo = { journey: id, rail: rail.name, station, kind, seq: mine };
+		const logged = replay.get(mine);
+		if (logged) {
+			if (logged.kind !== kind || logged.station !== station) {
+				throw new Error(`the rail changed since this journey started: step ${mine} was ${logged.kind} ${logged.station}, now ${kind} ${station}`);
+			}
+			options.onStation?.(info, "replayed");
+			return logged.value as T;
+		}
+		try {
+			await options.beforeStation?.(info);
+			options.onStation?.(info, "start");
+			const value = plain(await perform(info)) as T;
+			options.record({ t: "call", journey: id, seq: mine, kind, station, value, at: executors.now() });
+			options.onStation?.(info, "done");
+			return value;
+		} catch (error) {
+			if (error instanceof Paused || error instanceof Aborted) stopped = error;
+			throw error;
+		}
+	}
+
+	const j = {
+		drive: (station: string, vars: Record<string, unknown> = {}) => call("drive", station, (info) => executors.drive(expect(station, "drive"), info, vars)),
+		spawn: (station: string, vars: Record<string, unknown> = {}) => call("spawn", station, (info) => executors.spawn(expect(station, "spawn"), info, vars)),
+		run: (station: string, args: string[] = []) => {
+			if (!Array.isArray(args) || args.some((arg) => typeof arg !== "string")) throw new Error(`j.run("${station}", args): args must be a list of text`);
+			return call("run", station, (info) => executors.run(expect(station, "run"), info, args));
+		},
+		ask: (station: string, question: AskQuestion) => call("ask", station, (info) => executors.ask(expect(station, "ask"), info, question)),
+		today: () => call("today", "today", async () => executors.today()),
+	};
+
+	async function start(): Promise<JourneyOutcome> {
+		try {
+			const result = plain(await rail.run(j, options.input));
+			if (stopped) throw stopped;
+			options.record({ t: "end", journey: id, outcome: "done", result, at: executors.now() });
+			return { outcome: "done", result };
+		} catch (thrown) {
+			const error = stopped ?? (thrown instanceof Error ? thrown : new Error(String(thrown)));
+			if (error instanceof Paused) {
+				options.record({ t: "pause", journey: id, reason: error.message, at: executors.now() });
+				return { outcome: "paused", reason: error.message };
+			}
+			const outcome = error instanceof Aborted ? "aborted" : "failed";
+			options.record({ t: "end", journey: id, outcome, error: error.message, at: executors.now() });
+			return { outcome, error: error.message };
+		}
+	}
+
+	return { j, start };
+}
