@@ -8,7 +8,7 @@ import { loadRail } from "../src/define.ts";
 import { expandArgv } from "../src/exec.ts";
 import type { JournalRecord } from "../src/journal.ts";
 import { createJourney, type Executors } from "../src/journey.ts";
-import { stationPrompt } from "../src/prompt.ts";
+import { type SkillRef, stationPrompt } from "../src/prompt.ts";
 
 const RAIL_DIR = join(import.meta.dirname, "..", "rails", "design-doc");
 
@@ -61,7 +61,7 @@ function scripted(work: string, log: Log, frame: object, answers: Record<string,
 	// Build the real prompt, so a brief that names a value the rail does not pass fails here, not in a live run.
 	const stub = join(mkdtempSync(join(tmpdir(), "design-skill-")), "SKILL.md");
 	writeFileSync(stub, "stub skill\n");
-	const skills = new Map(
+	const skills = new Map<string, SkillRef>(
 		Object.values(rail.stations).flatMap((s: any) => (s.skills ?? []).map((name: string) => [name, { name, filePath: stub, baseDir: dirname(stub) }] as const)),
 	);
 	const prompt = (station: any, info: any, vars: any) => stationPrompt(rail, station, info, vars, { skills, answerBy: "tool" });
