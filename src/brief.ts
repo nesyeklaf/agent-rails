@@ -62,6 +62,7 @@ function lookup(vars: Record<string, unknown>, path: string): { found: boolean; 
 }
 
 export function show(value: unknown): string {
+	if (typeof value === "string") return value;
 	if (isPlain(value)) return scalar(value);
 	if (Array.isArray(value) && value.every(isPlain)) return value.map(scalar).join(", ");
 	return `\n\n${yaml(value)}\n`;

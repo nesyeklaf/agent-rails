@@ -47,6 +47,7 @@ test("briefs render values and refuse missing ones", () => {
 	assert.match(text, /Size 900 words, sections A, B\./);
 	assert.match(text, /goal: g\ntouches: data/);
 	assert.throws(() => render(brief.get("other") as string, {}, "brief other"), /brief other uses \$nope/);
+	assert.equal(render("Outline:\n$outline", { outline: "1. Summary\n2. Design" }, "brief"), "Outline:\n1. Summary\n2. Design", "multi-line text is inserted as is");
 	assert.equal(yaml([{ a: 1, b: ["x", "y"] }]), "- a: 1\n  b: x, y");
 });
 
