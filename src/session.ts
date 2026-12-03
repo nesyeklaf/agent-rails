@@ -1,6 +1,5 @@
 import type { JsonSchema } from "./schema.ts";
 import { check, coerce, parseAnswer } from "./schema.ts";
-import { SUBMIT } from "./prompt.ts";
 import { Paused } from "./journey.ts";
 
 export type Ui = {
@@ -26,6 +25,7 @@ export type Ctx = {
 export type Pi = {
 	on(event: string, handler: (event: any, ctx: Ctx) => unknown): void;
 	registerTool(tool: Record<string, unknown>): void;
+	registerFlag?(name: string, options: Record<string, unknown>): void;
 	registerCommand(name: string, options: { description: string; handler: (args: string, ctx: Ctx) => Promise<void> | void }): void;
 	sendUserMessage(content: string, options?: { deliverAs?: "steer" | "followUp" }): void;
 	sendMessage(
@@ -40,7 +40,6 @@ export type Pi = {
 	): Promise<{ stdout: string; stderr: string; code: number; killed?: boolean }>;
 	getAllTools(): { name: string }[];
 	getActiveTools(): string[];
-	setActiveTools(names: string[]): void;
 	getThinkingLevel(): string;
 };
 
@@ -66,27 +65,8 @@ export function installSession(pi: Pi, isJourneyActive: () => boolean) {
 	let lastText = "";
 	let waiters: ((aborted: boolean) => void)[] = [];
 
-	pi.registerTool({
-		name: SUBMIT,
-		label: "Rail submit",
-		description: "Submit the value the current rail station asks for. Refused outside such a station.",
-		promptSnippet: "Submit a rail station's result",
-		parameters: { type: "object", properties: { value: { description: "The value the station's JSON schema asks for" } }, required: ["value"] },
-		async execute(_id: string, params: { value: unknown }) {
-			if (!step?.schema) return { content: [{ type: "text", text: "No rail station expects a value now." }], details: undefined, isError: true };
-			const value = coerce(params.value, step.schema);
-			const problem = check(value, step.schema);
-			if (problem)
-				return { content: [{ type: "text", text: `Rejected: ${problem}. Call ${SUBMIT} again with a corrected value.` }], details: undefined, isError: true };
-			step.value = value;
-			step.submitted = true;
-			return { content: [{ type: "text", text: "Recorded. The station is done." }], details: undefined, terminate: true };
-		},
-	});
-
 	pi.on("tool_call", (event: { toolName: string }) => {
 		const name = baseName(event.toolName);
-		if (name === SUBMIT && !step?.schema) return { block: true, reason: "No rail station expects a value now." };
 		if (name === "rail_board" && isJourneyActive()) return { block: true, reason: "A journey is running in this session; it cannot board another rail." };
 		if (step && name !== "codemode" && !step.allowed.has(name))
 			return { block: true, reason: `Station ${step.station} does not allow ${event.toolName}. Allowed: ${[...step.allowed].join(", ") || "none"}.` };
@@ -125,7 +105,7 @@ export function installSession(pi: Pi, isJourneyActive: () => boolean) {
 	}
 
 	async function drive(ctx: Ctx, station: string, prompt: string, tools: string[], schema?: JsonSchema): Promise<unknown> {
-		const current: Step = { allowed: new Set([...tools.map(baseName), ...(schema ? [SUBMIT] : [])]), schema, submitted: false, station };
+		const current: Step = { allowed: new Set(tools.map(baseName)), schema, submitted: false, station };
 		step = current;
 		try {
 			let result = await turn(ctx, prompt);
@@ -140,11 +120,11 @@ export function installSession(pi: Pi, isJourneyActive: () => boolean) {
 			};
 			accept(result.text);
 			if (!current.submitted) {
-				result = await turn(ctx, `You ended station ${station} without a valid ${SUBMIT} call. Call ${SUBMIT} now with the value; do not answer in text.`);
+				result = await turn(ctx, `You ended station ${station} without its value. Answer now with only a \`\`\`json block holding a value that matches the station's JSON schema.`);
 				if (result.aborted) throw new Paused(`station ${station} was interrupted; /rail resume runs it again`);
 				accept(result.text);
 			}
-			if (!current.submitted) throw new Error(`station ${station} ended without a valid ${SUBMIT} (last text: ${result.text.slice(0, 300)})`);
+			if (!current.submitted) throw new Error(`station ${station} ended without a valid value (last text: ${result.text.slice(0, 300)})`);
 			return current.value;
 		} finally {
 			step = undefined;

@@ -39,7 +39,7 @@ function rfc(prompt: string, fixed: boolean): { path: string; content: string } 
 const lensRounds = new Map<string, number>();
 
 function script(station: string, step: number, prompt: string): Action {
-	const submit = (value: unknown): Action => ({ tool: "rail_submit", args: { value } });
+	const submit = (value: unknown): Action => ({ text: `Done.\n\n\`\`\`json\n${JSON.stringify(value)}\n\`\`\`` });
 	const fixing = prompt.includes("Fix these before anything else");
 	switch (station) {
 		case "frame":
@@ -187,6 +187,7 @@ export function startMock(logFile: string): Promise<{ port: number; close(): voi
 			.slice(anchor + 1)
 			.filter((m) => m.role === "tool")
 			.map((m) => text(m.content).slice(0, 160));
+		appendFileSync(`${logFile}.full`, `${JSON.stringify({ child: match ? messages[anchor].role !== "user" : false, body: request })}\n`);
 		appendFileSync(
 			logFile,
 			`${JSON.stringify({ station, step, child: messages[anchor]?.role !== "user", tools: (request.tools ?? []).map((t) => t.function.name), action, toolResults, prompt: step === 0 ? prompt : undefined })}\n`,

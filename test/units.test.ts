@@ -95,3 +95,12 @@ test("the sandbox wraps a command and opens the network only when asked", () => 
 	assert.deepEqual(closed.slice(-3), ["--", "git", "status"]);
 	assert.ok(sandboxed(["git", "push"], { cwd: "/w", net: true, mode: "bwrap" }).includes("--share-net"));
 });
+
+test("/rail new scaffolds a rail that loads", async () => {
+	const { scaffold } = await import("../src/index.ts");
+	const dir = join(mkdtempSync(join(tmpdir(), "rail-new-")), "demo");
+	scaffold(dir, "demo");
+	const rail = loadRail(dir, "demo");
+	assert.deepEqual(Object.keys(rail.stations), ["work", "check"]);
+	assert.match(rail.description, /What demo does/);
+});

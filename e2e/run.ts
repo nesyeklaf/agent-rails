@@ -3,6 +3,7 @@ import { execFileSync, spawn } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { type Body, firstRequest } from "./cache.ts";
 import { startMock } from "./mock-model.ts";
 
 const ROOT = join(import.meta.dirname, "..");
@@ -160,5 +161,19 @@ assert.match(rfcText, /^Status: Discussion$/m);
 assert.match(rfcText, /Cons: more ops work/, "fix-structure repaired what the checker found");
 assert.match(execFileSync("git", ["-C", work, "log", "--oneline"], { encoding: "utf8" }), /rfc 0004: Run MailGate on two nodes/);
 assert.ok(statuses.includes("rail rfc › draft"));
+const bodies = readFileSync(`${log}.full`, "utf8").trim().split("\n").map((line) => JSON.parse(line) as { child: boolean; body: Body });
+const main = bodies.filter((b) => !b.child).map((b) => b.body);
+const head = (body: Body) => JSON.stringify({ system: body.messages[0], tools: body.tools });
+assert.ok(main.length > 10);
+for (const [i, body] of main.entries()) {
+	assert.equal(head(body), head(main[0]), `request ${i} changed the system prompt or the tools`);
+	if (i === 0) continue;
+	const before = JSON.stringify(main[i - 1].messages);
+	const now = JSON.stringify(body.messages.slice(0, main[i - 1].messages.length));
+	assert.equal(now, before, `request ${i} rewrote earlier messages instead of appending`);
+}
+const plain = await firstRequest({ work, agent, withExtension: false });
+assert.equal(head(main[0]), head(plain), "the journey's system prompt and tools differ from pi without pi-rails");
+console.log(`cache: ${main.length} main-session requests, same system prompt and tools as pi without pi-rails, every one appends to the last`);
 console.log("e2e: ok");
 process.exit(0);

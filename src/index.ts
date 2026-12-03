@@ -1,5 +1,8 @@
 import { randomBytes } from "node:crypto";
-import type { AskStation, Rail, RunStation, SpawnStation } from "./define.ts";
+import { existsSync, mkdirSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import type { AskStation, DriveStation, Rail, RunStation, SpawnStation } from "./define.ts";
 import { preflight } from "./define.ts";
 import { expandArgv, sandboxed, sandboxMode } from "./exec.ts";
 import { ENTRY, type JournalRecord, type JourneyState, journeys, latestOpen } from "./journal.ts";
@@ -12,6 +15,8 @@ import { runChild } from "./spawn.ts";
 
 type Active = { id: string; rail: Rail; abort: AbortController; station?: string; boarded: boolean };
 
+const DOCS = fileURLToPath(new URL("../docs/authoring.md", import.meta.url));
+const DOCS_URL = "https://github.com/nesyeklaf/pi-rails/blob/main/docs/authoring.md";
 const PASS = "Pass it to the next station";
 const PAUSE = "Pause the journey and send it normally";
 const STOP = "Abort the journey";
@@ -79,7 +84,8 @@ export default function rails(pi: Pi) {
 		note = note ? `${note}\n\n${text}` : text;
 	}
 
-	function executors(ctx: Ctx, rail: Rail, signal: AbortSignal): Executors {
+	function executors(ctx: Ctx, rail: Rail, signal: AbortSignal, activeTools: Set<string>): Executors {
+		const usable = (station: DriveStation): DriveStation => ({ ...station, tools: station.tools.filter((tool) => activeTools.has(tool)) });
 		const stopped = async <T>(work: () => Promise<T>): Promise<T> => {
 			try {
 				return await work();
@@ -96,8 +102,9 @@ export default function rails(pi: Pi) {
 		return {
 			drive: (station, info, vars) =>
 				stopped(() => {
-					const prompt = stationPrompt(rail, station, info, vars, { skills, note: takeNote(), answerBy: "tool" });
-					return session.drive(ctx, info.station, prompt, station.tools, station.output);
+					const here = usable(station);
+					const prompt = stationPrompt(rail, here, info, vars, { skills, note: takeNote() });
+					return session.drive(ctx, info.station, prompt, here.tools, here.output);
 				}),
 			spawn: (station: SpawnStation, info, vars) => stopped(() => spawnStation(station, info, vars)),
 			run: (station: RunStation, info, args) => stopped(() => runStation(station, info, args)),
@@ -119,7 +126,7 @@ export default function rails(pi: Pi) {
 			let problem = "";
 			for (let attempt = 0; attempt < 2; attempt++) {
 				const prompt =
-					stationPrompt(rail, station, info, vars, { skills, answerBy: "text" }) +
+					stationPrompt(rail, station, info, vars, { skills }) +
 					(problem ? `\n\nYour last answer was rejected: ${problem}. Answer again.` : "");
 				const text = await runChild({ cwd: ctx.cwd, prompt, model, thinking: pi.getThinkingLevel(), tools: station.tools, signal });
 				if (!station.output) return { said: text };
@@ -150,10 +157,12 @@ export default function rails(pi: Pi) {
 			if (ctx.hasUI) ctx.ui.notify(`Rail ${rail.name} cannot start:\n- ${problems.join("\n- ")}`, "error");
 			return;
 		}
-		const activeTools = pi.getActiveTools();
+		const activeTools = new Set(pi.getActiveTools());
 		const needed = Object.values(rail.stations).flatMap((station) => (station.kind === "drive" ? station.tools : []));
-		const missing = [...new Set(needed)].filter((tool) => !activeTools.includes(tool));
-		if (missing.length) pi.setActiveTools([...activeTools, ...missing]);
+		const missing = [...new Set(needed)].filter((tool) => !activeTools.has(tool));
+		if (missing.length && ctx.hasUI) {
+			ctx.ui.notify(`Rail ${rail.name}: ${missing.join(", ")} not active in this session, so its stations go without. pi-rails never changes the active tools.`, "warning");
+		}
 		const id = options.resume?.start.journey ?? `j-${randomBytes(3).toString("hex")}`;
 		const current: Active = { id, rail, abort: new AbortController(), boarded: Boolean(options.boarded) };
 		active = current;
@@ -165,7 +174,7 @@ export default function rails(pi: Pi) {
 			rail,
 			input,
 			replay: options.resume?.calls ?? new Map(),
-			executors: executors(ctx, rail, current.abort.signal),
+			executors: executors(ctx, rail, current.abort.signal, activeTools),
 			record,
 			beforeStation: () => boundary(ctx),
 			onStation: (info, phase) => {
@@ -236,7 +245,7 @@ export default function rails(pi: Pi) {
 	}
 
 	pi.registerCommand("rail", {
-		description: "Rails: /rail <name> [input] starts a journey; /rail list, check <name>, resume, abort, log",
+		description: "Rails: /rail <name> [input] starts a journey; /rail list, check <name>, resume, abort, log, docs, new <name>",
 		handler: async (args, ctx) => {
 			remember(ctx);
 			learnSkills(ctx.getSystemPromptOptions?.().skills);
@@ -251,6 +260,15 @@ export default function rails(pi: Pi) {
 							? all.map((place) => `${place.name} (${place.scope}) ${place.dir}`).join("\n")
 							: "No rails. Put one in .pi/rails/<name>/rail.js or ~/.pi/agent/rails/<name>/rail.js.",
 					);
+				} else if (word === "docs") {
+					pi.sendMessage({ customType: ENTRY, content: docsNote(), display: true }, { triggerTurn: false });
+				} else if (word === "new") {
+					const name = rest[0] ?? "";
+					if (!/^[a-z][a-z0-9-]*$/.test(name)) return say("Usage: /rail new <name>, lowercase letters, digits and dashes.", "warning");
+					const dir = join(ctx.cwd, ".pi", "rails", name);
+					if (existsSync(dir)) return say(`${dir} exists already.`, "warning");
+					scaffold(dir, name);
+					pi.sendMessage({ customType: ENTRY, content: `${docsNote()}\n\nA new rail ${name} is at ${dir}: rail.js, briefs.md and principles.md, ready to fill in.`, display: true }, { triggerTurn: false });
 				} else if (word === "check") {
 					say(describe(findRail(ctx.cwd, rest[0] ?? "", trusted(ctx))));
 				} else if (word === "log") {
@@ -292,11 +310,13 @@ export default function rails(pi: Pi) {
 		},
 	});
 
+	if (process.env.RAILS_AGENT !== "1") return;
+
 	pi.registerTool({
 		name: "rail_board",
 		label: "Rail board",
 		description:
-			"Start a rail: a program that drives this session station by station. The journey starts when your turn ends; end your turn right after this call. Its result arrives as a message when it is done.",
+			`Start a rail: a program that drives this session station by station. The journey starts when your turn ends; end your turn right after this call. Its result arrives as a message when it is done. To write or change a rail, read ${DOCS} first.`,
 		promptSnippet: "Start a rail (a programmed procedure) in this session",
 		promptGuidelines: ["Use rail_board when a task matches an installed rail; list them with /rail list. End your turn right after rail_board."],
 		parameters: {
@@ -317,4 +337,36 @@ export default function rails(pi: Pi) {
 			}
 		},
 	});
+}
+
+function docsNote(): string {
+	return [
+		"How to build a rail (pi-rails):",
+		`- guide: ${DOCS}${existsSync(DOCS) ? "" : " (not found locally)"}`,
+		`- online: ${DOCS_URL}`,
+		"Read the guide before writing or changing a rail. Check a rail with /rail check <name> before running it.",
+	].join("\n");
+}
+
+export function scaffold(dir: string, name: string): void {
+	mkdirSync(dir, { recursive: true });
+	writeFileSync(
+		join(dir, "rail.js"),
+		`export default rail({
+  description: "What ${name} does, in one sentence.",
+  input: { task: "text" },
+  stations: {
+    work: drive("work", { tools: ["read", "edit", "write", "bash"], output: { done: "text" } }),
+    check: run(["git", "status", "--short"]),
+  },
+  async run(j, input) {
+    const work = await j.drive("work", { task: input.task });
+    const check = await j.run("check");
+    return { done: work.done, changed: check.stdout.trim() };
+  },
+});
+`,
+	);
+	writeFileSync(join(dir, "briefs.md"), `# ${name}: briefs\n\n## work\n\nDo this task: $task\n`);
+	writeFileSync(join(dir, "principles.md"), `# ${name}: principles\n\n1. Write the rules that hold in every station here.\n`);
 }

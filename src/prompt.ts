@@ -5,8 +5,6 @@ import type { StationInfo } from "./journey.ts";
 
 export type SkillRef = { name: string; filePath: string; baseDir: string };
 
-export const SUBMIT = "rail_submit";
-
 export function header(info: StationInfo): string {
 	return `[rail ${info.rail} · station ${info.station} · journey ${info.journey}]`;
 }
@@ -23,7 +21,7 @@ export function stationPrompt(
 	station: DriveStation | SpawnStation,
 	info: StationInfo,
 	vars: Record<string, unknown>,
-	options: { skills: Map<string, SkillRef>; note?: string; answerBy: "tool" | "text" },
+	options: { skills: Map<string, SkillRef>; note?: string },
 ): string {
 	const parts = [header(info)];
 	if (rail.principles) parts.push(`<principles>\n${rail.principles}\n</principles>`);
@@ -37,11 +35,7 @@ export function stationPrompt(
 	parts.push(station.tools.length ? `Tools in this station: ${station.tools.join(", ")}. Other tools are blocked.` : "This station allows no tools.");
 	if (station.output) {
 		const schema = JSON.stringify(station.output);
-		parts.push(
-			options.answerBy === "tool"
-				? `When you are done, call ${SUBMIT} once with \`value\` matching this JSON schema. The station ends with that call.\n${schema}`
-				: `When you are done, answer with only a JSON value matching this JSON schema, in a \`\`\`json block.\n${schema}`,
-		);
+		parts.push(`When you are done, end your turn with a \`\`\`json block holding a value that matches this JSON schema. The station ends with that answer.\n${schema}`);
 	} else {
 		parts.push("When you are done, end your turn with one or two sentences on what you did.");
 	}
