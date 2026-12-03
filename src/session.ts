@@ -26,7 +26,14 @@ export type Ctx = {
 export type Pi = {
 	on(event: string, handler: (event: any, ctx: Ctx) => unknown): void;
 	registerTool(tool: Record<string, unknown>): void;
-	registerCommand(name: string, options: { description: string; handler: (args: string, ctx: Ctx) => Promise<void> | void }): void;
+	registerCommand(
+		name: string,
+		options: {
+			description: string;
+			getArgumentCompletions?: (prefix: string) => { value: string; label: string; description?: string }[] | null;
+			handler: (args: string, ctx: Ctx) => Promise<void> | void;
+		},
+	): void;
 	sendUserMessage(content: string, options?: { deliverAs?: "steer" | "followUp" }): void;
 	sendMessage(
 		message: { customType: string; content: string; display: boolean; details?: unknown },

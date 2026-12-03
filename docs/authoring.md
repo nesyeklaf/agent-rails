@@ -1,6 +1,6 @@
 # How to build a rail
 
-A rail is a skill whose course is a program. Its code decides which station comes next, which branch to take and whether a gate opens. The agent works inside one station at a time and cannot skip, reorder or declare a station done. The agent can start a rail itself with `rail_board`; you start one with `/rail <name>`. Every finished station goes into the session's logbook.
+A rail is a skill whose course is a program. Its code decides which station comes next, which branch to take and whether a gate opens. The agent works inside one station at a time and cannot skip, reorder or declare a station done. You start a rail with `/rail <name>` or `/rail:<name>`; the agent can start it itself with `rail_board` when the rail sets `modelInvocation: true`. Every finished station goes into the session's logbook.
 
 Use a rail when the order of steps matters and must be checkable afterwards. Use a skill when the agent may decide how to get there.
 
@@ -22,6 +22,7 @@ Use a rail when the order of steps matters and must be checkable afterwards. Use
 ```js
 export default rail({
   description: "One sentence: what the rail does and when to use it.",
+  modelInvocation: true,
   input: { task: "text", check: "text?" },
   stations: {
     plan:   drive("plan",   { tools: ["read"], skills: ["why"], output: { steps: "text[]" } }),
@@ -47,6 +48,10 @@ export default rail({
 ```
 
 `rail`, `drive`, `spawn`, `run` and `ask` are globals. `rail.js` is a script, not a module: no `import`, no `require`, no `Date`, no `Math.random`. The reason is resume (below): the same logbook must lead the code down the same path every time.
+
+`description` is what the `/` list and the agent see, so say when to use the rail. `modelInvocation: true` opens the rail to the agent: pi lists it in the agent's prompt, read once at session start, and `rail_board` starts it. Leave it out for rails only a person should start; `rail_board` refuses them.
+
+For editor checks, start `rail.js` with `// @ts-check` and `/// <reference path="./rails.d.ts" />`, next to a copy of [types/rails.d.ts](../types/rails.d.ts). `/rail new` does both. Only the editor reads them; pi runs `rail.js` unchanged.
 
 ## Stations
 

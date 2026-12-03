@@ -66,6 +66,7 @@ const Rejected = { rejected: [{ claim: "text", why: "text" }] };
 
 export default rail({
   description: "Write an RFC of the right size: frame and size the decision, gather sourced facts, agree the problem, lay out options with a baseline, draft, prove the structure, review through lenses, publish.",
+  modelInvocation: true,
   input: { question: "text", author: "text?", dir: "text?" },
 
   stations: {

@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, mkdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -104,4 +104,85 @@ test("/rail new scaffolds a rail that loads", async () => {
 	const rail = loadRail(dir, "demo");
 	assert.deepEqual(Object.keys(rail.stations), ["work", "check"]);
 	assert.match(rail.description, /What demo does/);
+	assert.equal(rail.modelInvocation, false);
+	assert.ok(existsSync(join(dir, "rails.d.ts")), "the scaffold ships the types for @ts-check");
+	assert.match(readFileSync(join(dir, "rail.js"), "utf8"), /^\/\/ @ts-check\n\/\/\/ <reference path="\.\/rails\.d\.ts" \/>/);
+});
+
+test("modelInvocation opens a rail to the agent and must be a boolean", () => {
+	assert.equal(loadRail(join(import.meta.dirname, "..", "rails", "rfc"), "rfc").modelInvocation, true);
+	const dir = mkdtempSync(join(tmpdir(), "rail-mi-"));
+	writeFileSync(join(dir, "rail.js"), 'export default rail({ description: "x", modelInvocation: "yes", stations: {}, async run() {} });');
+	assert.throws(() => loadRail(dir, "x"), /modelInvocation must be true or false/);
+});
+
+test("the rails section lists only the rails the agent may start", async () => {
+	const { railsSection } = await import("../src/index.ts");
+	const bare = railsSection([]);
+	assert.match(bare, /docs\/authoring\.md/);
+	assert.doesNotMatch(bare, /rail_board/);
+	const listed = railsSection([{ name: "rfc", description: "Write an RFC." }]);
+	assert.ok(listed.startsWith(bare), "the list comes after the docs lines");
+	assert.match(listed, /rail_board[^\n]*\n- rfc: Write an RFC\.$/);
+});
+
+test("/rail completes subcommands, rail names and journeys", async () => {
+	const { railCompletions } = await import("../src/index.ts");
+	const rails = [{ name: "rfc", description: "Write an RFC." }, { name: "design-doc", description: "Write a design doc." }];
+	assert.deepEqual(railCompletions("", rails, [])?.map((item) => item.label), ["list", "check", "log", "resume", "abort", "docs", "new", "rfc", "design-doc"]);
+	assert.deepEqual(railCompletions("r", rails, [])?.map((item) => item.value), ["resume ", "rfc "]);
+	assert.deepEqual(railCompletions("check d", rails, [])?.map((item) => item.value), ["check design-doc"]);
+	assert.deepEqual(railCompletions("resume j-", rails, ["j-abc"])?.map((item) => item.value), ["resume j-abc"]);
+	assert.equal(railCompletions("rfc some input", rails, []), null);
+	assert.equal(railCompletions("x", rails, []), null);
+});
+
+test("session start registers /rail:<name>, lists open rails, and rail_board refuses closed ones", async () => {
+	const { default: rails } = await import("../src/index.ts");
+	const root = mkdtempSync(join(tmpdir(), "rail-wire-"));
+	const agent = join(root, "agent");
+	const work = join(root, "work");
+	const write = (dir: string, open: boolean) => {
+		mkdirSync(dir, { recursive: true });
+		writeFileSync(join(dir, "rail.js"), `export default rail({ description: "Rail ${open}.", modelInvocation: ${open}, stations: {}, async run() { return 1; } });`);
+	};
+	write(join(agent, "rails", "open"), true);
+	write(join(agent, "rails", "closed"), false);
+	write(join(work, ".pi", "rails", "local"), true);
+	const handlers = new Map<string, (event: any, ctx: any) => unknown>();
+	const commands = new Map<string, { description: string }>();
+	const toolsByName = new Map<string, any>();
+	const pi = {
+		on: (event: string, handler: (event: any, ctx: any) => unknown) => handlers.set(event, handler),
+		registerTool: (tool: any) => toolsByName.set(tool.name, tool),
+		registerCommand: (name: string, options: { description: string }) => commands.set(name, options),
+		sendUserMessage() {},
+		sendMessage() {},
+		appendEntry() {},
+		exec: async () => ({ stdout: "", stderr: "", code: 0 }),
+		getAllTools: () => [],
+		getActiveTools: () => [],
+		getThinkingLevel: () => "off",
+	};
+	const before = process.env.PI_CODING_AGENT_DIR;
+	process.env.PI_CODING_AGENT_DIR = agent;
+	try {
+		rails(pi as any);
+		const ctx = { cwd: work, hasUI: false, isProjectTrusted: () => false, sessionManager: { getBranch: () => [] } };
+		handlers.get("session_start")?.({ type: "session_start" }, ctx);
+		assert.deepEqual([...commands.keys()].sort(), ["rail", "rail:closed", "rail:open"], "an untrusted project's rails get no command");
+		assert.equal(commands.get("rail:open")?.description, "Rail · Rail true.");
+		const event = { systemPromptOptions: { sections: {} as Record<string, string> } };
+		handlers.get("before_agent_start")?.(event, ctx);
+		assert.match(event.systemPromptOptions.sections.rails, /\n- open: Rail true\.$/);
+		const board = toolsByName.get("rail_board");
+		const refused = await board.execute("1", { rail: "closed" }, undefined, undefined, ctx);
+		assert.equal(refused.isError, true);
+		assert.match(refused.content[0].text, /not open to the agent/);
+		const boarded = await board.execute("2", { rail: "open" }, undefined, undefined, ctx);
+		assert.equal(boarded.isError, undefined);
+	} finally {
+		if (before === undefined) delete process.env.PI_CODING_AGENT_DIR;
+		else process.env.PI_CODING_AGENT_DIR = before;
+	}
 });

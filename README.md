@@ -28,11 +28,14 @@ Rails are found in `<project>/.pi/rails/<name>/rail.js` (only in projects pi tru
 | `/rail list` | the installed rails |
 | `/rail check <name>` | every station, its tools, skills and commands, before you run anything |
 | `/rail <name> <input>` | starts a journey; input is JSON, or plain text for the first input field |
+| `/rail:<name> <input>` | the same, one command per rail in the `/` list, marked `Rail ·` (like pi's `/skill:<name>`) |
 | `/rail log [journey]` | the logbook of the latest or a named journey |
 | `/rail resume [journey]` | continues an unfinished journey |
 | `/rail abort` | stops the running journey, or closes an unfinished one |
 | `/rail docs` | puts the link to the authoring guide into the conversation |
-| `/rail new <name>` | creates `.pi/rails/<name>` to start from, and puts the guide's link into the conversation |
+| `/rail new <name>` | creates `.pi/rails/<name>` to start from, with `rails.d.ts` so editors check `rail.js`, and puts the guide's link into the conversation |
+
+`/rail` completes subcommands, rail names and journeys with Tab. A rail with `modelInvocation: true` is open to the agent: it is listed in the agent's prompt, and the agent may start it with `rail_board`. Every other rail only starts when you start it. Both shipped rails are open.
 
 ## Cache safety
 
@@ -40,9 +43,9 @@ Using rails never breaks the prompt cache. Everything pi-rails adds to the prefi
 
 - the tools `rail_submit` (a station's answer) and `rail_board` (the agent starts a rail),
 - their lines in the system prompt,
-- a `<rails>` section next to pi's own `<docs>`, with the paths to the [authoring guide](docs/authoring.md), the domain model and the example rail.
+- a `<rails>` section next to pi's own `<docs>`, with the paths to the [authoring guide](docs/authoring.md), the domain model and the example rail, and the rails with `modelInvocation: true`, read once at session start.
 
-After that, nothing changes: starting, running, pausing or resuming a journey keeps the system prompt, the tool list, the model and the thinking level exactly as pi started with them, and every request only appends to the one before. Station tool limits are enforced by blocking calls, never by switching tools. Adding or editing rails mid-session changes nothing either, because rails are not listed in the prompt.
+After that, nothing changes: starting, running, pausing or resuming a journey keeps the system prompt, the tool list, the model and the thinking level exactly as pi started with them, and every request only appends to the one before. Station tool limits are enforced by blocking calls, never by switching tools. Adding or editing rails mid-session changes nothing either: the list of open rails and the `/rail:<name>` commands are read at session start, and change only with `/reload` or a new session.
 
 `npm run e2e` checks this: it shows that installing adds only the items above, then runs a full journey and checks that every request has the system prompt and tools of a freshly started pi, carries no system prompt patch, and appends to the request before it.
 

@@ -16,6 +16,7 @@ export type Rail = {
 	dir: string;
 	hash: string;
 	description: string;
+	modelInvocation: boolean;
 	input: JsonSchema;
 	stations: Record<string, Station>;
 	principles: string;
@@ -89,6 +90,8 @@ export function loadRail(dir: string, name: string): Rail {
 	const raw = evaluate(readFileSync(file, "utf8"), file);
 	if (typeof raw.run !== "function") throw new Error(`${file}: rail({...}) needs an async run(j, input)`);
 	if (typeof raw.description !== "string" || !raw.description.trim()) throw new Error(`${file}: rail({...}) needs a description`);
+	if (raw.modelInvocation !== undefined && typeof raw.modelInvocation !== "boolean")
+		throw new Error(`${file}: modelInvocation must be true or false`);
 	const briefs = new Map<string, Map<string, string>>();
 	const briefFile = (fileName: string) => {
 		if (!briefs.has(fileName)) {
@@ -130,6 +133,7 @@ export function loadRail(dir: string, name: string): Rail {
 		dir,
 		hash: hashDir(dir),
 		description: raw.description.trim(),
+		modelInvocation: raw.modelInvocation === true,
 		input: shapeSchema(raw.input ?? {}, "input") as JsonSchema,
 		stations,
 		principles: existsSync(principlesPath) ? readFileSync(principlesPath, "utf8").trim() : "",

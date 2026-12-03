@@ -83,6 +83,7 @@ const Revised = { rejected: [{ claim: "text", why: "text" }], grow: [{ section: 
 
 export default rail({
   description: "Write a design doc of the right scope and size: frame the change, compute which sections it needs and how long each may be, agree the scope, pick the approach, draft, prove the structure, review from both sides (too much, too little), publish.",
+  modelInvocation: true,
   input: { topic: "text", author: "text?", dir: "text?" },
 
   stations: {

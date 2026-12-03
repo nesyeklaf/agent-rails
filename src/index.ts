@@ -1,5 +1,5 @@
 import { randomBytes } from "node:crypto";
-import { existsSync, mkdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { AskStation, DriveStation, Rail, RunStation, SpawnStation } from "./define.ts";
@@ -17,13 +17,54 @@ type Active = { id: string; rail: Rail; abort: AbortController; station?: string
 
 const ROOT = fileURLToPath(new URL("..", import.meta.url)).replace(/\/$/, "");
 const DOCS = fileURLToPath(new URL("../docs/authoring.md", import.meta.url));
-const SECTION = [
+const TYPES = join(ROOT, "types", "rails.d.ts");
+const DOCS_SECTION = [
 	"pi-rails documentation (read when the user asks about rails or /rail, and before writing or changing a rail):",
 	`- Guide to building rails: ${DOCS}`,
 	`- Domain model (the words rails use): ${ROOT}/docs/domain-model.md`,
 	`- Example rail: ${ROOT}/rails/rfc`,
 	"- Rails live in .pi/rails/<name>/ and ~/.pi/agent/rails/<name>/. /rail list shows them, /rail check <name> shows one before it runs.",
-].join("\n");
+];
+const SUBCOMMANDS: [string, string][] = [
+	["list", "the installed rails"],
+	["check", "a rail's stations before it runs"],
+	["log", "the logbook of a journey"],
+	["resume", "continue an unfinished journey"],
+	["abort", "stop the running journey"],
+	["docs", "the authoring guide"],
+	["new", "scaffold a rail in .pi/rails"],
+];
+
+export type AgentRail = { name: string; description: string };
+
+/** The <rails> prompt section: the docs, and the rails the agent may start. Built once per session start, so the prefix stays fixed. */
+export function railsSection(agentRails: AgentRail[]): string {
+	if (!agentRails.length) return DOCS_SECTION.join("\n");
+	return [
+		...DOCS_SECTION,
+		"",
+		"Rails you may start yourself with rail_board when a task matches one (fixed when this session started):",
+		...agentRails.map((rail) => `- ${rail.name}: ${rail.description}`),
+	].join("\n");
+}
+
+/** Argument completions for /rail: subcommands and rail names first, then rail names after check, journeys after log and resume. */
+export function railCompletions(prefix: string, rails: AgentRail[], journeyIds: string[]): { value: string; label: string; description?: string }[] | null {
+	const words = prefix.trimStart().split(/\s+/);
+	if (words.length === 1) {
+		const word = words[0] ?? "";
+		const items = [
+			...SUBCOMMANDS.map(([name, description]) => ({ value: `${name} `, label: name, description })),
+			...rails.map((rail) => ({ value: `${rail.name} `, label: rail.name, description: `Rail · ${rail.description}` })),
+		].filter((item) => item.label.startsWith(word));
+		return items.length ? items : null;
+	}
+	if (words.length !== 2) return null;
+	const [command, word = ""] = words;
+	const names = command === "check" ? rails.map((rail) => ({ label: rail.name, description: rail.description })) : command === "log" || command === "resume" ? journeyIds.map((id) => ({ label: id, description: "journey" })) : [];
+	const items = names.filter((item) => item.label.startsWith(word)).map((item) => ({ value: `${command} ${item.label}`, label: item.label, description: item.description }));
+	return items.length ? items : null;
+}
 const DOCS_URL = "https://github.com/nesyeklaf/pi-rails/blob/main/docs/authoring.md";
 const PASS = "Pass it to the next station";
 const PAUSE = "Pause the journey and send it normally";
@@ -35,6 +76,7 @@ export default function rails(pi: Pi) {
 	let pendingBoard: { rail: Rail; input: unknown } | undefined;
 	let held: string[] = [];
 	let note = "";
+	let agentRails: AgentRail[] = [];
 	const skills = new Map<string, SkillRef>();
 
 	const session = installSession(pi, () => Boolean(active));
@@ -47,13 +89,14 @@ export default function rails(pi: Pi) {
 
 	pi.on("session_start", (_event, ctx) => {
 		remember(ctx);
+		agentRails = registerRailCommands(ctx);
 		const open = latestOpen(ctx.sessionManager.getBranch());
 		if (open && ctx.hasUI) ctx.ui.notify(`Rail ${open.start.rail}: journey ${open.start.journey} is unfinished. /rail resume continues it.`, "info");
 	});
 	pi.on("before_agent_start", (event: { systemPromptOptions?: { skills?: SkillRef[]; sections?: Record<string, string> } }, ctx) => {
 		remember(ctx);
 		learnSkills(event.systemPromptOptions?.skills);
-		if (event.systemPromptOptions?.sections) event.systemPromptOptions.sections.rails = SECTION;
+		if (event.systemPromptOptions?.sections) event.systemPromptOptions.sections.rails = railsSection(agentRails);
 	});
 	pi.on("agent_settled", (_event, ctx) => {
 		remember(ctx);
@@ -228,6 +271,43 @@ export default function rails(pi: Pi) {
 	}
 
 	const trusted = (ctx: Ctx) => ctx.isProjectTrusted?.() !== false;
+	const tell = (ctx: Ctx, text: string, level: "info" | "warning" | "error" = "info") => (ctx.hasUI ? ctx.ui.notify(text, level) : console.log(text));
+
+	/** The rails this session may run: project rails only in a trusted project. Loading errors keep a rail visible, with the error. */
+	function knownRails(ctx: Ctx): (AgentRail & { modelInvocation: boolean })[] {
+		const open = trusted(ctx);
+		return listRails(ctx.cwd)
+			.filter((place) => place.scope === "user" || open)
+			.map((place) => {
+				try {
+					const rail = findRail(ctx.cwd, place.name, open);
+					return { name: rail.name, description: rail.description, modelInvocation: rail.modelInvocation };
+				} catch (error) {
+					return { name: place.name, description: `does not load: ${(error as Error).message}`, modelInvocation: false };
+				}
+			});
+	}
+
+	/** One /rail:<name> command per rail, like pi's /skill:<name>. Returns the rails the agent may start. */
+	function registerRailCommands(ctx: Ctx): AgentRail[] {
+		const rails = knownRails(ctx);
+		for (const known of rails) {
+			pi.registerCommand(`rail:${known.name}`, {
+				description: `Rail · ${known.description}`,
+				handler: async (args, ctx) => {
+					remember(ctx);
+					learnSkills(ctx.getSystemPromptOptions?.().skills);
+					try {
+						const rail = findRail(ctx.cwd, known.name, trusted(ctx));
+						void begin(ctx, rail, parseInput(rail, args));
+					} catch (error) {
+						tell(ctx, (error as Error).message, "error");
+					}
+				},
+			});
+		}
+		return rails.filter((rail) => rail.modelInvocation).map(({ name, description }) => ({ name, description }));
+	}
 
 	function describe(rail: Rail): string {
 		const lines = [`${rail.name} (${rail.hash}): ${rail.description}`];
@@ -255,6 +335,14 @@ export default function rails(pi: Pi) {
 
 	pi.registerCommand("rail", {
 		description: "Rails: /rail <name> [input] starts a journey; /rail list, check <name>, resume, abort, log, docs, new <name>",
+		getArgumentCompletions: (prefix: string) => {
+			if (!latest) return null;
+			try {
+				return railCompletions(prefix, knownRails(latest), [...journeys(latest.sessionManager.getBranch()).keys()]);
+			} catch {
+				return null;
+			}
+		},
 		handler: async (args, ctx) => {
 			remember(ctx);
 			learnSkills(ctx.getSystemPromptOptions?.().skills);
@@ -277,7 +365,7 @@ export default function rails(pi: Pi) {
 					const dir = join(ctx.cwd, ".pi", "rails", name);
 					if (existsSync(dir)) return say(`${dir} exists already.`, "warning");
 					scaffold(dir, name);
-					pi.sendMessage({ customType: ENTRY, content: `${docsNote()}\n\nA new rail ${name} is at ${dir}: rail.js, briefs.md and principles.md, ready to fill in.`, display: true }, { triggerTurn: false });
+					pi.sendMessage({ customType: ENTRY, content: `${docsNote()}\n\nA new rail ${name} is at ${dir}: rail.js, briefs.md and principles.md, ready to fill in; rails.d.ts gives editors the types. It becomes /rail:${name} after /reload.`, display: true }, { triggerTurn: false });
 				} else if (word === "check") {
 					say(describe(findRail(ctx.cwd, rest[0] ?? "", trusted(ctx))));
 				} else if (word === "log") {
@@ -325,7 +413,7 @@ export default function rails(pi: Pi) {
 		description:
 			`Start a rail: a program that drives this session station by station. The journey starts when your turn ends; end your turn right after this call. Its result arrives as a message when it is done.`,
 		promptSnippet: "Start a rail (a programmed procedure) in this session",
-		promptGuidelines: ["Use rail_board when a task matches an installed rail; list them with /rail list. End your turn right after rail_board."],
+		promptGuidelines: ["Use rail_board when a task matches a rail listed in the <rails> section. End your turn right after rail_board."],
 		parameters: {
 			type: "object",
 			properties: { rail: { type: "string", description: "The rail's name" }, input: { description: "The rail's input, an object matching its input shape" } },
@@ -336,6 +424,8 @@ export default function rails(pi: Pi) {
 			try {
 				if (active) throw new Error(`journey ${active.id} is running`);
 				const rail = findRail(ctx.cwd, params.rail, trusted(ctx));
+				if (!rail.modelInvocation)
+					throw new Error(`rail ${rail.name} is not open to the agent (no modelInvocation: true). The user starts it with /rail:${rail.name}.`);
 				const raw = typeof params.input === "string" ? params.input : JSON.stringify(params.input ?? {});
 				pendingBoard = { rail, input: parseInput(rail, raw) };
 				return { content: [{ type: "text", text: `Rail ${rail.name} boards when this turn ends. End your turn now.` }], details: undefined, terminate: true };
@@ -359,8 +449,13 @@ export function scaffold(dir: string, name: string): void {
 	mkdirSync(dir, { recursive: true });
 	writeFileSync(
 		join(dir, "rail.js"),
-		`export default rail({
+		`// @ts-check
+/// <reference path="./rails.d.ts" />
+
+export default rail({
   description: "What ${name} does, in one sentence.",
+  // true lets the agent start this rail itself with rail_board.
+  modelInvocation: false,
   input: { task: "text" },
   stations: {
     work: drive("work", { tools: ["read", "edit", "write", "bash"], output: { done: "text" } }),
@@ -374,6 +469,7 @@ export function scaffold(dir: string, name: string): void {
 });
 `,
 	);
+	writeFileSync(join(dir, "rails.d.ts"), readFileSync(TYPES, "utf8"));
 	writeFileSync(join(dir, "briefs.md"), `# ${name}: briefs\n\n## work\n\nDo this task: $task\n`);
 	writeFileSync(join(dir, "principles.md"), `# ${name}: principles\n\n1. Write the rules that hold in every station here.\n`);
 }
