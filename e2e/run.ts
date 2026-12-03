@@ -172,8 +172,8 @@ for (const [i, body] of main.entries()) {
 	const now = JSON.stringify(body.messages.slice(0, main[i - 1].messages.length));
 	assert.equal(now, before, `request ${i} rewrote earlier messages instead of appending`);
 }
-const plain = await firstRequest({ work, agent, withExtension: false });
-assert.equal(head(main[0]), head(plain), "the journey's system prompt and tools differ from pi without pi-rails");
-console.log(`cache: ${main.length} main-session requests, same system prompt and tools as pi without pi-rails, every one appends to the last`);
+const idle = await firstRequest({ work, agent, withExtension: true });
+assert.equal(head(main[0]), head(idle), "the journey's system prompt and tools differ from a freshly started pi with pi-rails");
+console.log(`cache: ${main.length} main-session requests, same system prompt and tools as freshly started pi, every one appends to the last`);
 console.log("e2e: ok");
 process.exit(0);

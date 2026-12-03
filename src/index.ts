@@ -16,6 +16,7 @@ import { runChild } from "./spawn.ts";
 type Active = { id: string; rail: Rail; abort: AbortController; station?: string; boarded: boolean };
 
 const DOCS = fileURLToPath(new URL("../docs/authoring.md", import.meta.url));
+const SKILLS = fileURLToPath(new URL("../skills", import.meta.url));
 const DOCS_URL = "https://github.com/nesyeklaf/pi-rails/blob/main/docs/authoring.md";
 const PASS = "Pass it to the next station";
 const PAUSE = "Pause the journey and send it normally";
@@ -37,6 +38,7 @@ export default function rails(pi: Pi) {
 		for (const skill of list ?? []) skills.set(skill.name, { name: skill.name, filePath: skill.filePath, baseDir: skill.baseDir });
 	};
 
+	pi.on("resources_discover", () => ({ skillPaths: [SKILLS] }));
 	pi.on("session_start", (_event, ctx) => {
 		remember(ctx);
 		const open = latestOpen(ctx.sessionManager.getBranch());
@@ -103,7 +105,7 @@ export default function rails(pi: Pi) {
 			drive: (station, info, vars) =>
 				stopped(() => {
 					const here = usable(station);
-					const prompt = stationPrompt(rail, here, info, vars, { skills, note: takeNote() });
+					const prompt = stationPrompt(rail, here, info, vars, { skills, note: takeNote(), answerBy: "tool" });
 					return session.drive(ctx, info.station, prompt, here.tools, here.output);
 				}),
 			spawn: (station: SpawnStation, info, vars) => stopped(() => spawnStation(station, info, vars)),
@@ -126,7 +128,7 @@ export default function rails(pi: Pi) {
 			let problem = "";
 			for (let attempt = 0; attempt < 2; attempt++) {
 				const prompt =
-					stationPrompt(rail, station, info, vars, { skills }) +
+					stationPrompt(rail, station, info, vars, { skills, answerBy: "text" }) +
 					(problem ? `\n\nYour last answer was rejected: ${problem}. Answer again.` : "");
 				const text = await runChild({ cwd: ctx.cwd, prompt, model, thinking: pi.getThinkingLevel(), tools: station.tools, signal });
 				if (!station.output) return { said: text };
@@ -161,7 +163,7 @@ export default function rails(pi: Pi) {
 		const needed = Object.values(rail.stations).flatMap((station) => (station.kind === "drive" ? station.tools : []));
 		const missing = [...new Set(needed)].filter((tool) => !activeTools.has(tool));
 		if (missing.length && ctx.hasUI) {
-			ctx.ui.notify(`Rail ${rail.name}: ${missing.join(", ")} not active in this session, so its stations go without. pi-rails never changes the active tools.`, "warning");
+			ctx.ui.notify(`Rail ${rail.name}: ${missing.join(", ")} not active in this session, so its stations go without. Rails never change the active tools after pi started.`, "warning");
 		}
 		const id = options.resume?.start.journey ?? `j-${randomBytes(3).toString("hex")}`;
 		const current: Active = { id, rail, abort: new AbortController(), boarded: Boolean(options.boarded) };
@@ -309,8 +311,6 @@ export default function rails(pi: Pi) {
 			}
 		},
 	});
-
-	if (process.env.RAILS_AGENT !== "1") return;
 
 	pi.registerTool({
 		name: "rail_board",

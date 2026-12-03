@@ -8,7 +8,7 @@ Rails for [pi](https://pi.dev): skills whose course is a program. A rail's code 
 | **Rail** | code | its own session |
 | Workflow | code | many sessions |
 
-**How to build a rail: [docs/authoring.md](docs/authoring.md).** The words used here: [docs/domain-model.md](docs/domain-model.md).
+**How to build a rail: [docs/authoring.md](docs/authoring.md).** The agent finds it through the `rails` skill. The words used here: [docs/domain-model.md](docs/domain-model.md).
 
 ## Install
 
@@ -29,26 +29,26 @@ Rails are found in `<project>/.pi/rails/<name>/rail.js` (only in projects pi tru
 | `/rail log [journey]` | the logbook of the latest or a named journey |
 | `/rail resume [journey]` | continues an unfinished journey |
 | `/rail abort` | stops the running journey, or closes an unfinished one |
-| `/rail docs` | puts the link to the authoring guide into the conversation |
+| `/rail docs` | puts the link to the authoring guide into the conversation (the `rails` skill already points there) |
 | `/rail new <name>` | creates `.pi/rails/<name>` to start from, and puts the guide's link into the conversation |
 
 ## Cache safety
 
-pi-rails is built so that installing it costs no prompt cache.
+Using rails never breaks the prompt cache. Everything pi-rails adds to the prefix is fixed when pi starts:
 
-- **Installed, no journey running:** pi's requests are byte-identical to pi without pi-rails. It registers no tools, adds no prompt lines, and its hooks change nothing.
-- **During a journey:** the system prompt, the tool list, the model and the thinking level stay exactly as they were. Every request only appends to the one before. Station tool limits are enforced by blocking calls, not by switching tools, and station answers come as JSON in the reply, not through a tool.
-- **The authoring guide:** `/rail docs` and `/rail new` append the link at the end of the conversation, where it costs nothing.
+- the tools `rail_submit` (a station's answer) and `rail_board` (the agent starts a rail),
+- their lines in the system prompt,
+- the `rails` skill, whose entry points at the [authoring guide](docs/authoring.md).
 
-`npm run e2e` proves both: it compares the first request with and without pi-rails byte for byte, and checks every request of a full journey against the one before.
+After that, nothing changes: starting, running, pausing or resuming a journey keeps the system prompt, the tool list, the model and the thinking level exactly as pi started with them, and every request only appends to the one before. Station tool limits are enforced by blocking calls, never by switching tools. Adding or editing rails mid-session changes nothing either, because rails are not listed in the prompt.
 
-One opt-in changes the prefix: `RAILS_AGENT=1` registers the `rail_board` tool, so the agent can start rails itself and always has the guide's path in context. The tool is there from the session's first request and never changes after that, so the cache stays warm within a session, but the prefix is no longer the same as without pi-rails.
+`npm run e2e` checks this: it shows that installing adds only the items above, then runs a full journey and compares every request with a freshly started pi and with the request before it.
 
 ## How a journey runs
 
 1. `/rail rfc ...` loads the rail, checks that its tools and skills exist, and writes a `start` entry.
 2. `run(j, input)` runs. Every `j` call is one numbered step.
-3. A `drive` step sends one prompt: the station header, the principles, the station's skills, its brief with the values filled in, the usable tools and the output schema. The `tool_call` guard blocks every other tool. The agent ends the turn with its JSON answer, which is checked against the schema.
+3. A `drive` step sends one prompt: the station header, the principles, the station's skills, its brief with the values filled in, the usable tools and the output schema. The `tool_call` guard blocks every other tool. The agent answers with `rail_submit`, which checks the value against the schema.
 4. Each finished step is written as a `call` entry with its result: the logbook. The journey ends with an `end` entry, or a `pause` entry when it can continue.
 5. `/rail resume` runs the code again; steps already in the logbook return their recorded results, so it continues where it stopped.
 
@@ -57,7 +57,6 @@ One opt-in changes the prefix: `RAILS_AGENT=1` registers the `rail_board` tool, 
 - The `vm` context keeps a rail deterministic, but it is not a security boundary: a rail runs with pi's permissions. Install rails you trust; project rails need a project pi trusts.
 - `run` stations use bubblewrap when `bwrap` is on the PATH (root read-only, project writable, network only with `net: true`). Without it they run unsandboxed. Force it with `RAILS_SANDBOX=bwrap`, turn it off with `RAILS_SANDBOX=off`.
 - `ask` needs a person: it works in the TUI and over RPC. In print mode the journey pauses there.
-- Without `RAILS_AGENT=1`, only you start rails, with `/rail`.
 
 ## Tests
 

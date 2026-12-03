@@ -51,25 +51,41 @@ export async function firstRequest(options: { work: string; agent: string; withE
 	return first;
 }
 
-function describeDiff(a: unknown, b: unknown, at = "request"): string[] {
-	if (JSON.stringify(a) === JSON.stringify(b)) return [];
-	if (a && b && typeof a === "object" && typeof b === "object") {
-		const keys = new Set([...Object.keys(a), ...Object.keys(b)]);
-		return [...keys].flatMap((key) => describeDiff((a as Record<string, unknown>)[key], (b as Record<string, unknown>)[key], `${at}.${key}`));
+function systemText(body: Body): string {
+	const first = body.messages[0] as { content?: unknown };
+	return typeof first.content === "string" ? first.content : JSON.stringify(first.content);
+}
+
+export function additions(without: Body, withRails: Body): { tools: string[]; lines: string[]; removedLines: string[]; otherKeys: string[] } {
+	const names = (body: Body) => (body.tools ?? []).map((tool) => (tool as { function: { name: string } }).function.name);
+	const tools = names(withRails).filter((name) => !names(without).includes(name));
+	const sameTools = (without.tools ?? []).every((tool) => JSON.stringify(withRails.tools ?? []).includes(JSON.stringify(tool)));
+	const before = systemText(without).split("\n");
+	const after = systemText(withRails).split("\n");
+	const lines: string[] = [];
+	let i = 0;
+	for (const line of after) {
+		if (i < before.length && line === before[i]) i++;
+		else lines.push(line);
 	}
-	return [`${at}: ${JSON.stringify(a)?.slice(0, 120)} → ${JSON.stringify(b)?.slice(0, 120)}`];
+	const removedLines = before.slice(i);
+	const otherKeys = Object.keys({ ...without, ...withRails }).filter(
+		(key) => key !== "messages" && key !== "tools" && JSON.stringify(without[key]) !== JSON.stringify(withRails[key]),
+	);
+	if (!sameTools) otherKeys.push("tools: an existing tool changed");
+	if (JSON.stringify(without.messages.slice(1)) !== JSON.stringify(withRails.messages.slice(1))) otherKeys.push("messages after the system prompt");
+	return { tools, lines, removedLines, otherKeys };
 }
 
-export async function compareInstalled(env: Record<string, string> = {}): Promise<string[]> {
-	const without = await onePrompt(false);
-	const withRails = await onePrompt(true, env);
-	return describeDiff(without, withRails);
+export async function compareInstalled(): Promise<ReturnType<typeof additions>> {
+	return additions(await onePrompt(false), await onePrompt(true));
 }
 
-if (import.meta.main ?? process.argv[1]?.endsWith("cache.ts")) {
-	const diff = await compareInstalled();
-	console.log(diff.length ? `differs from not installed:\n${diff.join("\n")}` : "first request: byte-identical with and without pi-rails");
-	const agentTool = await compareInstalled({ RAILS_AGENT: "1" });
-	console.log(`with RAILS_AGENT=1: ${agentTool.length} differences (expected: the rail_board tool and its prompt lines)`);
-	assert.deepEqual(diff, []);
+if (process.argv[1]?.endsWith("cache.ts")) {
+	const added = await compareInstalled();
+	console.log(`installing adds the tools ${added.tools.join(", ")} and ${added.lines.length} system prompt lines; it removes or changes nothing else`);
+	assert.deepEqual(added.tools.sort(), ["rail_board", "rail_submit"]);
+	assert.deepEqual(added.removedLines, []);
+	assert.deepEqual(added.otherKeys, []);
+	assert.ok(added.lines.some((line) => line.includes("<name>rails</name>")), "the rails skill, with the path to the guide, is in the prompt");
 }

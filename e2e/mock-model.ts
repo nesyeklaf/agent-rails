@@ -39,7 +39,7 @@ function rfc(prompt: string, fixed: boolean): { path: string; content: string } 
 const lensRounds = new Map<string, number>();
 
 function script(station: string, step: number, prompt: string): Action {
-	const submit = (value: unknown): Action => ({ text: `Done.\n\n\`\`\`json\n${JSON.stringify(value)}\n\`\`\`` });
+	const submit = (value: unknown): Action => ({ tool: "rail_submit", args: { value } });
 	const fixing = prompt.includes("Fix these before anything else");
 	switch (station) {
 		case "frame":

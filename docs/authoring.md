@@ -1,6 +1,6 @@
 # How to build a rail
 
-A rail is a skill whose course is a program. Its code decides which station comes next, which branch to take and whether a gate opens. The agent works inside one station at a time and cannot skip, reorder or declare a station done. Every finished station goes into the session's logbook.
+A rail is a skill whose course is a program. Its code decides which station comes next, which branch to take and whether a gate opens. The agent works inside one station at a time and cannot skip, reorder or declare a station done. The agent can start a rail itself with `rail_board`; you start one with `/rail <name>`. Every finished station goes into the session's logbook.
 
 Use a rail when the order of steps matters and must be checkable afterwards. Use a skill when the agent may decide how to get there.
 
@@ -52,7 +52,7 @@ export default rail({
 
 | Declared with | Called as | What happens |
 |---|---|---|
-| `drive(brief, { tools, skills, output })` | `await j.drive(name, vars)` | One turn of this session's agent. Calls to tools outside `tools` are blocked. With `output`, the agent ends the turn with a JSON block that must match it; one reminder, then the station fails. Without `output` you get `{ said }`. |
+| `drive(brief, { tools, skills, output })` | `await j.drive(name, vars)` | One turn of this session's agent. Calls to tools outside `tools` are blocked. With `output`, the agent answers through `rail_submit`, which checks the value against it; one reminder, then the station fails. Without `output` you get `{ said }`. |
 | `spawn(brief, { tools, skills, output })` | `await j.spawn(name, vars)` | A fresh pi process with only `tools`, no extensions and no session. Answers JSON like a drive station. Independent spawns can run together with `Promise.all`. |
 | `run(argv, { net, timeout })` | `await j.run(name, args)` | A command without a shell, in the project folder. `args` are appended as separate words, so a value can never become shell code. Returns `{ ok, code, stdout, stderr }`. Sandboxed with bubblewrap when installed; network only with `net: true`. |
 | `ask(title)` | `await j.ask(name, { text, choices, comment })` | A question to the person. Returns the choice. With `comment: true` it returns `{ choice, comment }` and asks for a comment on every choice but the first. |
@@ -60,7 +60,7 @@ export default rail({
 
 `brief` is a section name in `briefs.md`, `"<file>.md#<section>"`, or a list of them, joined in order.
 
-Station `tools` must be active in the session. A rail never changes the active tools, because that would change the request prefix and cost the prompt cache. A tool that isn't active is left out of the station, and `/rail <name>` says so when the journey starts.
+Station `tools` must be active in the session. A rail never changes the active tools after pi started, because that would change the request prefix and cost the prompt cache. A tool that isn't active is left out of the station, and `/rail <name>` says so when the journey starts. `rail_submit` needs no listing: a station with `output` allows it.
 
 ## Shapes
 
