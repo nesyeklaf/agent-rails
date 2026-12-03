@@ -167,6 +167,7 @@ const head = (body: Body) => JSON.stringify({ system: body.messages[0], tools: b
 assert.ok(main.length > 10);
 for (const [i, body] of main.entries()) {
 	assert.equal(head(body), head(main[0]), `request ${i} changed the system prompt or the tools`);
+	assert.ok(body.messages.slice(1).every((m) => m.role !== "system" && m.role !== "developer"), `request ${i} carries a system prompt patch`);
 	if (i === 0) continue;
 	const before = JSON.stringify(main[i - 1].messages);
 	const now = JSON.stringify(body.messages.slice(0, main[i - 1].messages.length));

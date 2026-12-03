@@ -15,8 +15,15 @@ import { runChild } from "./spawn.ts";
 
 type Active = { id: string; rail: Rail; abort: AbortController; station?: string; boarded: boolean };
 
+const ROOT = fileURLToPath(new URL("..", import.meta.url)).replace(/\/$/, "");
 const DOCS = fileURLToPath(new URL("../docs/authoring.md", import.meta.url));
-const SKILLS = fileURLToPath(new URL("../skills", import.meta.url));
+const SECTION = [
+	"pi-rails documentation (read when the user asks about rails or /rail, and before writing or changing a rail):",
+	`- Guide to building rails: ${DOCS}`,
+	`- Domain model (the words rails use): ${ROOT}/docs/domain-model.md`,
+	`- Example rail: ${ROOT}/rails/rfc`,
+	"- Rails live in .pi/rails/<name>/ and ~/.pi/agent/rails/<name>/. /rail list shows them, /rail check <name> shows one before it runs.",
+].join("\n");
 const DOCS_URL = "https://github.com/nesyeklaf/pi-rails/blob/main/docs/authoring.md";
 const PASS = "Pass it to the next station";
 const PAUSE = "Pause the journey and send it normally";
@@ -38,15 +45,15 @@ export default function rails(pi: Pi) {
 		for (const skill of list ?? []) skills.set(skill.name, { name: skill.name, filePath: skill.filePath, baseDir: skill.baseDir });
 	};
 
-	pi.on("resources_discover", () => ({ skillPaths: [SKILLS] }));
 	pi.on("session_start", (_event, ctx) => {
 		remember(ctx);
 		const open = latestOpen(ctx.sessionManager.getBranch());
 		if (open && ctx.hasUI) ctx.ui.notify(`Rail ${open.start.rail}: journey ${open.start.journey} is unfinished. /rail resume continues it.`, "info");
 	});
-	pi.on("before_agent_start", (event: { systemPromptOptions?: { skills?: SkillRef[] } }, ctx) => {
+	pi.on("before_agent_start", (event: { systemPromptOptions?: { skills?: SkillRef[]; sections?: Record<string, string> } }, ctx) => {
 		remember(ctx);
 		learnSkills(event.systemPromptOptions?.skills);
+		if (event.systemPromptOptions?.sections) event.systemPromptOptions.sections.rails = SECTION;
 	});
 	pi.on("agent_settled", (_event, ctx) => {
 		remember(ctx);
@@ -316,7 +323,7 @@ export default function rails(pi: Pi) {
 		name: "rail_board",
 		label: "Rail board",
 		description:
-			`Start a rail: a program that drives this session station by station. The journey starts when your turn ends; end your turn right after this call. Its result arrives as a message when it is done. To write or change a rail, read ${DOCS} first.`,
+			`Start a rail: a program that drives this session station by station. The journey starts when your turn ends; end your turn right after this call. Its result arrives as a message when it is done.`,
 		promptSnippet: "Start a rail (a programmed procedure) in this session",
 		promptGuidelines: ["Use rail_board when a task matches an installed rail; list them with /rail list. End your turn right after rail_board."],
 		parameters: {

@@ -87,5 +87,6 @@ if (process.argv[1]?.endsWith("cache.ts")) {
 	assert.deepEqual(added.tools.sort(), ["rail_board", "rail_submit"]);
 	assert.deepEqual(added.removedLines, []);
 	assert.deepEqual(added.otherKeys, []);
-	assert.ok(added.lines.some((line) => line.includes("<name>rails</name>")), "the rails skill, with the path to the guide, is in the prompt");
+	assert.ok(added.lines.includes("<rails>") && added.lines.some((line) => line.includes("docs/authoring.md")), "the rails section with the path to the guide is in the prompt");
+	console.log(added.lines.filter((line) => line.startsWith("<rails>") || line.startsWith("- ") || line.startsWith("pi-rails") || line === "</rails>").join("\n"));
 }

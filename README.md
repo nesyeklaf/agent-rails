@@ -8,7 +8,7 @@ Rails for [pi](https://pi.dev): skills whose course is a program. A rail's code 
 | **Rail** | code | its own session |
 | Workflow | code | many sessions |
 
-**How to build a rail: [docs/authoring.md](docs/authoring.md).** The agent finds it through the `rails` skill. The words used here: [docs/domain-model.md](docs/domain-model.md).
+**How to build a rail: [docs/authoring.md](docs/authoring.md).** The agent always has the path in its system prompt, the way pi gives it pi's own docs. The words used here: [docs/domain-model.md](docs/domain-model.md).
 
 ## Install
 
@@ -29,7 +29,7 @@ Rails are found in `<project>/.pi/rails/<name>/rail.js` (only in projects pi tru
 | `/rail log [journey]` | the logbook of the latest or a named journey |
 | `/rail resume [journey]` | continues an unfinished journey |
 | `/rail abort` | stops the running journey, or closes an unfinished one |
-| `/rail docs` | puts the link to the authoring guide into the conversation (the `rails` skill already points there) |
+| `/rail docs` | puts the link to the authoring guide into the conversation |
 | `/rail new <name>` | creates `.pi/rails/<name>` to start from, and puts the guide's link into the conversation |
 
 ## Cache safety
@@ -38,11 +38,11 @@ Using rails never breaks the prompt cache. Everything pi-rails adds to the prefi
 
 - the tools `rail_submit` (a station's answer) and `rail_board` (the agent starts a rail),
 - their lines in the system prompt,
-- the `rails` skill, whose entry points at the [authoring guide](docs/authoring.md).
+- a `<rails>` section next to pi's own `<docs>`, with the paths to the [authoring guide](docs/authoring.md), the domain model and the example rail.
 
 After that, nothing changes: starting, running, pausing or resuming a journey keeps the system prompt, the tool list, the model and the thinking level exactly as pi started with them, and every request only appends to the one before. Station tool limits are enforced by blocking calls, never by switching tools. Adding or editing rails mid-session changes nothing either, because rails are not listed in the prompt.
 
-`npm run e2e` checks this: it shows that installing adds only the items above, then runs a full journey and compares every request with a freshly started pi and with the request before it.
+`npm run e2e` checks this: it shows that installing adds only the items above, then runs a full journey and checks that every request has the system prompt and tools of a freshly started pi, carries no system prompt patch, and appends to the request before it.
 
 ## How a journey runs
 
