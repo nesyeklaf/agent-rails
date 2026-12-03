@@ -17,6 +17,8 @@ pi install git:github.com/nesyeklaf/pi-rails
 mkdir -p ~/.pi/agent/rails && ln -s <checkout>/rails/rfc ~/.pi/agent/rails/rfc
 ```
 
+The repo ships two rails: `rfc` writes an RFC that decides one question; `design-doc` writes a design doc whose sections and word budgets follow from facts about the change (how far it reaches, whether it can be undone, who builds it), and grows a section only where a reviewer shows something is missing. Link either the same way.
+
 Rails are found in `<project>/.pi/rails/<name>/rail.js` (only in projects pi trusts) and `~/.pi/agent/rails/<name>/rail.js`.
 
 ## Use
