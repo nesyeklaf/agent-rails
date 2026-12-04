@@ -3,7 +3,7 @@ import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join, relative } from "node:path";
 import vm from "node:vm";
 import { sections, splitRef } from "./brief.ts";
-import { type JsonSchema, type Shape, toSchema } from "./schema.ts";
+import { check, coerce, type JsonSchema, type Shape, toSchema } from "./schema.ts";
 
 export type DriveStation = { kind: "drive"; brief: string[]; tools: string[]; skills: string[]; output?: JsonSchema };
 export type SpawnStation = { kind: "spawn"; brief: string[]; tools: string[]; skills: string[]; output?: JsonSchema };
@@ -163,4 +163,32 @@ export function preflight(rail: Rail, known: { tools?: Set<string>; skills?: Set
 		if (known.skills) for (const skill of station.skills) if (!known.skills.has(skill)) problems.push(`station ${id}: skill ${skill} is not installed`);
 	}
 	return problems;
+}
+
+/** A rail's input from the text after its name: a JSON object, or plain text for the first input field. */
+export function parseRailInput(rail: Rail, text: string): unknown {
+	const trimmed = text.trim();
+	let value: unknown;
+	if (trimmed.startsWith("{")) value = JSON.parse(trimmed);
+	else {
+		const first = (rail.input.required ?? [])[0] ?? Object.keys(rail.input.properties ?? {})[0];
+		value = first && trimmed ? { [first]: trimmed } : {};
+	}
+	const problem = check(coerce(value, rail.input), rail.input, "input");
+	if (problem) throw new Error(`${problem}. Input shape: ${JSON.stringify(rail.input.properties ?? {})}`);
+	return coerce(value, rail.input);
+}
+
+/** One line per station: what /rail check shows before a rail runs. */
+export function describeRail(rail: Rail): string {
+	const lines = [`${rail.name} (${rail.hash}): ${rail.description}`];
+	for (const [id, station] of Object.entries(rail.stations)) {
+		if (station.kind === "run") lines.push(`  ${id}: run ${station.argv.join(" ")}${station.net ? " [network]" : ""}`);
+		else if (station.kind === "ask") lines.push(`  ${id}: ask`);
+		else
+			lines.push(
+				`  ${id}: ${station.kind} tools=${station.tools.join(",") || "none"}${station.skills.length ? ` skills=${station.skills.join(",")}` : ""}${station.output ? " → value" : ""}`,
+			);
+	}
+	return lines.join("\n");
 }

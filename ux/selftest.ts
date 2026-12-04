@@ -1,8 +1,10 @@
-// Self-test: start pi in a detached tmux pane at the owner's phone size, drive it by a scenario, record every screen.
+// Self-test: start pi (or Claude Code) in a detached tmux pane at the owner's phone size, drive it by a scenario, record every screen.
 //   node ux/selftest.ts ux/scenarios/design-doc.json [--model anthropic/claude-haiku-5-5] [--thinking high] [--out DIR] [-- PI_ARGS...]
 // Arguments after -- go to pi, e.g. -- --no-extensions -e ../pi-rails-ux/src/index.ts to test a work tree.
-// A scenario is JSON: { "cwd"?: "...", "rails"?: ["ux/rails/<name>"], "steps": Step[] }. Without cwd it runs in a
-// fresh temp folder. "rails" (paths relative to the repo) are linked into <cwd>/.pi/rails and pi gets --approve.
+// A scenario is JSON: { "agent"?: "pi" | "claude", "cwd"?: "...", "rails"?: ["ux/rails/<name>"], "steps": Step[] }. Without
+// cwd it runs in a fresh temp folder. "rails" (paths relative to the repo) are linked into <cwd>/.pi/rails and pi gets
+// --approve. With "agent": "claude" they go to <cwd>/.claude/rails and Claude Code loads this repo as its plugin
+// (--model defaults to haiku there).
 // Steps:
 //   { "type": "text", "text": "..." }            types literal text
 //   { "keys": ["Enter"] }                          sends tmux key names
@@ -36,7 +38,8 @@ if (!file) {
 	console.error("usage: selftest.ts SCENARIO.json [--model M] [--thinking T] [--cols 61] [--rows 31] [--out DIR]");
 	process.exit(2);
 }
-const scenario = JSON.parse(readFileSync(file, "utf8")) as { cwd?: string; rails?: string[]; steps: Step[] };
+const scenario = JSON.parse(readFileSync(file, "utf8")) as { agent?: "pi" | "claude"; cwd?: string; rails?: string[]; steps: Step[] };
+const claude = scenario.agent === "claude";
 const name = file.replace(/^.*\//, "").replace(/\.json$/, "");
 const out = resolve(flag("out", join("/tmp", `ux-${name}-${new Date().toISOString().replace(/[:.]/g, "-")}`)));
 mkdirSync(out, { recursive: true });
@@ -45,11 +48,14 @@ const socket = "pi-rails-ux";
 const target = `ux-${process.pid}`;
 const tmux = (...a: string[]) => execFileSync("tmux", ["-L", socket, ...a], { encoding: "utf8" });
 for (const rail of scenario.rails ?? []) {
-	mkdirSync(join(cwd, ".pi", "rails"), { recursive: true });
-	symlinkSync(resolve(import.meta.dirname, "..", rail), join(cwd, ".pi", "rails", basename(rail)));
+	const home = join(cwd, claude ? ".claude" : ".pi", "rails");
+	mkdirSync(home, { recursive: true });
+	symlinkSync(resolve(import.meta.dirname, "..", rail), join(home, basename(rail)));
 }
 const approve = scenario.rails?.length ? ["--approve"] : [];
-const pi = ["pi", "--model", flag("model", "anthropic/claude-haiku-5-5"), "--thinking", flag("thinking", "high"), "--session-dir", join(out, "sessions"), ...approve, ...piArgs];
+const pi = claude
+	? ["claude", "--model", flag("model", "haiku"), "--plugin-dir", resolve(import.meta.dirname, ".."), "--permission-mode", "bypassPermissions", "--setting-sources", "project", ...piArgs]
+	: ["pi", "--model", flag("model", "anthropic/claude-haiku-5-5"), "--thinking", flag("thinking", "high"), "--session-dir", join(out, "sessions"), ...approve, ...piArgs];
 
 tmux("new-session", "-d", "-s", target, "-x", flag("cols", "61"), "-y", flag("rows", "31"), "-c", cwd, pi.map((p) => `'${p}'`).join(" "));
 tmux("set-option", "-t", target, "remain-on-exit", "on");

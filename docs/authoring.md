@@ -1,6 +1,6 @@
 # How to build a rail
 
-A rail is a skill whose course is a program. Its code decides which station comes next, which branch to take and whether a gate opens. The agent works inside one station at a time and cannot skip, reorder or declare a station done. You start a rail with `/rail <name>` or `/rail:<name>`; the agent can start it itself with `rail_board` when the rail sets `modelInvocation: true`. Every finished station goes into the session's logbook.
+A rail is a skill whose course is a program. Its code decides which station comes next, which branch to take and whether a gate opens. The agent works inside one station at a time and cannot skip, reorder or declare a station done. You start a rail with `/rail <name>` or `/rail:<name>` in pi, `/rails:rail <name>` in Claude Code; the agent can start it itself with `rail_board` when the rail sets `modelInvocation: true`. Every finished station goes into the session's logbook.
 
 Use a rail when the order of steps matters and must be checkable afterwards. Use a skill when the agent may decide how to get there.
 
@@ -14,6 +14,8 @@ Use a rail when the order of steps matters and must be checkable afterwards. Use
   <other>.md               more briefs, referenced as "<other>.md#<brief>"
   <anything else>          files run stations call, referenced as $rail/<file>
 ```
+
+Claude Code looks in `.claude/rails/<name>/` and `~/.claude/rails/<name>/` first, then in the two pi folders, then in the rails the plugin ships. A station's `tools` use pi's names in both; in Claude Code `read` means Read, `bash` Bash, `edit` Edit, MultiEdit and NotebookEdit, `write` Write, `grep` Grep, `find` and `ls` Glob, and any other name (an MCP tool, say) passes as it is. Skills a station names come from `.claude/skills/<name>/SKILL.md` and `~/.claude/skills/<name>/SKILL.md`.
 
 `/rail new <name>` creates a starting point in `.pi/rails/<name>`. `/rail check <name>` lists every station, its tools, skills and commands before anything runs.
 

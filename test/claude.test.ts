@@ -1,0 +1,250 @@
+// The Claude Code host: hook inputs in, hook outputs out, the journey in a logbook file. A fake claude stands in
+// for spawn stations; the real hooks in real Claude Code are checked by hand (see the PR) and in e2e.
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join, resolve } from "node:path";
+import { test } from "node:test";
+import { fileURLToPath } from "node:url";
+import { type Env, type HookEvent, type HookInput, type HookOutput, handle } from "../src/claude/host.ts";
+
+const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
+process.env.RAILS_SANDBOX = "off";
+
+const PROTO = `export default rail({
+  description: "Test rail with every station kind.",
+  modelInvocation: true,
+  input: { topic: "text" },
+  stations: {
+    plan: drive("plan", { tools: ["read", "grep"], output: { steps: "text[]" } }),
+    write: drive("write", { tools: ["read", "write"], output: { path: "text" } }),
+    verify: run(["sh", "-c", "wc -l < NOTES.md"]),
+    review: spawn("review", { tools: ["read"], output: { ok: "bool", why: "text" } }),
+    approve: ask("Ship the notes?"),
+    wrap: drive("wrap", { tools: [] }),
+  },
+  async run(j, input) {
+    const plan = await j.drive("plan", { topic: input.topic });
+    const written = await j.drive("write", { steps: plan.steps });
+    const verify = await j.run("verify");
+    const review = await j.spawn("review", { path: written.path });
+    const answer = await j.ask("approve", { text: "Review: " + review.why, choices: ["ship", "redo"], comment: true });
+    const wrap = await j.drive("wrap", { answer: answer.choice });
+    return { lines: verify.stdout.trim(), review, answer, wrap };
+  },
+});
+`;
+const PROTO_BRIEFS = "## plan\n\nPlan $topic.\n\n## write\n\nWrite NOTES.md.\n\n## review\n\nReview $path.\n\n## wrap\n\nWrap up: $answer.\n";
+const ONE = `export default rail({
+  description: "One value.",
+  modelInvocation: true,
+  input: {},
+  stations: { give: drive("give", { output: { n: "number" } }) },
+  async run(j) { return await j.drive("give"); },
+});
+`;
+const CLOSED = `export default rail({ description: "Owner only.", input: {}, stations: {}, async run() { return {}; } });\n`;
+
+function setup() {
+	const base = mkdtempSync(join(tmpdir(), "rails-claude-"));
+	const project = join(base, "project");
+	const rails = join(project, ".claude", "rails");
+	for (const [name, code, briefs] of [["proto", PROTO, PROTO_BRIEFS], ["one", ONE, "## give\n\nGive n = 7.\n"], ["closed", CLOSED, ""]]) {
+		mkdirSync(join(rails, name), { recursive: true });
+		writeFileSync(join(rails, name, "rail.js"), code);
+		if (briefs) writeFileSync(join(rails, name, "briefs.md"), briefs);
+	}
+	writeFileSync(join(project, "NOTES.md"), "a\nb\nc\n");
+	// The fake claude logs its arguments and answers like claude -p --output-format json.
+	const claude = join(base, "claude");
+	writeFileSync(claude, `#!/bin/sh\necho "$@" > "${base}/child-args"\ncat > "${base}/child-prompt"\nprintf '%s\\n' '{"type":"result","is_error":false,"result":"Fine.\\n{\\"ok\\": true, \\"why\\": \\"three lines\\"}"}'\n`);
+	chmodSync(claude, 0o755);
+	const env: Env = { project, pluginRoot: join(base, "plugin"), dataDir: join(base, "data"), home: join(base, "home"), claude, now: () => "2026-12-04T10:00:00.000Z" };
+	const hook = (event: HookEvent, fields: Partial<HookInput> = {}): Promise<HookOutput> => handle(event, { session_id: "s1", cwd: project, ...fields }, env);
+	const tool = (name: string, args: Record<string, unknown> = {}) => hook("pre", { tool_name: name, tool_input: args });
+	return { base, project, env, hook, tool };
+}
+
+const decision = (output: HookOutput) => (output && "hookSpecificOutput" in output && output.hookSpecificOutput.hookEventName === "PreToolUse" ? output.hookSpecificOutput.permissionDecision : undefined);
+const reasonOf = (output: HookOutput): string => {
+	if (!output) return "";
+	if ("reason" in output) return output.reason;
+	if ("systemMessage" in output) return output.systemMessage;
+	const h = output.hookSpecificOutput;
+	return "permissionDecisionReason" in h ? h.permissionDecisionReason : h.additionalContext;
+};
+const SUBMIT = "mcp__plugin_rails_rails__rail_submit";
+const BOARD = "mcp__plugin_rails_rails__rail_board";
+
+test("a journey with every station kind runs to its end through the hooks", async () => {
+	const { base, hook, tool, project } = setup();
+	assert.equal(decision(await tool(BOARD, { rail: "proto", input: { topic: "tea" } })), "allow");
+	assert.equal(decision(await tool("Read")), "deny", "between stations the agent ends its turn");
+
+	const plan = await hook("stop");
+	assert.ok(plan && "decision" in plan && plan.decision === "block");
+	assert.match(reasonOf(plan), /station plan[\s\S]*Plan tea\./);
+	assert.equal(await tool("Read"), undefined, "an allowed tool passes");
+	assert.equal(await tool("ToolSearch"), undefined, "ToolSearch loads rail_submit, so it always passes");
+	assert.match(reasonOf(await tool("Write", { file_path: "PLAN.txt" })), /does not allow Write\. Allowed: Read, Grep/);
+	assert.match(reasonOf(await tool(SUBMIT, { value: { steps: "boil" } })), /Rejected: .*steps/);
+	assert.equal(decision(await tool(SUBMIT, { value: { steps: ["boil", "steep", "pour"] } })), "allow");
+	assert.equal(decision(await tool("Read")), "deny", "after the value the station is over");
+
+	assert.match(reasonOf(await hook("stop")), /station write[\s\S]*Write NOTES\.md/);
+	assert.match(reasonOf(await tool("Write", { file_path: "/etc/x" })), /writes only inside the working directory/);
+	assert.equal(await tool("Write", { file_path: join(project, "NOTES.md") }), undefined);
+	assert.equal(decision(await tool(SUBMIT, { value: { path: "NOTES.md" } })), "allow");
+
+	// The stop runs the command and the subagent, then stops at the owner's question.
+	const asked = await hook("stop");
+	assert.ok(asked && "systemMessage" in asked, "the question goes to the owner, the turn ends");
+	assert.match(reasonOf(asked), /Review: three lines\n1\. ship\n2\. redo/);
+	assert.equal(readFileSync(join(base, "child-args"), "utf8").trim(), "-p --output-format json --no-session-persistence --setting-sources  --strict-mcp-config --tools Read --allowedTools Read");
+	assert.match(readFileSync(join(base, "child-prompt"), "utf8"), /Review NOTES\.md\./);
+	assert.deepEqual(await hook("stop"), asked, "a second stop while the owner thinks repeats the question");
+
+	assert.match(reasonOf(await hook("prompt", { prompt: "maybe" })), /Start your answer with one of the choices/);
+	const answered = await hook("prompt", { prompt: "1: looks good" });
+	assert.match(reasonOf(answered), /answered the rail's question \(approve\): "ship"\. The rail continues[\s\S]*Wrap up: ship\./);
+
+	const done = await hook("stop", { last_assistant_message: "Shipped the tea notes." });
+	assert.match(reasonOf(done), /\[rail proto · journey j-\w+\] done\. Result: /);
+	const result = JSON.parse(/Result: (.*)/.exec(reasonOf(done))?.[1] ?? "null");
+	assert.deepEqual(result, { lines: "3", review: { ok: true, why: "three lines" }, answer: { choice: "ship", comment: "looks good" }, wrap: { said: "Shipped the tea notes." } });
+	assert.equal(await hook("stop"), undefined, "after the end the session is free");
+	assert.equal(await tool("Write", { file_path: "/etc/x" }), undefined, "and no tool is limited any more");
+});
+
+test("a drive station takes its value from the text, nudges once, then fails", async () => {
+	const { hook, tool } = setup();
+	await tool(BOARD, { rail: "one" });
+	await hook("stop");
+	assert.match(reasonOf(await hook("stop", { last_assistant_message: "Here: {\"n\": 7}" })), /done\. Result: \{"n":7\}/);
+
+	await tool(BOARD, { rail: "one" });
+	await hook("stop");
+	assert.match(reasonOf(await hook("stop", { last_assistant_message: "seven" })), /You ended station give without its value\. Call rail_submit now/);
+	const failed = await hook("stop", { last_assistant_message: "still seven" });
+	assert.ok(failed && "systemMessage" in failed, "a failed journey does not start another turn");
+	assert.match(reasonOf(failed), /failed: station give ended without a valid rail_submit \(last text: still seven\)/);
+});
+
+test("boarding and submitting are refused where pi refuses them", async () => {
+	const { tool, hook } = setup();
+	assert.match(reasonOf(await tool(SUBMIT, { value: 1 })), /No rail station expects a value now/);
+	assert.match(reasonOf(await tool(BOARD, { rail: "nope" })), /no rail nope in /);
+	assert.match(reasonOf(await tool(BOARD, { rail: "closed" })), /not open to the agent/);
+	assert.match(reasonOf(await tool(BOARD, { rail: "proto", input: {} })), /rail proto: input/);
+	assert.equal(await hook("prompt", { prompt: "hello" }), undefined, "without a journey prompts pass");
+	assert.equal(decision(await tool(BOARD, { rail: "one" })), "allow");
+	assert.match(reasonOf(await tool(BOARD, { rail: "one" })), /A journey is running/);
+});
+
+test("the hook process answers on stdout, stays silent in a subagent, and turns errors into a message", () => {
+	const { base, project } = setup();
+	const run = (event: string, input: object, env: Record<string, string> = {}) =>
+		spawnSync(process.execPath, ["--experimental-strip-types", "--no-warnings", join(ROOT, "src/claude/hook.ts"), event], {
+			input: JSON.stringify(input),
+			encoding: "utf8",
+			env: { ...process.env, CLAUDE_PROJECT_DIR: project, CLAUDE_PLUGIN_DATA: join(base, "data"), ...env },
+		});
+	const board = run("pre", { session_id: "p1", tool_name: BOARD, tool_input: { rail: "one" } });
+	assert.equal(JSON.parse(board.stdout).hookSpecificOutput.permissionDecision, "allow");
+	assert.equal(run("stop", { session_id: "p1" }, { RAILS_CLAUDE_CHILD: "1" }).stdout, "", "a subagent's hooks do nothing");
+	assert.match(JSON.parse(run("stop", { session_id: "p1" }).stdout).reason, /Give n = 7/);
+	writeFileSync(join(project, ".claude", "rails", "one", "rail.js"), "broken(");
+	assert.match(JSON.parse(run("stop", { session_id: "p1" }).stdout).systemMessage, /^rails: /);
+});
+
+test("the session start tells the agent the rails it may start", async () => {
+	const { hook } = setup();
+	const told = reasonOf(await hook("session"));
+	assert.match(told, /\/rails:rail list/);
+	assert.match(told, /rail_board tool[\s\S]*- one: One value\.\n- proto: Test rail/);
+	assert.doesNotMatch(told, /closed/, "a rail without modelInvocation is the owner's to start");
+});
+
+test("/rails:rail lists and checks rails, and starts one with its first brief", async () => {
+	const { hook, tool } = setup();
+	const list = reasonOf(await hook("prompt", { prompt: "/rails:rail list" }));
+	assert.match(list, /Show them this output unchanged[\s\S]*closed \(project\) Owner only\.[\s\S]*one \(project, agent may start\)/);
+	assert.match(reasonOf(await hook("prompt", { prompt: "/rail check proto" })), /proto \(\w+\): Test rail[\s\S]*plan: drive tools=read,grep → value[\s\S]*verify: run sh[\s\S]*approve: ask/);
+	assert.match(reasonOf(await hook("prompt", { prompt: "/rails:rail nope" })), /rails: no rail nope in /);
+	assert.match(reasonOf(await hook("prompt", { prompt: "/rails:rail proto" })), /rails: input/, "the input is checked before the journey starts");
+
+	const started = reasonOf(await hook("prompt", { prompt: "/rails:rail proto green tea" }));
+	assert.match(started, /The owner started rail proto \(journey j-\w+\)\. Its first station:[\s\S]*Plan green tea\./);
+	assert.match(reasonOf(await tool("Write", { file_path: "x" })), /does not allow Write/, "the station's tools apply from the first turn");
+	assert.equal(decision(await tool(SUBMIT, { value: { steps: ["boil"] } })), "allow");
+	assert.match(reasonOf(await hook("stop")), /Write NOTES\.md/);
+	assert.match(reasonOf(await hook("prompt", { prompt: "/rails:rail one" })), /A journey is running in this session/);
+	assert.match(reasonOf(await hook("prompt", { prompt: "/rails:rail check one" })), /one \(\w+\): One value\./, "check works while a journey runs");
+});
+
+test("the owner starts a rail the agent may not, and a station gets its skill from .claude/skills", async () => {
+	const { hook, project } = setup();
+	const rail = join(project, ".claude", "rails", "skilled");
+	mkdirSync(rail, { recursive: true });
+	writeFileSync(join(rail, "rail.js"), `export default rail({ description: "Owner only, with a skill.", input: {}, stations: { brew: drive("brew", { skills: ["tea"] }) }, async run(j) { return await j.drive("brew"); } });\n`);
+	writeFileSync(join(rail, "briefs.md"), "## brew\n\nBrew.\n");
+	assert.match(reasonOf(await hook("prompt", { prompt: "/rails:rail list" })), /skilled \(project\) Owner only, with a skill\.\n.*\n  cannot run: station brew: skill tea is not installed/);
+	assert.match(reasonOf(await hook("prompt", { prompt: "/rails:rail skilled" })), /rails: rail skilled cannot run here: station brew: skill tea is not installed\. Install the skills/);
+	mkdirSync(join(project, ".claude", "skills", "tea"), { recursive: true });
+	writeFileSync(join(project, ".claude", "skills", "tea", "SKILL.md"), "---\nname: tea\n---\nSteep four minutes.\n");
+	const started = reasonOf(await hook("prompt", { prompt: "/rails:rail skilled" }));
+	assert.match(started, /<skill name="tea" location="[^"]*\/\.claude\/skills\/tea\/SKILL\.md">[\s\S]*Steep four minutes\./);
+	assert.match(reasonOf(await hook("stop", { last_assistant_message: "Brewed." })), /done\. Result: \{"said":"Brewed\."\}/);
+});
+
+test("resume hands the open station over again, abort ends the journey and frees the session", async () => {
+	const { hook, tool } = setup();
+	assert.match(reasonOf(await hook("prompt", { prompt: "/rails:rail resume" })), /No unfinished journey to resume/);
+	assert.match(reasonOf(await hook("prompt", { prompt: "/rails:rail abort" })), /Nothing to abort/);
+	await hook("prompt", { prompt: "/rails:rail proto tea" });
+	assert.equal(decision(await tool(SUBMIT, { value: { steps: ["boil"] } })), "allow");
+
+	const back = await hook("session", { source: "resume" });
+	assert.match(back && "systemMessage" in back ? String(back.systemMessage) : "", /Rail proto: journey j-\w+ is at station write; the agent works on it\. \/rails:rail resume continues it/);
+	const resumed = reasonOf(await hook("prompt", { prompt: "/rails:rail resume" }));
+	assert.match(resumed, /The owner resumed rail proto: journey j-\w+ is at station write[\s\S]*Work on it now:[\s\S]*Write NOTES\.md/);
+	assert.match(reasonOf(await hook("prompt", { prompt: "/rails:rail log" })), /rail proto[\s\S]*#0 drive plan → \{"steps":\["boil"\]\}\n  open/);
+
+	assert.match(reasonOf(await hook("prompt", { prompt: "/rails:rail abort" })), /Journey j-\w+ of rail proto closed/);
+	assert.equal(await tool("Bash"), undefined, "no tool is limited after abort");
+	assert.equal(await hook("stop"), undefined, "and the turn ends normally");
+	assert.equal(await hook("session", { source: "resume" }).then((o) => (o && "systemMessage" in o ? o.systemMessage : undefined)), undefined);
+	assert.match(reasonOf(await hook("prompt", { prompt: "/rails:rail log" })), /aborted: aborted with \/rails:rail abort/);
+	assert.match(reasonOf(await hook("prompt", { prompt: "/rails:rail one" })), /Its first station:[\s\S]*Give n = 7/, "a new journey can start");
+});
+
+test("without node 22.6 the session start says so instead of failing every hook", () => {
+	const { base } = setup();
+	const hooks = JSON.parse(readFileSync(join(ROOT, "hooks", "hooks.json"), "utf8")).hooks;
+	const empty = join(base, "no-node");
+	mkdirSync(empty);
+	const run = (command: string) => spawnSync("/bin/sh", ["-c", command], { encoding: "utf8", env: { PATH: empty, CLAUDE_PLUGIN_ROOT: ROOT } });
+	const start = run(hooks.SessionStart[0].hooks[0].command);
+	assert.match(JSON.parse(start.stdout).systemMessage, /needs Node 22\.6 or newer/);
+	for (const event of ["PreToolUse", "Stop", "UserPromptSubmit"]) {
+		const out = run(hooks[event][0].hooks[0].command);
+		assert.deepEqual([out.status, out.stdout], [0, ""], `${event} stays quiet without node`);
+	}
+});
+
+test("the plugin code imports only node built-ins and its own files, so it runs without node_modules", () => {
+	const seen = new Set<string>();
+	const walk = (file: string) => {
+		if (seen.has(file)) return;
+		seen.add(file);
+		for (const [, spec] of readFileSync(file, "utf8").matchAll(/^import (?!type )[^;]*? from "([^"]+)";/gm)) {
+			if (spec.startsWith("node:")) continue;
+			assert.ok(spec.startsWith("."), `${file} imports ${spec}`);
+			walk(resolve(dirname(file), spec));
+		}
+	};
+	walk(join(ROOT, "src/claude/hook.ts"));
+	walk(join(ROOT, "src/claude/mcp.ts"));
+	assert.ok(seen.size > 5);
+});
