@@ -1,7 +1,7 @@
 // Structure proof for the design-doc rail. Usage: node check-design.mjs <file> <max words> <section>=<max words>...
 // Prints "ok: ..." and exits 0, or prints one problem per line and exits 1. Checks structure and size only, never
 // quality: that is the lenses' job.
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 
 const [file, maxWordsArg, ...pairs] = process.argv.slice(2);
 if (!file || !maxWordsArg || !pairs.length) {
@@ -14,6 +14,10 @@ const budgets = pairs.map((pair) => {
 });
 const sections = budgets.map((b) => b.name);
 
+if (!existsSync(file)) {
+  console.log("file: no doc at " + file + " (relative to " + process.cwd() + "). Write the doc exactly there.");
+  process.exit(1);
+}
 const text = readFileSync(file, "utf8");
 const prose = text.replace(/```[\s\S]*?```/g, "");
 const words = (s) => (s.match(/[\p{L}\p{N}][\p{L}\p{N}'’.-]*/gu) ?? []).length;

@@ -23,7 +23,7 @@ export function stationPrompt(
 	station: DriveStation | SpawnStation,
 	info: StationInfo,
 	vars: Record<string, unknown>,
-	options: { skills: Map<string, SkillRef>; note?: string; answerBy: "tool" | "text" },
+	options: { skills: Map<string, SkillRef>; note?: string; answerBy: "tool" | "text"; cwd?: string },
 ): string {
 	const parts = [header(info)];
 	if (rail.principles) parts.push(`<principles>\n${rail.principles}\n</principles>`);
@@ -35,6 +35,7 @@ export function stationPrompt(
 	for (const ref of station.brief) parts.push(render(briefText(rail, ref), vars, `brief ${ref}`));
 	if (options.note) parts.push(`Note from the owner, sent during this journey:\n${options.note}`);
 	// The owner reads the chat but answers only the rail's own questions; a question in chat looks like one they must answer.
+	if (options.cwd) parts.push(`Working directory: ${options.cwd}. Paths the rail gives are relative to it; write files only inside it, also when the code you read lives elsewhere.`);
 	parts.push(
 		"The owner reads along but does not answer in this chat: the rail asks them its own questions at fixed points. Do not ask the owner anything and do not list items for them to decide. Put open points into your answer, marked as open.",
 	);

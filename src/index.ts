@@ -178,7 +178,7 @@ export default function rails(pi: Pi) {
 			drive: (station, info, vars) =>
 				stopped(() => {
 					const here = usable(station);
-					const prompt = stationPrompt(rail, here, info, vars, { skills, note: takeNote(), answerBy: "tool" });
+					const prompt = stationPrompt(rail, here, info, vars, { skills, note: takeNote(), answerBy: "tool", cwd: ctx.cwd });
 					return session.drive(ctx, info.station, prompt, here.tools, here.output);
 				}),
 			spawn: (station: SpawnStation, info, vars) => stopped(() => spawnStation(station, info, vars, (event) => watchChild(info.seq, event))),
@@ -218,7 +218,7 @@ export default function rails(pi: Pi) {
 			let problem = "";
 			for (let attempt = 0; attempt < 2; attempt++) {
 				const prompt =
-					stationPrompt(rail, station, info, vars, { skills, answerBy: "text" }) +
+					stationPrompt(rail, station, info, vars, { skills, answerBy: "text", cwd: ctx.cwd }) +
 					(problem ? `\n\nYour last answer was rejected: ${problem}. Answer again.` : "");
 				const text = await runChild({ cwd: ctx.cwd, prompt, model, thinking: pi.getThinkingLevel(), tools: station.tools, signal, onEvent });
 				if (!station.output) return { said: text };

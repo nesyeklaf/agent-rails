@@ -7,6 +7,7 @@ import { render, sections, yaml } from "../src/brief.ts";
 import { loadRail } from "../src/define.ts";
 import { sandboxed } from "../src/exec.ts";
 import { check, coerce, parseAnswer, toSchema } from "../src/schema.ts";
+import { inside, installSession } from "../src/session.ts";
 
 test("shapes become JSON schema", () => {
 	const schema = toSchema({ name: "text", tags: "text[]", size: "lite | full", n: "number?", items: [{ ok: "bool" }], kinds: "(a | b)[]" });
@@ -288,4 +289,23 @@ test("a journal that cannot be written still removes the widget and frees the se
 	} finally {
 		h.restore();
 	}
+});
+
+test("a drive station writes only inside the working directory", async () => {
+	assert.ok(inside("/tmp/p", "docs/x.md"));
+	assert.ok(inside("/tmp/p", "/tmp/p/docs/x.md"));
+	assert.ok(!inside("/tmp/p", "/home/a/Projects/other/docs/x.md"));
+	assert.ok(!inside("/tmp/p", "../p2/x.md"));
+	const handlers = new Map<string, (event: any, ctx?: any) => any>();
+	const pi = { registerTool() {}, on: (name: string, handler: any) => handlers.set(name, handler), sendUserMessage() {} };
+	const session = installSession(pi as any, () => true);
+	const ctx = { cwd: "/tmp/p", isIdle: () => true, hasPendingMessages: () => false };
+	const running = session.drive(ctx as any, "draft", "write it", ["write", "edit"]);
+	await new Promise((r) => setTimeout(r, 0));
+	const call = (path: string) => handlers.get("tool_call")?.({ toolName: "write", input: { path } }, ctx);
+	assert.equal(call("docs/design/x.md"), undefined);
+	assert.match(call("/home/a/Projects/pi-rails/docs/design/x.md")?.reason ?? "", /writes only inside the working directory \/tmp\/p/);
+	handlers.get("agent_settled")?.({});
+	await running;
+	assert.equal(call("/elsewhere/x.md"), undefined, "outside a station nothing is guarded");
 });

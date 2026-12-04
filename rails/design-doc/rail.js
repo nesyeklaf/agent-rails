@@ -187,10 +187,10 @@ export default rail({
       for (let i = 0; i < 3; i++) {
         const result = await check();
         if (result.ok) return result.stdout.trim();
-        await j.drive("fix-structure", { path, outline: outlineOf(plan), problems: result.stdout });
+        await j.drive("fix-structure", { path, outline: outlineOf(plan), problems: checkProblems(result) });
       }
       const last = await check();
-      if (!last.ok) throw new Error("The structure check still fails:\n" + last.stdout);
+      if (!last.ok) throw new Error("The structure check still fails:\n" + checkProblems(last));
       return last.stdout.trim();
     };
     let stats = await structure();
@@ -347,6 +347,11 @@ function optionsProblems(o) {
     o.options.some((x) => x.name === o.recommended) ? "" : "recommended must be exactly one of the option names",
     ...o.options.filter((x) => !x.cons.length).map((x) => "option without a downside: " + x.name),
   ].filter(Boolean);
+}
+
+/** What a failed check said; a crash says it on stderr. */
+function checkProblems(result) {
+  return result.stdout.trim() || result.stderr.trim().slice(-1500) || "the check exited with code " + result.code + " and said nothing";
 }
 
 /** The short hash git prints as "[main 1a2b3c4] subject". */

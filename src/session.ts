@@ -1,3 +1,4 @@
+import { isAbsolute, relative, resolve } from "node:path";
 import type { JsonSchema } from "./schema.ts";
 import { check, coerce, parseAnswer } from "./schema.ts";
 import { SUBMIT } from "./prompt.ts";
@@ -77,6 +78,14 @@ function textOf(message: { content?: unknown }): string {
 
 type Step = { allowed: Set<string>; schema?: JsonSchema; value?: unknown; submitted: boolean; station: string };
 
+/** Whether a tool's path (relative to cwd, absolute, or ~/...) lands inside cwd. */
+export function inside(cwd: string, path: string): boolean {
+	const home = process.env.HOME ?? "";
+	const full = resolve(cwd, path.startsWith("~/") && home ? home + path.slice(1) : path);
+	const rel = relative(resolve(cwd), full);
+	return rel === "" || (!rel.startsWith("..") && !isAbsolute(rel));
+}
+
 export function installSession(pi: Pi, isJourneyActive: () => boolean) {
 	let step: Step | undefined;
 	let lastText = "";
@@ -100,12 +109,16 @@ export function installSession(pi: Pi, isJourneyActive: () => boolean) {
 		},
 	});
 
-	pi.on("tool_call", (event: { toolName: string }) => {
+	pi.on("tool_call", (event: { toolName: string; input?: Record<string, unknown> }, ctx?: { cwd?: string }) => {
 		const name = baseName(event.toolName);
 		if (name === SUBMIT && !step?.schema) return { block: true, reason: "No rail station expects a value now." };
 		if (name === "rail_board" && isJourneyActive()) return { block: true, reason: "A journey is running in this session; it cannot board another rail." };
 		if (step && name !== "codemode" && !step.allowed.has(name))
 			return { block: true, reason: `Station ${step.station} does not allow ${event.toolName}. Allowed: ${[...step.allowed].join(", ") || "none"}.` };
+		// A station writes into the project the rail runs for, also when the code it reads lives elsewhere.
+		const target = event.input?.path;
+		if (step && ctx?.cwd && (name === "write" || name === "edit") && typeof target === "string" && !inside(ctx.cwd, target))
+			return { block: true, reason: `Station ${step.station} writes only inside the working directory ${ctx.cwd}; ${target} is outside it. Use a path relative to it.` };
 		return undefined;
 	});
 

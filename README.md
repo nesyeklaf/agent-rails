@@ -53,7 +53,7 @@ After that, nothing changes: starting, running, pausing or resuming a journey ke
 
 1. `/rail rfc ...` loads the rail, checks that its tools and skills exist, and writes a `start` entry.
 2. `run(j, input)` runs. Every `j` call is one numbered step.
-3. A `drive` step sends one prompt: the station header, the principles, the station's skills, its brief with the values filled in, the usable tools and the output schema. The `tool_call` guard blocks every other tool. The agent answers with `rail_submit`, which checks the value against the schema.
+3. A `drive` step sends one prompt: the station header, the principles, the station's skills, its brief with the values filled in, the usable tools and the output schema. The `tool_call` guard blocks every other tool, and `write` or `edit` outside the working directory. The agent answers with `rail_submit`, which checks the value against the schema.
 4. Each finished step is written as a `call` entry with its result: the logbook. The journey ends with an `end` entry, or a `pause` entry when it can continue.
 5. `/rail resume` runs the code again; steps already in the logbook return their recorded results, so it continues where it stopped.
 
