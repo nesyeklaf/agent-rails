@@ -15,10 +15,6 @@
     "typecheck": "tsc --noEmit",
     "e2e": "node --experimental-strip-types --no-warnings e2e/cache.ts && node --experimental-strip-types --no-warnings e2e/run.ts"
   },
-  "peerDependencies": {
-    "@earendil-works/pi-coding-agent": ">=1.3.0",
-    "@earendil-works/pi-tui": "*"
-  },
   "devDependencies": {
     "@earendil-works/pi-coding-agent": "^1.8.0",
     "typescript": "^5.9.0",

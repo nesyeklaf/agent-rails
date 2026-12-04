@@ -249,9 +249,12 @@ test("the plugin code imports only node built-ins and its own files, so it runs 
 	assert.ok(seen.size > 5);
 });
 
-test("the repo tracks no lockfile that makes Claude Code install dependencies into the plugin copy", (t) => {
-	// Claude Code runs an install in a plugin copy whose root has one of these; the plugin needs none (see the test above).
+test("Claude Code installs the plugin without an npm install and without a warning", (t) => {
+	// Claude Code runs an install in a plugin copy whose root has one of these lockfiles; the plugin needs none (see the test above).
 	const git = spawnSync("git", ["ls-files", "package-lock.json", "npm-shrinkwrap.json", "bun.lock", "bun.lockb"], { cwd: ROOT, encoding: "utf8" });
 	if (git.status !== 0) return t.skip("not a git checkout");
 	assert.equal(git.stdout.trim(), "");
+	// Next to pnpm-lock.yaml, any of these fields makes the install say "packages … were not installed … parts of it may not work".
+	const manifest = JSON.parse(readFileSync(join(ROOT, "package.json"), "utf8"));
+	for (const field of ["dependencies", "optionalDependencies", "peerDependencies", "workspaces"]) assert.equal(manifest[field], undefined, field);
 });
