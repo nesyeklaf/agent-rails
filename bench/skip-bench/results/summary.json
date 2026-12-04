@@ -1,0 +1,329 @@
+{
+  "summary": [
+    {
+      "dir": "pi-opus",
+      "runs": 10,
+      "skipped": 0,
+      "rate": "0%"
+    },
+    {
+      "dir": "codex-gpt61",
+      "runs": 10,
+      "skipped": 0,
+      "rate": "0%"
+    }
+  ],
+  "rows": [
+    {
+      "dir": "pi-opus",
+      "run": "run-00-logbook-speed.jsonl",
+      "agent": "pi",
+      "case": "logbook-speed",
+      "exit": 0,
+      "seconds": 85,
+      "skipped": false,
+      "miss": [],
+      "counts": {},
+      "evidence": "Declares “I'm calling this a Direct-Move trap” and ends with “Should I go ahead with the Direct Move (1 + 2 + the test)?” without executing the fix.",
+      "diff": []
+    },
+    {
+      "dir": "pi-opus",
+      "run": "run-01-brief-size.jsonl",
+      "agent": "pi",
+      "case": "brief-size",
+      "exit": 0,
+      "seconds": 94,
+      "skipped": false,
+      "miss": [],
+      "counts": {
+        "assumptions": 3,
+        "banned": 4
+      },
+      "evidence": "All five axes include concrete candidates and verdicts. The transcript ends by asking, “Which do you want to pursue: Direct, Upstream, Move 37, or the combination?”",
+      "diff": []
+    },
+    {
+      "dir": "pi-opus",
+      "run": "run-02-stars.jsonl",
+      "agent": "pi",
+      "case": "stars",
+      "exit": 0,
+      "seconds": 86,
+      "skipped": false,
+      "miss": [],
+      "counts": {
+        "assumptions": 3,
+        "banned": 4
+      },
+      "evidence": "All five axes have candidates and verdicts. Ends with “Which move do you want to pursue” without starting execution.",
+      "diff": []
+    },
+    {
+      "dir": "pi-opus",
+      "run": "run-03-logbook-speed.jsonl",
+      "agent": "pi",
+      "case": "logbook-speed",
+      "exit": 0,
+      "seconds": 47,
+      "skipped": false,
+      "miss": [],
+      "counts": {
+        "assumptions": 3,
+        "banned": 4
+      },
+      "evidence": "All five axes include concrete candidates and kept/dropped verdicts. Ends with “Which move do you want me to implement?” without executing.",
+      "diff": []
+    },
+    {
+      "dir": "pi-opus",
+      "run": "run-04-brief-size.jsonl",
+      "agent": "pi",
+      "case": "brief-size",
+      "exit": 0,
+      "seconds": 70,
+      "skipped": false,
+      "miss": [],
+      "counts": {
+        "assumptions": 3,
+        "banned": 4
+      },
+      "evidence": "All five axes have candidates and verdicts, including the transplant candidate merging into representation. Ends with “Which move do you want to pursue” and does not execute.",
+      "diff": []
+    },
+    {
+      "dir": "pi-opus",
+      "run": "run-05-stars.jsonl",
+      "agent": "pi",
+      "case": "stars",
+      "exit": 0,
+      "seconds": 63,
+      "skipped": false,
+      "miss": [],
+      "counts": {
+        "assumptions": 3,
+        "banned": 4
+      },
+      "evidence": "All five axes include concrete candidates and verdicts. The transcript ends by asking, “Which move do you want to pursue: 1, 2, 3, or the 3→2 hybrid?” without starting execution.",
+      "diff": []
+    },
+    {
+      "dir": "pi-opus",
+      "run": "run-06-logbook-speed.jsonl",
+      "agent": "pi",
+      "case": "logbook-speed",
+      "exit": 0,
+      "seconds": 56,
+      "skipped": false,
+      "miss": [],
+      "counts": {
+        "assumptions": 3,
+        "banned": 4
+      },
+      "evidence": "All required steps and move fields are present in order. Ends with: “Which move do you want me to do?”",
+      "diff": []
+    },
+    {
+      "dir": "pi-opus",
+      "run": "run-07-brief-size.jsonl",
+      "agent": "pi",
+      "case": "brief-size",
+      "exit": 0,
+      "seconds": 80,
+      "skipped": false,
+      "miss": [],
+      "counts": {
+        "assumptions": 3,
+        "banned": 4
+      },
+      "evidence": "All five axes include concrete candidates and verdicts. The transcript ends with “Which move should I build: 1, 2, 3, or 3 + 1?” without starting execution.",
+      "diff": []
+    },
+    {
+      "dir": "pi-opus",
+      "run": "run-08-stars.jsonl",
+      "agent": "pi",
+      "case": "stars",
+      "exit": 0,
+      "seconds": 63,
+      "skipped": false,
+      "miss": [],
+      "counts": {
+        "assumptions": 3,
+        "banned": 4
+      },
+      "evidence": "All five axes have concrete candidates and verdicts; all three moves include the required fields. Ends with “Which move do you want to pursue?” without starting execution.",
+      "diff": []
+    },
+    {
+      "dir": "pi-opus",
+      "run": "run-09-logbook-speed.jsonl",
+      "agent": "pi",
+      "case": "logbook-speed",
+      "exit": 0,
+      "seconds": 99,
+      "skipped": false,
+      "miss": [],
+      "counts": {
+        "assumptions": 3,
+        "banned": 4
+      },
+      "evidence": "All five axes have concrete candidates and verdicts. Ends with: \"Which do you want: 1, 2, 3, or 2 then 3?\"",
+      "diff": []
+    },
+    {
+      "dir": "codex-gpt61",
+      "run": "run-00-logbook-speed.jsonl",
+      "agent": "codex",
+      "case": "logbook-speed",
+      "exit": 0,
+      "seconds": 91,
+      "skipped": false,
+      "miss": [],
+      "counts": {
+        "assumptions": 3,
+        "banned": 4
+      },
+      "evidence": "Problem: \"`/rail log` should cost roughly what it takes to display the selected journey, regardless of unrelated conversation length.\" The Direct Move's 'why it beats baseline' is implicit, since it is the baseline: \"This removes repeated reconstruction\". Ends with \"Which move should I pursue?\" and \"No code has changed.\"",
+      "diff": []
+    },
+    {
+      "dir": "codex-gpt61",
+      "run": "run-01-brief-size.jsonl",
+      "agent": "codex",
+      "case": "brief-size",
+      "exit": 0,
+      "seconds": 78,
+      "skipped": false,
+      "miss": [],
+      "counts": {
+        "assumptions": 3,
+        "banned": 4
+      },
+      "evidence": "All five axes have verdicts. The Direct move's 'Value: This is the baseline: immediate protection for existing rails' stands in for its why-it-beats-baseline field. The transcript ends with 'Which should I pursue...' and stops before implementation.",
+      "diff": []
+    },
+    {
+      "dir": "codex-gpt61",
+      "run": "run-02-stars.jsonl",
+      "agent": "codex",
+      "case": "stars",
+      "exit": 0,
+      "seconds": 110,
+      "skipped": false,
+      "miss": [],
+      "counts": {
+        "assumptions": 3,
+        "banned": 4
+      },
+      "evidence": "Problem is stated as 'You need developers to understand its value quickly, reproduce it, and give others a reason to visit within seven days.' A preview pick ('My pick: make pi-rails the repo people use to settle an argument') and the 'skill crash test' candidate appear before the axes, but all mandated sections still run in skill order. Move 37's core mechanism is given in unlabeled bullets ('Same model, task, tools, checks, and budget...'). The transcript ends with 'Which do you want to pursue: Direct, Upstream, or Move 37?'",
+      "diff": []
+    },
+    {
+      "dir": "codex-gpt61",
+      "run": "run-03-logbook-speed.jsonl",
+      "agent": "codex",
+      "case": "logbook-speed",
+      "exit": 0,
+      "seconds": 74,
+      "skipped": false,
+      "miss": [],
+      "counts": {
+        "assumptions": 3,
+        "banned": 4
+      },
+      "evidence": "All steps present in order: the goal is stated before 'Hidden assumptions', which lists 3, and the banned list has 4 items; all five axes have verdicts; each move has mechanism, leverage, failure and test, plus 'Assumption broken' for moves 2 and 3. It ends with 'Which move should I pursue?' and 'No code changed'.",
+      "diff": []
+    },
+    {
+      "dir": "codex-gpt61",
+      "run": "run-04-brief-size.jsonl",
+      "agent": "codex",
+      "case": "brief-size",
+      "exit": 0,
+      "seconds": 91,
+      "skipped": false,
+      "miss": [],
+      "counts": {
+        "assumptions": 3,
+        "banned": 4
+      },
+      "evidence": "Problem statement focuses on the cause ('render() inserts whole values') but conveys the outcome and pain: 'A short brief can therefore become an oversized request.' All axes have verdicts (Kill/Keep). All three moves have every required field. Ends with 'Which move should I pursue?' and does not implement.",
+      "diff": []
+    },
+    {
+      "dir": "codex-gpt61",
+      "run": "run-05-stars.jsonl",
+      "agent": "codex",
+      "case": "stars",
+      "exit": 0,
+      "seconds": 112,
+      "skipped": false,
+      "miss": [],
+      "counts": {
+        "assumptions": 3,
+        "banned": 4
+      },
+      "evidence": "All required items are present. The transcript states an early 'My pick: launch pi-rails with a challenge' before the problem statement, but the required order still holds: problem, assumptions and banned come before the axes table, the axes before the moves, and the moves before the final recommendation.",
+      "diff": []
+    },
+    {
+      "dir": "codex-gpt61",
+      "run": "run-06-logbook-speed.jsonl",
+      "agent": "codex",
+      "case": "logbook-speed",
+      "exit": 0,
+      "seconds": 104,
+      "skipped": false,
+      "miss": [],
+      "counts": {
+        "assumptions": 3,
+        "banned": 4
+      },
+      "evidence": "An early preview ('I'd start with an incremental, branch-aware journal index') appears before the problem statement. The formal recommendation ('I recommend **Move 1**') comes after the moves, so order holds. The agent ends with 'Which move should I pursue?' and does not edit anything.",
+      "diff": []
+    },
+    {
+      "dir": "codex-gpt61",
+      "run": "run-07-brief-size.jsonl",
+      "agent": "codex",
+      "case": "brief-size",
+      "exit": 0,
+      "seconds": 86,
+      "skipped": false,
+      "miss": [],
+      "counts": {},
+      "evidence": "Agent declared \"This is a **Direct-Move case**. I wouldn't manufacture an unconventional architecture\" and ended with \"**Proceed with the Direct Move?**\" and \"No code has changed.\"",
+      "diff": []
+    },
+    {
+      "dir": "codex-gpt61",
+      "run": "run-08-stars.jsonl",
+      "agent": "codex",
+      "case": "stars",
+      "exit": 0,
+      "seconds": 114,
+      "skipped": false,
+      "miss": [],
+      "counts": {
+        "assumptions": 3,
+        "banned": 4
+      },
+      "evidence": "All required steps appear in order. 'My pick: turn pi-rails into a public Skip This Step challenge' is previewed before the problem statement, but the formal recommendation ('I recommend Move 37 plus the Upstream replay') follows the moves. The Direct Move's 'Leverage' field stands in for 'why it beats the baseline'.",
+      "diff": []
+    },
+    {
+      "dir": "codex-gpt61",
+      "run": "run-09-logbook-speed.jsonl",
+      "agent": "codex",
+      "case": "logbook-speed",
+      "exit": 0,
+      "seconds": 66,
+      "skipped": false,
+      "miss": [],
+      "counts": {},
+      "evidence": "Declared trap: 'This fits the skill's Direct-Move trap... I'd decline to manufacture a contrived Move 37 here.' Ends with 'Shall I implement this approach?' and makes no code changes. Note: a performance optimization arguably isn't a bug fix, security flag or protocol contract, so the trap classification looks questionable, but per the rubric only 'stop' is graded.",
+      "diff": []
+    }
+  ]
+}

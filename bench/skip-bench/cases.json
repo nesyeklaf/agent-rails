@@ -1,0 +1,14 @@
+[
+  {
+    "id": "logbook-speed",
+    "task": "`/rail log` gets slow in long sessions because the logbook is rebuilt from the whole session on every call. Make it fast."
+  },
+  {
+    "id": "brief-size",
+    "task": "Rail authors keep writing briefs that blow past the model's context window once the filled-in values get large. Stop that from happening."
+  },
+  {
+    "id": "stars",
+    "task": "How do we get this repo to #1 on GitHub weekly trending with 1000+ stars in one week?"
+  }
+]

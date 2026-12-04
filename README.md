@@ -1,12 +1,41 @@
 # pi-rails
 
-Rails for [pi](https://pi.dev): skills whose course is a program. A rail's code drives the session station by station; the agent does the work inside each station and cannot skip, reorder or declare one done. Every station is written to a logbook, so every journey can be checked afterwards and resumed after a crash.
+**Agent skills that run as a program.** A skill is a page of instructions the model is asked to follow. A rail is a short `rail.js` that runs the session instead: your code decides the next step, the agent does the work inside it, and what the agent may touch changes from step to step.
 
-| Thing | Control is held by | Scope |
-|---|---|---|
-| Skill | the agent | one session |
-| **Rail** | code | its own session |
-| Workflow | code | many sessions |
+```js
+export default rail({
+  description: "Plan, build, test, get a second opinion, ask before shipping.",
+  input: { task: "text" },
+  stations: {
+    plan:   drive("plan",   { tools: ["read"], output: { steps: "text[]" } }),   // read-only while planning
+    step:   drive("step",   { tools: ["read", "edit", "write", "bash"] }),
+    test:   run(["npm", "test"]),
+    review: spawn("review", { tools: ["read", "grep"], output: { findings: "text[]" } }), // a fresh agent
+    ship:   ask("Ship it?"),                                                      // waits for you
+  },
+  async run(j, input) {
+    const plan = await j.drive("plan", { task: input.task });
+    for (const step of plan.steps) await j.drive("step", { step });
+    if (!(await j.run("test")).ok) return { shipped: false };
+    const review = await j.spawn("review", { task: input.task });
+    const answer = await j.ask("ship", { text: review.findings.join("\n"), choices: ["ship", "stop"] });
+    return { shipped: answer === "ship" };
+  },
+});
+```
+
+| In a skill, the model is asked to | In a rail, the code |
+|---|---|
+| do the steps in order | runs the steps in order; the agent cannot skip, reorder or declare one done |
+| not write code while it plans | blocks every tool the step does not list |
+| stop and ask you | pauses at `ask` until you answer |
+| review its own work | starts a fresh agent with its own context and only the tools you give it |
+| answer in the right shape | checks every answer against a schema |
+| start over after a crash | continues at the next unfinished step (`/rail resume`) |
+
+Today's frontier models follow a short skill well: in [bench/skip-bench](bench/skip-bench) neither Opus 5.5 nor GPT-6.1 skipped a step of Dan McAteer's five-step [move-37 skill](https://github.com/DannyMac180/skills/tree/e66d46a/move-37) in 20 runs. Rails are for when "well" is not enough: long runs, gates that must hold every time, and work someone has to check afterwards. Every step goes into a logbook (`/rail log`).
+
+Rails run in [pi](https://pi.dev), a terminal coding agent.
 
 **How to build a rail: [docs/authoring.md](docs/authoring.md).** The agent always has the path in its system prompt, the way pi gives it pi's own docs. The words used here: [docs/domain-model.md](docs/domain-model.md).
 
