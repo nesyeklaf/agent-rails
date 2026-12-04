@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { visibleWidth } from "@earendil-works/pi-tui";
 import { type AskState, type AskView, choicesOf, layout, selectLabels } from "../src/ask-dialog.ts";
-import { brief, describeTool, Progress } from "../src/progress.ts";
+import { brief, describeTool, follow, Progress, shortCommand } from "../src/progress.ts";
 
 const outline = Array.from({ length: 13 }, (_, i) => `- Section ${i + 1}: at most ${80 + i * 10} words, because the frame says so and the reader needs it`).join("\n");
 const plan: AskView = {
@@ -50,43 +50,74 @@ test("plain string choices still work and long labels put the description below"
 	assert.ok(lines.some((l) => l.trim() === "summary"));
 });
 
-test("progress shows the journey, each running station and what it does; parallel subagents fold after three", () => {
+test("progress shows the rail, where it is and who runs; a parallel group reads as one phase and folds after three rows", () => {
 	const p = new Progress("design-doc", 0);
 	p.start({ seq: 1, station: "frame", kind: "drive" }, 0);
-	p.done(1);
-	for (let i = 0; i < 5; i++) p.start({ seq: 10 + i, station: `lens-${i}`, kind: "spawn" }, 1000);
-	p.doing(10, describeTool("read", { path: "docs/design/x.md" }));
+	p.done(1, { title: "x" }, 30_000);
+	for (let i = 0; i < 5; i++) p.start({ seq: 10 + i, station: `lens-${i}`, kind: "spawn" }, 31_000);
+	p.done(14, {}, 40_000);
+	p.doing(10, describeTool("read", { path: "docs/design/x.md" }), 60_000, true);
 	const lines = p.lines(61, 65_000);
-	assert.equal(lines.length, 4);
-	assert.match(lines[0], /design-doc · 1 step done · 1:05/);
-	assert.match(lines[1], /lens-0 subagent 1:04 read docs\/design\/x\.md/);
-	assert.match(lines[3], /\+3 more running/);
+	assert.equal(lines.length, 5);
+	assert.match(lines[0], /design-doc › lens ×5 · 1 done · 1:05/);
+	assert.match(lines[1], /lens-0 0:34 · 1 call · reading x\.md 0:05/);
+	assert.match(lines[3], /also running: lens-2, lens-3/);
+	assert.match(lines[4], /✓ lens-4 done in 0:09 · 0:25 ago/);
 	for (const line of lines) assert.ok(visibleWidth(line) <= 61);
 });
 
-test("a journey's result reads as one line", () => {
-	assert.equal(
-		brief({ path: "docs/design/x.md", words: "1271 words", lenses: ["cut", "builder"], rejected: [], plan: { total: 3 }, published: true, stopped: false }),
-		"path: docs/design/x.md · words: 1271 words · published",
-	);
-	assert.equal(brief(undefined), "");
+test("the second visit of a station is its round 2", () => {
+	const p = new Progress("design-doc", 0);
+	p.start({ seq: 1, station: "revise", kind: "drive" }, 0);
+	assert.doesNotMatch(p.lines(61, 1000)[0], /round/);
+	p.done(1, {}, 2000);
+	p.start({ seq: 2, station: "check", kind: "run" }, 2000);
+	p.done(2, { ok: false, code: 1 }, 3000);
+	p.start({ seq: 3, station: "revise", kind: "drive" }, 3000);
+	const lines = p.lines(61, 4000);
+	assert.match(lines[0], /› revise · round 2 ·/);
+	assert.match(lines.at(-1) ?? "", /✗ check failed \(exit 1\)/);
 });
 
-test("progress says when a station has been quiet for a minute, and not before", () => {
+test("a running station reads as moving or quiet: calls count up, and a minute without any event says so", () => {
 	const p = new Progress("rfc", 0);
 	p.start({ seq: 1, station: "lens-cost", kind: "spawn" }, 0);
-	p.doing(1, "read docs/rfcs/0001.md", 10_000);
-	assert.doesNotMatch(p.lines(61, 69_000)[1], /quiet/);
-	assert.match(p.lines(61, 75_000)[1], /quiet 1:05 · read docs/);
+	follow(p, 1, { type: "tool_execution_start", toolName: "read", args: { path: "docs/rfcs/0001.md" } }, 10_000);
+	follow(p, 1, { type: "turn_start" }, 12_000);
+	follow(p, 1, { type: "message_update", assistantMessageEvent: { type: "thinking_delta" } }, 50_000);
+	assert.match(p.lines(61, 100_000)[1], /lens-cost 1:40 · 1 call · thinking 1:28/, "thinking that streams is not quiet");
+	assert.match(p.lines(61, 111_000)[1], /1 call · thinking · no output 1:01$/);
+	follow(p, 1, { type: "tool_execution_end", toolName: "notebook", isError: true, result: { content: [{ type: "text", text: "Station scope does not allow notebook.\nmore" }] } }, 112_000);
+	assert.match(p.lines(80, 113_000).at(-1) ?? "", /✗ notebook failed: Station scope does not allow notebook\./);
 });
 
-test("progress marks a journey that waits for the owner", () => {
+test("progress marks a journey that waits for the owner, and shows the answer the moment it is given", () => {
 	const p = new Progress("rfc", 0);
 	p.start({ seq: 1, station: "confirm-size", kind: "ask" }, 0);
 	const [head, row] = p.lines(61, 3000);
-	assert.match(head, /^ \? rfc/);
+	assert.match(head, /^ \? rfc › confirm-size/);
 	assert.match(row, /confirm-size you 0:03 waiting for your answer/);
 	assert.equal(p.driving(), undefined);
+	p.done(1, { choice: "ok", comment: "" }, 4000);
+	assert.match(p.lines(61, 4000).at(-1) ?? "", /✓ you chose ok/);
+});
+
+test("a finished journey leaves a receipt: outcome, time and the result's plain fields", () => {
+	const p = new Progress("design-doc", 0);
+	p.start({ seq: 1, station: "frame", kind: "drive" }, 0);
+	p.finish("done", brief({ path: "docs/design/x.md", words: "984 words", published: true, commit: "ae3939a" }), 1_259_000);
+	const lines = p.lines(61, 1_300_000);
+	assert.match(lines[0], /✓ design-doc done in 20:59/);
+	assert.match(lines.slice(1).join(" ").replace(/\s+/g, " "), /path: docs\/design\/x\.md · words: 984 words · published · commit: ae3939a/);
+	assert.ok(p.ended);
+});
+
+test("tool calls read as actions with file names, never as whole command lines", () => {
+	assert.equal(describeTool("read", { path: "/home/a/Projects/pi-rails/src/progress.ts" }), "reading progress.ts");
+	assert.equal(describeTool("grep", { pattern: "quiet", path: "src/" }), 'searching "quiet" in src');
+	assert.equal(shortCommand("which pi && cd /tmp/ux-pirails && node --experimental-strip-types ux/selftest.ts ux/scenarios/x.json --out /tmp/a"), "node selftest.ts x.json a");
+	assert.equal(shortCommand("cd /tmp/x && npm test 2>&1 | tail -5"), "npm test");
+	assert.equal(describeTool("rail_submit", { value: {} }), "handing in its answer");
 });
 
 test("the dialog never draws a line wider than the terminal, also in details at 40 columns", () => {

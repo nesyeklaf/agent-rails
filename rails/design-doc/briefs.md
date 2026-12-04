@@ -57,6 +57,7 @@ $note
 - `goals`: outcomes, not features. As few as solve the problem.
 - `non_goals`: what a reader might expect that this design won't do. Put here everything that is tempting but not needed now.
 - `success`: measures, each with a target someone can check later.
+- `open`: questions this scope leaves open that the owner need not settle to agree on it. Leave it out when there are none.
 
 ## options
 

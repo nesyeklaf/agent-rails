@@ -231,3 +231,12 @@ test("a medium change runs from topic to commit; the doc grows only where a revi
 	assert.match(execFileSync("git", ["-C", work, "log", "--oneline"], { encoding: "utf8" }), /design: Mail retry queue/);
 	assert.equal(recorded.at(-1)?.t, "end");
 });
+
+test("every station prompt tells the agent not to ask the owner in chat; the scope brief has a place for open points", () => {
+	const rail = loadRail(RAIL_DIR, "design-doc");
+	const info = { journey: "j-1", rail: "design-doc", station: "scope", kind: "drive", seq: 3 };
+	const text = stationPrompt(rail, rail.stations.scope as any, info, { frame: {}, found: {}, feedback: "", note: "" }, { skills: new Map(), answerBy: "tool" });
+	assert.match(text, /does not answer in this chat/);
+	assert.match(text, /`open`: questions this scope leaves open/);
+	assert.match(text, /"open"/, "the output schema has the field");
+});

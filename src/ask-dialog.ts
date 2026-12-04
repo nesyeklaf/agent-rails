@@ -118,7 +118,7 @@ type CustomUi = {
 };
 
 /** Shows the dialog; resolves undefined when the owner leaves it for later (Esc) or the signal aborts. */
-export function askDialog(ui: CustomUi, view: AskView, signal?: AbortSignal): Promise<AskReply | undefined> {
+export function askDialog(ui: CustomUi, view: AskView, signal?: AbortSignal, onAnswer?: (reply: AskReply) => void): Promise<AskReply | undefined> {
 	if (signal?.aborted) return Promise.resolve(undefined);
 	return ui.custom<AskReply | undefined>(
 		(tui, theme, _keys, done) => {
@@ -137,7 +137,12 @@ export function askDialog(ui: CustomUi, view: AskView, signal?: AbortSignal): Pr
 			const editor = new Editor(tui as never, editorTheme);
 			const height = () => Math.max(12, Math.floor(tui.terminal.rows * 0.85) - 4);
 			const refresh = () => tui.requestRender();
-			const finish = (comment: string) => done({ choice: view.choices[state.index].label, comment });
+			// The caller hears the answer before the dialog closes, so no frame shows "waiting for your answer" without it.
+			const finish = (comment: string) => {
+				const reply = { choice: view.choices[state.index].label, comment };
+				onAnswer?.(reply);
+				done(reply);
+			};
 			const choose = (i: number) => {
 				state.index = i;
 				if (view.comment && i > 0) {

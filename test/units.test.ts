@@ -239,10 +239,22 @@ async function askHarness(appendEntry: () => void = () => {}) {
 		for (let i = 0; i < 100 && !done(); i++) await new Promise((r) => setTimeout(r, 10));
 		assert.ok(done(), "timed out");
 	};
-	return { command, messages, notices, widgets, dialogs, restore, until };
+	const input = (text: string) => handlers.get("input")?.({ text, source: "interactive" }, ctx);
+	const drawn = () => {
+		const last = h_widget(widgets.at(-1));
+		return last;
+	};
+	function h_widget(content: unknown): string[] | undefined {
+		if (typeof content !== "function") return undefined;
+		const component = content({ requestRender() {} }, { fg: (_c: string, t: string) => t });
+		const lines = component.render(61);
+		component.dispose?.();
+		return lines;
+	}
+	return { command, messages, notices, widgets, dialogs, restore, until, input, drawn };
 }
 
-test("/rail abort closes an open question, ends the journey as aborted, and removes the widget", async () => {
+test("/rail abort closes an open question, ends the journey as aborted, and leaves a receipt until the owner writes", async () => {
 	const h = await askHarness();
 	try {
 		await h.command("pick");
@@ -250,7 +262,9 @@ test("/rail abort closes an open question, ends the journey as aborted, and remo
 		await h.command("abort");
 		await h.until(() => h.messages.length === 1);
 		assert.match(h.messages.at(-1) ?? "", /aborted/);
-		assert.equal(h.widgets.at(-1), undefined, "no widget is left behind");
+		assert.match(h.drawn()?.[0] ?? "", /✗ pick aborted after/, "the widget turns into a receipt");
+		h.input("next thing");
+		assert.equal(h.widgets.at(-1), undefined, "the receipt goes when the owner writes");
 	} finally {
 		h.restore();
 	}

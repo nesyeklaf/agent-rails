@@ -195,12 +195,14 @@ export default rail({
         { label: "keep as draft", description: "leave it uncommitted for you to edit" },
       ],
     });
+    let commit = "";
     if (decision === "publish") {
       await j.run("status", [path]);
       await j.run("stage", questions ? [path, questions] : [path]);
-      await j.run("commit", [`rfc ${number}: ${frame.decision}`, "--", ...(questions ? [path, questions] : [path])]);
+      const committed = await j.run("commit", [`rfc ${number}: ${frame.decision}`, "--", ...(questions ? [path, questions] : [path])]);
+      commit = /^\[[^\]]*?([0-9a-f]{7,})\]/m.exec(committed.stdout)?.[1] ?? "";
     }
-    return { path, size, score: sized.score, lenses, rounds, unresolved, rejected, published: decision === "publish" };
+    return { path, size, score: sized.score, lenses, rounds, unresolved, rejected, published: decision === "publish", commit };
   },
 });
 

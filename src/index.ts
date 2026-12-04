@@ -11,7 +11,7 @@ import { Aborted, type AskAnswer, type AskQuestion, createJourney, type Executor
 import { type SkillRef, stationPrompt } from "./prompt.ts";
 import { findRail, listRails } from "./registry.ts";
 import { check, coerce, parseAnswer } from "./schema.ts";
-import { brief, clock, describeTool, Progress } from "./progress.ts";
+import { type AgentEvent, brief, clock, follow, Progress } from "./progress.ts";
 import { type Ctx, installSession, type Pi } from "./session.ts";
 import { type ChildEvent, runChild } from "./spawn.ts";
 
@@ -78,6 +78,8 @@ export default function rails(pi: Pi) {
 	let pendingBoard: { rail: Rail; input: unknown } | undefined;
 	let held: string[] = [];
 	let note = "";
+	/** The widget shows the last journey's receipt rather than a running journey. */
+	let receipt = false;
 	let agentRails: AgentRail[] = [];
 	const skills = new Map<string, SkillRef>();
 
@@ -109,6 +111,8 @@ export default function rails(pi: Pi) {
 	});
 	pi.on("input", (event: { text: string; source?: string }, ctx) => {
 		remember(ctx);
+		// The receipt of the last journey stays until the owner writes again.
+		if (!active && receipt) showProgress(ctx, undefined);
 		if (!active || event.source === "extension") return { action: "continue" };
 		held.push(event.text);
 		if (ctx.hasUI) ctx.ui.notify(`Rail ${active.rail.name} is driving this session. Your message waits for the next station boundary.`, "info");
@@ -118,20 +122,24 @@ export default function rails(pi: Pi) {
 	const record = (data: JournalRecord) => pi.appendEntry(ENTRY, data);
 	/** The progress widget above the editor; it redraws itself four times a second so the clock and spinner move. */
 	const showProgress = (ctx: Ctx, progress: Progress | undefined) => {
+		receipt = Boolean(progress?.ended);
 		if (!ctx.hasUI) return;
 		// RPC clients read the station from the status line; only the TUI draws the widget.
 		if (ctx.mode !== "tui" || !ctx.ui.setWidget) return ctx.ui.setStatus("rails", progress?.station ? `rail ${progress.rail} › ${progress.station}` : undefined);
 		if (!progress) return ctx.ui.setWidget("rails", undefined);
 		ctx.ui.setWidget("rails", (tui, theme) => {
-			const timer = setInterval(() => tui.requestRender(), 250);
+			const timer = progress.ended ? undefined : setInterval(() => tui.requestRender(), 250);
 			return { render: (width) => progress.lines(width, Date.now(), (c, t) => theme.fg(c, t)), invalidate() {}, dispose: () => clearInterval(timer) };
 		});
 	};
-	pi.on("tool_call", (event: { toolName: string; input?: unknown }) => {
+	// A drive station works in this session, so its row moves with this session's agent events.
+	const followDrive = (event: AgentEvent) => {
 		const seq = active?.progress.driving();
-		if (active && seq !== undefined) active.progress.doing(seq, describeTool(event.toolName, event.input));
-		return undefined;
-	});
+		if (active && seq !== undefined) follow(active.progress, seq, event);
+	};
+	for (const name of ["turn_start", "message_update", "tool_execution_start", "tool_execution_update", "tool_execution_end"] as const) {
+		pi.on(name as "turn_start", (event: AgentEvent) => followDrive(event));
+	}
 
 	async function boundary(ctx: Ctx): Promise<void> {
 		if (active?.abort.signal.aborted) throw new Aborted("aborted with /rail abort");
@@ -182,7 +190,7 @@ export default function rails(pi: Pi) {
 				let reply: AskReply | undefined;
 				if (ctx.mode === "tui" && ctx.ui.custom) {
 					const view = { rail: rail.name, title: station.title, text: question.text ?? "", choices, comment: Boolean(question.comment) };
-					reply = await askDialog(ctx.ui as never, view, signal);
+					reply = await askDialog(ctx.ui as never, view, signal, (answer) => active?.progress.done(info.seq, answer));
 				} else {
 					const shown = selectLabels(choices);
 					const picked = await ctx.ui.select(`[${rail.name}] ${question.text ?? station.title}`, shown, { signal });
@@ -202,11 +210,7 @@ export default function rails(pi: Pi) {
 		};
 
 		function watchChild(seq: number, event: ChildEvent) {
-			const progress = active?.progress;
-			if (!progress) return;
-			if (event.type === "tool_execution_start" && event.toolName) progress.doing(seq, describeTool(event.toolName, event.args));
-			else if (event.type === "turn_start") progress.doing(seq, "thinking");
-			else if (event.type === "message_update" && event.assistantMessageEvent?.type === "text_delta") progress.doing(seq, "writing its answer");
+			if (active) follow(active.progress, seq, event);
 		}
 
 		async function spawnStation(station: SpawnStation, info: StationInfo, vars: Record<string, unknown>, onEvent: (event: ChildEvent) => void) {
@@ -282,12 +286,12 @@ export default function rails(pi: Pi) {
 				executors: executors(ctx, rail, current.abort.signal, activeTools),
 				record,
 				beforeStation: () => boundary(ctx),
-				onStation: (info, phase) => {
+				onStation: (info, phase, value) => {
 					if (phase === "start") {
 						current.station = info.station;
 						current.progress.start(info);
 						if (ctx.mode !== "tui") showProgress(ctx, current.progress);
-					} else if (phase === "done") current.progress.done(info.seq);
+					} else if (phase === "done") current.progress.done(info.seq, value);
 					else {
 						current.progress.start(info);
 						current.progress.done(info.seq);
@@ -299,6 +303,8 @@ export default function rails(pi: Pi) {
 
 		function finish(outcome: Awaited<ReturnType<typeof run>>) {
 			const took = clock(Date.now() - current.progress.since);
+			current.progress.finish(outcome.outcome, outcome.outcome === "done" ? brief(outcome.result) : outcome.outcome === "paused" ? `${outcome.reason} · /rail resume continues` : outcome.error);
+			if (ctx.mode === "tui") showProgress(ctx, current.progress);
 			const summary =
 				outcome.outcome === "done"
 					? `done in ${took}. ${brief(outcome.result)}`

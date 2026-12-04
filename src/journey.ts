@@ -38,7 +38,7 @@ export type JourneyOptions = {
 	executors: Executors;
 	record(record: JournalRecord): void;
 	beforeStation?(info: StationInfo): Promise<void>;
-	onStation?(info: StationInfo, phase: "start" | "replayed" | "done"): void;
+	onStation?(info: StationInfo, phase: "start" | "replayed" | "done", value?: unknown): void;
 };
 
 export type JourneyOutcome = { outcome: "done"; result: unknown } | { outcome: "paused"; reason: string } | { outcome: "failed" | "aborted"; error: string };
@@ -76,7 +76,7 @@ export function createJourney(options: JourneyOptions) {
 			options.onStation?.(info, "start");
 			const value = plain(await perform(info)) as T;
 			options.record({ t: "call", journey: id, seq: mine, kind, station, value, at: executors.now() });
-			options.onStation?.(info, "done");
+			options.onStation?.(info, "done", value);
 			return value;
 		} catch (error) {
 			if (error instanceof Paused || error instanceof Aborted) stopped = error;

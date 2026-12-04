@@ -34,6 +34,10 @@ export function stationPrompt(
 	}
 	for (const ref of station.brief) parts.push(render(briefText(rail, ref), vars, `brief ${ref}`));
 	if (options.note) parts.push(`Note from the owner, sent during this journey:\n${options.note}`);
+	// The owner reads the chat but answers only the rail's own questions; a question in chat looks like one they must answer.
+	parts.push(
+		"The owner reads along but does not answer in this chat: the rail asks them its own questions at fixed points. Do not ask the owner anything and do not list items for them to decide. Put open points into your answer, marked as open.",
+	);
 	parts.push(station.tools.length ? `Tools in this station: ${station.tools.join(", ")}. Other tools are blocked.` : "This station allows no tools.");
 	if (station.output) {
 		const schema = JSON.stringify(station.output);

@@ -79,6 +79,7 @@ const Scope = {
   goals: "text[]",
   non_goals: "text[]",
   success: [{ measure: "text", target: "text" }],
+  open: "text[]?",
 };
 const Options = {
   options: [{ name: "text", summary: "text", pros: "text[]", cons: "text[]", cost_days: "number" }],
@@ -225,12 +226,13 @@ export default rail({
         { label: "keep as draft", description: "leave it uncommitted for you to edit" },
       ],
     });
+    let commit = "";
     if (decision === "publish") {
       await j.run("status", [path]);
       await j.run("stage", [path]);
-      await j.run("commit", ["design: " + frame.title, "--", path]);
+      commit = commitOf(await j.run("commit", ["design: " + frame.title, "--", path]));
     }
-    return { path, plan: summaryOf(plan, weight), words: stats, lenses, rounds, unresolved, rejected, grown, published: decision === "publish" };
+    return { path, plan: summaryOf(plan, weight), words: stats, lenses, rounds, unresolved, rejected, grown, published: decision === "publish", commit };
   },
 });
 
@@ -328,7 +330,8 @@ function scopeProblems(s) {
 
 function scopeText(s) {
   const list = (items) => items.map((x) => "  - " + x).join("\n");
-  return s.problem + "\nGoals:\n" + list(s.goals) + "\nNon-goals:\n" + list(s.non_goals) + "\nSuccess:\n" + list(s.success.map((m) => m.measure + ": " + m.target));
+  const open = s.open?.length ? "\nOpen, not needed to agree on this scope:\n" + list(s.open) : "";
+  return s.problem + "\nGoals:\n" + list(s.goals) + "\nNon-goals:\n" + list(s.non_goals) + "\nSuccess:\n" + list(s.success.map((m) => m.measure + ": " + m.target)) + open;
 }
 
 function optionsProblems(o) {
@@ -340,6 +343,11 @@ function optionsProblems(o) {
     o.options.some((x) => x.name === o.recommended) ? "" : "recommended must be exactly one of the option names",
     ...o.options.filter((x) => !x.cons.length).map((x) => "option without a downside: " + x.name),
   ].filter(Boolean);
+}
+
+/** The short hash git prints as "[main 1a2b3c4] subject". */
+function commitOf(result) {
+  return /^\[[^\]]*?([0-9a-f]{7,})\]/m.exec(result.stdout)?.[1] ?? "";
 }
 
 function freeName(base, listing) {

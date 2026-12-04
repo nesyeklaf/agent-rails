@@ -1,4 +1,5 @@
 import { spawn as spawnProcess } from "node:child_process";
+import type { AgentEvent } from "./progress.ts";
 import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
@@ -16,7 +17,9 @@ export type ChildOptions = {
 	onEvent?: (event: ChildEvent) => void;
 };
 
-export type ChildEvent = { type?: string; toolName?: string; args?: unknown; assistantMessageEvent?: { type?: string } };
+export type ChildEvent = AgentEvent;
+
+export type { AgentEvent };
 
 export function piInvocation(): { command: string; args: string[] } {
 	if (process.env.RAILS_PI_COMMAND) return { command: process.env.RAILS_PI_COMMAND, args: [] };
