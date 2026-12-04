@@ -198,6 +198,40 @@ test("the owner starts a rail the agent may not, and a station gets its skill fr
 	assert.match(reasonOf(await hook("stop", { last_assistant_message: "Brewed." })), /done\. Result: \{"said":"Brewed\."\}/);
 });
 
+test("a station gets its skill from an installed plugin, and .claude/skills wins over the plugin", async () => {
+	const { hook, project, base } = setup();
+	const rail = join(project, ".claude", "rails", "plugged");
+	mkdirSync(rail, { recursive: true });
+	writeFileSync(join(rail, "rail.js"), `export default rail({ description: "Needs plugin skills.", input: {}, stations: { brew: drive("brew", { skills: ["tea", "milk"] }) }, async run(j) { return await j.drive("brew"); } });\n`);
+	writeFileSync(join(rail, "briefs.md"), "## brew\n\nBrew.\n");
+	const skill = (dir: string, name: string, body: string) => {
+		mkdirSync(join(dir, name), { recursive: true });
+		writeFileSync(join(dir, name, "SKILL.md"), `---\nname: ${name}\n---\n${body}\n`);
+	};
+	const kettle = join(base, "cache", "kettle");
+	const other = join(base, "cache", "other-project");
+	skill(join(kettle, "skills"), "tea", "Plugin tea.");
+	skill(join(kettle, "skills"), "milk", "Plugin milk.");
+	skill(join(other, "skills"), "tea", "Someone else's tea.");
+	const plugins = join(base, "home", ".claude", "plugins");
+	mkdirSync(plugins, { recursive: true });
+	writeFileSync(
+		join(plugins, "installed_plugins.json"),
+		JSON.stringify({
+			version: 2,
+			plugins: {
+				"kettle@shop": [{ scope: "user", installPath: kettle }],
+				"aaa@shop": [{ scope: "project", projectPath: join(base, "elsewhere"), installPath: other }],
+			},
+		}),
+	);
+	skill(join(project, ".claude", "skills"), "tea", "Local tea.");
+	const started = reasonOf(await hook("prompt", { prompt: "/rails:rail plugged" }));
+	assert.match(started, /<skill name="tea" location="[^"]*\/\.claude\/skills\/tea\/SKILL\.md">[\s\S]*Local tea\./);
+	assert.match(started, /<skill name="milk" location="[^"]*\/cache\/kettle\/skills\/milk\/SKILL\.md">[\s\S]*Plugin milk\./);
+	assert.doesNotMatch(started, /Someone else's tea/);
+});
+
 test("resume hands the open station over again, abort ends the journey and frees the session", async () => {
 	const { hook, tool } = setup();
 	assert.match(reasonOf(await hook("prompt", { prompt: "/rails:rail resume" })), /No unfinished journey to resume/);
