@@ -1,0 +1,88 @@
+{
+  "agent": "claude",
+  "rails": [
+    "ux/rails/ux-claude"
+  ],
+  "steps": [
+    {
+      "watch": "bypass permissions on",
+      "timeout": 60,
+      "on": [
+        {
+          "match": "Yes, I trust this folder",
+          "keys": [
+            "Down",
+            "Enter"
+          ]
+        },
+        {
+          "match": "Yes, I accept",
+          "keys": [
+            "Down",
+            "Enter"
+          ]
+        }
+      ]
+    },
+    {
+      "sleep": 2
+    },
+    {
+      "type": "text",
+      "text": "/rails:rail ux-claude tea"
+    },
+    {
+      "sleep": 1.5
+    },
+    {
+      "keys": [
+        "Enter"
+      ]
+    },
+    {
+      "watch": "Answer with your next message",
+      "timeout": 400
+    },
+    {
+      "sleep": 3
+    },
+    {
+      "type": "text",
+      "text": "/rails:rail abort"
+    },
+    {
+      "sleep": 1.5
+    },
+    {
+      "keys": [
+        "Enter"
+      ]
+    },
+    {
+      "wait": "closed",
+      "timeout": 120
+    },
+    {
+      "sleep": 8
+    },
+    {
+      "type": "text",
+      "text": "Write the word pomegranate into FRUIT.txt, then reply DONE."
+    },
+    {
+      "sleep": 1
+    },
+    {
+      "keys": [
+        "Enter"
+      ]
+    },
+    {
+      "wait": "^● DONE",
+      "timeout": 180
+    },
+    {
+      "sleep": 5
+    }
+  ]
+}

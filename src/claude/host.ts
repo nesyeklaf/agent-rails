@@ -26,6 +26,8 @@ export type HookInput = {
 	transcript_path?: string;
 	cwd?: string;
 	prompt?: string;
+	/** SessionStart: startup, resume, clear or compact. */
+	source?: string;
 	tool_name?: string;
 	tool_input?: Record<string, unknown>;
 	last_assistant_message?: string;
@@ -299,7 +301,30 @@ export function createHost(input: HookInput, env: Env) {
 		});
 	}
 
-	function session(): HookOutput {
+	/** Where an open journey stands, for the owner: rail, journey, station and what it waits for. */
+	function whereText(state: Waiting): string {
+		const what = state.kind === "drive" ? "the agent works on it" : state.kind === "ask" ? "it waits for the owner's answer" : `it ${state.kind}s when the agent's turn ends`;
+		return `journey ${state.journey} is at station ${state.station}; ${what}`;
+	}
+
+	/** One line per record of the session's journeys, newest journey last. */
+	function logText(id?: string): string {
+		const all = read();
+		const starts = all.filter((r): r is StartRecord => r.t === "start");
+		const start = id ? starts.find((r) => r.journey === id) : starts.at(-1);
+		if (!start) return id ? `No journey ${id} in this session.` : "No journeys in this session.";
+		const lines = [`journey ${start.journey} · rail ${start.rail} (${start.hash}) · input ${JSON.stringify(start.input).slice(0, 200)}`];
+		let end: EndRecord | undefined;
+		for (const r of all.filter((r) => r.journey === start.journey)) {
+			if (r.t === "call") lines.push(`  #${r.seq} ${r.kind} ${r.station} → ${JSON.stringify(r.value).slice(0, 160)}`);
+			else if (r.t === "nudge") lines.push(`  #${r.seq} nudged for its value`);
+			else if (r.t === "end") end = r;
+		}
+		lines.push(end ? `  ${end.outcome}${end.error ? `: ${end.error}` : ""}` : "  open");
+		return lines.join("\n");
+	}
+
+	async function session(): Promise<HookOutput> {
 		const mine = known().filter((rail) => rail.modelInvocation && !rail.problems.length);
 		const lines = [
 			`Rails (agent-rails plugin): programs that drive this session station by station. The owner runs /rails:rail list, /rails:rail check <name> and /rails:rail <name> [input]. Before writing or changing a rail, read ${join(env.pluginRoot, "docs", "authoring.md")}. Rails live in .claude/rails/<name>/rail.js or ~/.claude/rails/<name>/rail.js.`,
@@ -310,7 +335,14 @@ export function createHost(input: HookInput, env: Env) {
 				"Rails you may start yourself with the rail_board tool when a task matches one; end your turn right after rail_board:",
 				...mine.map((rail) => `- ${rail.name}: ${rail.description}`),
 			);
-		return { hookSpecificOutput: { hookEventName: "SessionStart", additionalContext: lines.join("\n") } };
+		const output: SessionOutput & { systemMessage?: string } = { hookSpecificOutput: { hookEventName: "SessionStart", additionalContext: lines.join("\n") } };
+		const current = open();
+		if (current && input.source !== "compact") {
+			const state = await advance(false);
+			if (state.kind !== "none" && state.kind !== "ended")
+				output.systemMessage = `Rail ${current.start.rail}: ${whereText(state)}. /rails:rail resume continues it, /rails:rail abort ends it.`;
+		}
+		return output;
 	}
 
 	/** /rails:rail list | check <name> | <name> [input], answered through the agent, which shows the output or works the first station. */
@@ -334,6 +366,31 @@ export function createHost(input: HookInput, env: Env) {
 				);
 			}
 			if (word === "check") return show(describeRail(findRail(env.project, rest[0] ?? "", true, roots)));
+			if (word === "log") return show(logText(rest[0]));
+			if (word === "abort") {
+				const current = open();
+				if (!current) return show("Nothing to abort.");
+				add({ t: "end", journey: current.start.journey, outcome: "aborted", error: "aborted with /rails:rail abort", at: now() });
+				trace(`abort ${current.start.journey}`);
+				return show(`Journey ${current.start.journey} of rail ${current.start.rail} closed. Its tool limits no longer apply.`);
+			}
+			if (word === "resume") {
+				const state = await advance(false);
+				if (state.kind === "none" || state.kind === "ended") return show("No unfinished journey to resume.");
+				const rail = findRail(env.project, open()?.start.rail ?? "", true, roots);
+				const changed = rail.hash !== open()?.start.hash ? ` The rail changed since the journey started (${open()?.start.hash} → ${rail.hash}); it resumes on the new version.` : "";
+				const resumed = `The owner resumed rail ${rail.name}: ${whereText(state)}.${changed}`;
+				if (state.kind === "drive") {
+					if (!state.shown) add({ t: "shown", journey: state.journey, seq: state.seq, at: now() });
+					trace(`brief ${state.station} #${state.seq} (resume)`);
+					return context(`${resumed} Work on it now:\n\n${state.prompt}`);
+				}
+				if (state.kind === "ask") {
+					if (!state.shown) add({ t: "shown", journey: state.journey, seq: state.seq, at: now() });
+					return context(`${resumed} Show the owner this question unchanged, then end your turn; their next message answers it:\n\n${askText(state)}`);
+				}
+				return context(`${resumed} End your turn now; the rail continues.`);
+			}
 			if (open()) return show(`A journey is running in this session (${open()?.start.journey}); it has to end before another starts.`);
 			const rail = findRail(env.project, word, true, roots);
 			const value = parseRailInput(rail, tail);

@@ -198,6 +198,27 @@ test("the owner starts a rail the agent may not, and a station gets its skill fr
 	assert.match(reasonOf(await hook("stop", { last_assistant_message: "Brewed." })), /done\. Result: \{"said":"Brewed\."\}/);
 });
 
+test("resume hands the open station over again, abort ends the journey and frees the session", async () => {
+	const { hook, tool } = setup();
+	assert.match(reasonOf(await hook("prompt", { prompt: "/rails:rail resume" })), /No unfinished journey to resume/);
+	assert.match(reasonOf(await hook("prompt", { prompt: "/rails:rail abort" })), /Nothing to abort/);
+	await hook("prompt", { prompt: "/rails:rail proto tea" });
+	assert.equal(decision(await tool(SUBMIT, { value: { steps: ["boil"] } })), "allow");
+
+	const back = await hook("session", { source: "resume" });
+	assert.match(back && "systemMessage" in back ? String(back.systemMessage) : "", /Rail proto: journey j-\w+ is at station write; the agent works on it\. \/rails:rail resume continues it/);
+	const resumed = reasonOf(await hook("prompt", { prompt: "/rails:rail resume" }));
+	assert.match(resumed, /The owner resumed rail proto: journey j-\w+ is at station write[\s\S]*Work on it now:[\s\S]*Write NOTES\.md/);
+	assert.match(reasonOf(await hook("prompt", { prompt: "/rails:rail log" })), /rail proto[\s\S]*#0 drive plan → \{"steps":\["boil"\]\}\n  open/);
+
+	assert.match(reasonOf(await hook("prompt", { prompt: "/rails:rail abort" })), /Journey j-\w+ of rail proto closed/);
+	assert.equal(await tool("Bash"), undefined, "no tool is limited after abort");
+	assert.equal(await hook("stop"), undefined, "and the turn ends normally");
+	assert.equal(await hook("session", { source: "resume" }).then((o) => (o && "systemMessage" in o ? o.systemMessage : undefined)), undefined);
+	assert.match(reasonOf(await hook("prompt", { prompt: "/rails:rail log" })), /aborted: aborted with \/rails:rail abort/);
+	assert.match(reasonOf(await hook("prompt", { prompt: "/rails:rail one" })), /Its first station:[\s\S]*Give n = 7/, "a new journey can start");
+});
+
 test("without node 22.6 the session start says so instead of failing every hook", () => {
 	const { base } = setup();
 	const hooks = JSON.parse(readFileSync(join(ROOT, "hooks", "hooks.json"), "utf8")).hooks;
