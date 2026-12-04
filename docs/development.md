@@ -1,0 +1,62 @@
+# Development
+
+How a journey runs inside, and how to check a change: tests, the cache check, the UX recordings and the demo recording.
+
+## How a journey runs
+
+1. `/rail rfc ...` loads the rail, checks that its tools and skills exist, and writes a `start` entry.
+2. `run(j, input)` runs. Every `j` call is one numbered step.
+3. A `drive` step sends one prompt: the station header, the principles, the station's skills, its brief with the values filled in, the usable tools and the output schema. The `tool_call` guard blocks every other tool, and `write` or `edit` outside the working directory. The agent answers with `rail_submit`, which checks the value against the schema.
+4. Each finished step is written as a `call` entry with its result: the logbook. The journey ends with an `end` entry, or a `pause` entry when it can continue.
+5. `/rail resume` runs the code again; steps already in the logbook return their recorded results, so it continues where it stopped.
+
+## Cache safety
+
+Everything agent-rails adds to the prefix is fixed when pi starts:
+
+- the tools `rail_submit` (a station's answer) and `rail_board` (the agent starts a rail),
+- their lines in the system prompt,
+- a `<rails>` section next to pi's own `<docs>`, with the paths to the [authoring guide](authoring.md), the domain model and the example rail, and the rails with `modelInvocation: true`, read once at session start.
+
+After that, nothing changes: starting, running, pausing or resuming a journey keeps the system prompt, the tool list, the model and the thinking level exactly as pi started with them, and every request only appends to the one before. Station tool limits are enforced by blocking calls, never by switching tools. Adding or editing rails mid-session changes nothing either: the list of open rails and the `/rail:<name>` commands are read at session start, and change only with `/reload` or a new session.
+
+`pnpm run e2e` checks this: it shows that installing adds only the items above, then runs a full journey and checks that every request has the system prompt and tools of a freshly started pi, carries no system prompt patch, and appends to the request before it.
+
+## Tests
+
+```bash
+pnpm install
+pnpm test                                                                  # schema, briefs, loader, replay and resume, the rfc rail against scripted stations, the Claude Code hooks, the README's claims
+PI_CLI=node_modules/@earendil-works/pi-coding-agent/dist/cli.js pnpm run e2e   # cache comparison, then the rfc rail in real pi over RPC with a scripted model and real subagents
+```
+
+`test/readme.test.ts` runs the README's example rail and checks the README's table of shipped rails, the open rails and the skill folders against the code.
+
+pnpm is the default and `pnpm-lock.yaml` pins the versions. `npm install` and `bun install` work too (`npm test`, `bun run test`); their lockfiles stay out of git, because Claude Code installs dependencies into every plugin copy whose root has `package-lock.json` or `bun.lock`, and the plugin needs none at runtime.
+
+A release that Claude Code users should get with `/plugin update` raises `version` in `.claude-plugin/plugin.json`, `package.json` and `src/claude/mcp.ts`.
+
+## UX checks
+
+Tests prove the code; they do not show what the owner sees. `ux/` records the screen instead:
+
+```bash
+node --experimental-strip-types ux/smoke.ts --out /tmp/ux-smoke                                 # under a minute: ux-ask, ux-progress and ux-fail side by side, one line each
+node --experimental-strip-types ux/selftest.ts ux/scenarios/design-doc.json --out /tmp/ux-run   # pi in a detached 61x31 tmux pane, driven by the scenario, every screen recorded
+node --experimental-strip-types ux/screen.ts record --herdr w5:p1 --out /tmp/live.jsonl        # record a live herdr pane while a person uses it
+node --experimental-strip-types ux/screen.ts report /tmp/live.jsonl --out /tmp/report.md       # one screen per change below the chat, plus every stretch where nothing moved
+```
+
+The smoke rails in `ux/rails/` exist only for these checks: `ux-ask` (the dialog, no model), `ux-progress` (a drive, a failing check and its fix, two rounds of parallel spawns, a receipt) and `ux-fail` (a failed journey, no model). A scenario's `rails` links them into a fresh temp folder as project rails, so they never show up in a real session. Use the design-doc scenario (about 20 minutes) only when the change concerns long journeys. `ux/smoke.ts move-37 be-delusional be-ambitious be-superintelligent be-superintelligent-log` runs the ported rails with a real model (about 3 minutes side by side).
+
+`ux/review.md` is the brief for a reviewer that reads a report as the owner would. Give it to a model of another family than the one that built the change.
+
+## Demo recording
+
+`docs/demo.tape` records the README's first run (`be-ambitious` in Claude Code) with [VHS](https://github.com/charmbracelet/vhs). It needs `vhs`, a logged-in `claude` and the plugin installed:
+
+```bash
+vhs docs/demo.tape   # writes docs/demo.gif
+```
+
+The run uses a real model, so the text differs from take to take; check the GIF before you commit it.

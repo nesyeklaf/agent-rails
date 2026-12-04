@@ -2,6 +2,40 @@
 
 **Agent skills that run as a program.** A skill is a page of instructions the model is asked to follow. A rail is a short `rail.js` that runs the session instead: your code decides the next step, the agent does the work inside it, and what the agent may touch changes from step to step.
 
+Use a rail instead of a skill when a step must not be skipped, a gate must hold every time, or someone has to check the work afterwards. Every step goes into a logbook, and a journey that crashed continues where it stopped. Rails run in [Claude Code](https://code.claude.com) (as a plugin) and in [pi](https://pi.dev); the same `rail.js` runs in both.
+
+## Try it in a minute
+
+In Claude Code (needs Node 22.6 or newer on `PATH`):
+
+```
+/plugin install rails --marketplace nesyeklaf/agent-rails
+/rails:rail be-ambitious make the README of this project clearer
+```
+
+Before Claude Code 2.1.275 the install takes two steps: `/plugin marketplace add nesyeklaf/agent-rails`, then `/plugin install rails@agent-rails`.
+
+`be-ambitious` needs no other skills. The agent names the field your task belongs to, says what a top professional would do, and rewrites your task as a prompt. Then the rail stops and asks you in the chat: `1 run` ends the journey and hands the prompt to the agent, which starts on it; `2 change` writes it again with your comment; `3 stop` ends with the prompt only in the result. Answer with the word or its number. `/rails:rail log` shows each step and its recorded result.
+
+In pi, see [Install in pi](#install-in-pi).
+
+## The rails in this repo
+
+| Rail | What it does | Agent may start | Needs skills |
+|---|---|---|---|
+| `be-ambitious` | makes a task deeper, not bigger: the field, an expert's moves, the raw material, named methods and an external check; rewrites the prompt and asks before it runs | no | none |
+| `be-delusional` | pushes a task 10x-100x on one axis, locked to an invariant and a proof | yes | none |
+| `be-superintelligent` | divides the effort by 30 and writes a goal, guardrails and a definition of done; with `log` or `rerun` keeps `IMPOSSIBLE.md` | yes | none |
+| `move-37` | searches five structural axes for a non-obvious move, lets a fresh subagent kill weak candidates, then stops for your pick | yes | none |
+| `design-doc` | writes a design doc whose sections and word budgets follow from facts about the change, and grows a section only where a reviewer shows something is missing | yes | 8 |
+| `rfc` | writes an RFC that decides one question: sourced facts, options with a baseline, review through lenses | yes | 14 |
+
+The first four port skills from the [AttentionHeads.ai skills](https://github.com/DannyMac180/skills) by Dan McAteer (MIT; each folder's `NOTICE.md` has the source and license). `be-ambitious` is open only to you, since a skill of that name is common.
+
+`design-doc` and `rfc` run only once their skills are installed. `/rails:rail list` names each missing one, `/rails:rail check <name>` shows which station needs it. Most of them come with the public [pstack](https://github.com/cursor/plugins/tree/main/pstack) plugin (`/plugin marketplace add cursor/plugins`, then `/plugin install pstack@cursor-plugins`); `frame-the-problem`, `prototype`, `domain-modeling`, `to-questionnaire` and `principle-one-home-per-fact` are not public yet.
+
+## How a rail looks
+
 ```js
 export default rail({
   description: "Plan, build, test, get a second opinion, ask before shipping.",
@@ -33,52 +67,38 @@ export default rail({
 | answer in the right shape | checks every answer against a schema |
 | start over after a crash | continues at the next unfinished step (`/rail resume`) |
 
-Today's frontier models follow a short skill well: in [bench/skip-bench](bench/skip-bench) neither Opus 5.5 nor GPT-6.1 skipped a step of Dan McAteer's five-step [move-37 skill](https://github.com/DannyMac180/skills/tree/e66d46a/move-37) in 20 runs. Rails are for when "well" is not enough: long runs, gates that must hold every time, and work someone has to check afterwards. Every step goes into a logbook (`/rail log`).
-
-Rails run in [pi](https://pi.dev) and in [Claude Code](https://code.claude.com) (as a plugin). The same `rail.js` runs in both.
+Today's frontier models follow a short skill well: in [bench/skip-bench](bench/skip-bench) neither Opus 5.5 nor GPT-6.1 skipped a step of Dan McAteer's five-step [move-37 skill](https://github.com/DannyMac180/skills/tree/e66d46a/move-37) in 20 runs. Rails are for when "well" is not enough: long runs, gates that must hold every time, and work someone has to check afterwards.
 
 **How to build a rail: [docs/authoring.md](docs/authoring.md).** The agent always has the path in its system prompt, the way pi gives it pi's own docs. The words used here: [docs/domain-model.md](docs/domain-model.md).
 
-## Install
-
-In Claude Code (needs Node 22.6 or newer on `PATH`):
-
-```
-/plugin install rails --marketplace nesyeklaf/agent-rails
-```
-
-Before Claude Code 2.1.275 it takes two steps: `/plugin marketplace add nesyeklaf/agent-rails`, then `/plugin install rails@agent-rails`. The shipped rails are there at once; `/rails:rail list` shows them.
-
-In pi:
+## Install in pi
 
 ```bash
 pi install git:github.com/nesyeklaf/agent-rails
-mkdir -p ~/.pi/agent/rails && ln -s <checkout>/rails/rfc ~/.pi/agent/rails/rfc
+mkdir -p ~/.pi/agent/rails && ln -s ~/.pi/agent/git/github.com/nesyeklaf/agent-rails/rails/be-ambitious ~/.pi/agent/rails/be-ambitious
 ```
 
-The repo ships two rails: `rfc` writes an RFC that decides one question; `design-doc` writes a design doc whose sections and word budgets follow from facts about the change (how far it reaches, whether it can be undone, who builds it), and grows a section only where a reviewer shows something is missing. Link either the same way.
-
-Four more rails port skills from the [AttentionHeads.ai skills](https://github.com/DannyMac180/skills) by Dan McAteer (MIT; each folder's `NOTICE.md` has the source and license): `move-37` searches five structural axes for a non-obvious move and lets a fresh subagent kill weak candidates before you pick; `be-delusional` pushes a task 10x-100x on one axis, locked to an invariant and a proof; `be-ambitious` makes a task deeper, not bigger (open only to you, since a skill of that name is common); `be-superintelligent` divides the effort by 30 and writes a goal, guardrails and definition of done, and with `log` or `rerun` keeps `IMPOSSIBLE.md`. Each ends with a question; if you choose to run, the rail hands the prompt back to the agent.
-
-Rails are found in `<project>/.pi/rails/<name>/rail.js` (only in projects pi trusts) and `~/.pi/agent/rails/<name>/rail.js`. Claude Code looks in `<project>/.claude/rails`, `~/.claude/rails`, then the two pi folders, then the rails the plugin ships; the first folder that has a name wins. `rfc` and `design-doc` name skills (`technical-writing`, `frame-the-problem` and others) that Claude Code finds in `.claude/skills` or `~/.claude/skills`; until they are installed, `/rails:rail list` says which are missing and the rail does not start.
+pi finds no rails until you link them; link any rail from the table the same way, then `/rail be-ambitious <task>`.
 
 ## Use
 
-| Command | What it does |
-|---|---|
-| `/rail list` | the installed rails |
-| `/rail check <name>` | every station, its tools, skills and commands, before you run anything |
-| `/rail <name> <input>` | starts a journey; input is JSON, or plain text for the first input field |
-| `/rail:<name> <input>` | the same, one command per rail in the `/` list, marked `Rail ·` (like pi's `/skill:<name>`) |
-| `/rail log [journey]` | the logbook of the latest or a named journey |
-| `/rail resume [journey]` | continues an unfinished journey |
-| `/rail abort` | stops the running journey, or closes an unfinished one |
-| `/rail docs` | puts the link to the authoring guide into the conversation |
-| `/rail new <name>` | creates `.pi/rails/<name>` to start from, with `rails.d.ts` so editors check `rail.js`, and puts the guide's link into the conversation |
+| pi | Claude Code | What it does |
+|---|---|---|
+| `/rail list` | `/rails:rail list` | the installed rails, and what keeps one from running |
+| `/rail check <name>` | `/rails:rail check <name>` | every station, its tools, skills and commands, before you run anything |
+| `/rail <name> <input>` | `/rails:rail <name> <input>` | starts a journey; input is JSON, or plain text for the first input field |
+| `/rail:<name> <input>` | | the same, one command per rail in the `/` list, marked `Rail ·` (like pi's `/skill:<name>`) |
+| `/rail log [journey]` | `/rails:rail log [journey]` | the logbook of the latest or a named journey |
+| `/rail resume [journey]` | `/rails:rail resume` | continues an unfinished journey |
+| `/rail abort` | `/rails:rail abort` | stops the running journey, or closes an unfinished one |
+| `/rail docs` | | puts the link to the authoring guide into the conversation |
+| `/rail new <name>` | | creates `.pi/rails/<name>` to start from, with `rails.d.ts` so editors check `rail.js`, and puts the guide's link into the conversation |
 
-In Claude Code the command is `/rails:rail` with `list`, `check <name>`, `<name> <input>`, `log`, `resume` and `abort`.
+In pi, `/rail` completes subcommands, rail names and journeys with Tab. A rail with `modelInvocation: true` is open to the agent: it is listed in the agent's prompt, and the agent may start it with `rail_board`. Every other rail only starts when you start it. Five of the six shipped rails are open; `be-ambitious` is not.
 
-`/rail` completes subcommands, rail names and journeys with Tab. A rail with `modelInvocation: true` is open to the agent: it is listed in the agent's prompt, and the agent may start it with `rail_board`. Every other rail only starts when you start it. Both shipped rails are open.
+**Where rails are found.** pi looks in `<project>/.pi/rails/<name>/rail.js` (only in projects pi trusts) and `~/.pi/agent/rails/<name>/rail.js`. Claude Code looks in `<project>/.claude/rails`, `~/.claude/rails`, then the two pi folders, then the rails the plugin ships; the first folder that has a name wins.
+
+**Where skills are found.** pi uses its own skills. Claude Code looks for `<name>/SKILL.md` in `<project>/.claude/skills`, `~/.claude/skills`, then the `skills/` folder of each installed plugin, by bare name (`why`, not `pstack:why`); the first one found wins.
 
 ## In Claude Code
 
@@ -90,58 +110,22 @@ The plugin runs the same engine through Claude Code's hooks. Each hook is a shor
 - **`spawn` runs `claude -p`** with only the station's tools, no settings and no MCP servers, on the session's model. A station cannot switch the model.
 - **The logbook does not follow `/rewind`.** It is one file per session in the plugin's data folder; `/rails:rail abort` closes a journey, `/rails:rail resume` hands the open station over again.
 - **Project rails are not gated by trust.** A rail runs commands with Claude Code's permissions; install rails you trust.
+- **Updates follow the version.** `/plugin update rails@agent-rails` fetches new code only when `version` in `.claude-plugin/plugin.json` has changed.
 
 ## Cache safety
 
-Using rails never breaks the prompt cache. Everything agent-rails adds to the prefix is fixed when pi starts:
-
-- the tools `rail_submit` (a station's answer) and `rail_board` (the agent starts a rail),
-- their lines in the system prompt,
-- a `<rails>` section next to pi's own `<docs>`, with the paths to the [authoring guide](docs/authoring.md), the domain model and the example rail, and the rails with `modelInvocation: true`, read once at session start.
-
-After that, nothing changes: starting, running, pausing or resuming a journey keeps the system prompt, the tool list, the model and the thinking level exactly as pi started with them, and every request only appends to the one before. Station tool limits are enforced by blocking calls, never by switching tools. Adding or editing rails mid-session changes nothing either: the list of open rails and the `/rail:<name>` commands are read at session start, and change only with `/reload` or a new session.
-
-`pnpm run e2e` checks this: it shows that installing adds only the items above, then runs a full journey and checks that every request has the system prompt and tools of a freshly started pi, carries no system prompt patch, and appends to the request before it.
-
-## How a journey runs
-
-1. `/rail rfc ...` loads the rail, checks that its tools and skills exist, and writes a `start` entry.
-2. `run(j, input)` runs. Every `j` call is one numbered step.
-3. A `drive` step sends one prompt: the station header, the principles, the station's skills, its brief with the values filled in, the usable tools and the output schema. The `tool_call` guard blocks every other tool, and `write` or `edit` outside the working directory. The agent answers with `rail_submit`, which checks the value against the schema.
-4. Each finished step is written as a `call` entry with its result: the logbook. The journey ends with an `end` entry, or a `pause` entry when it can continue.
-5. `/rail resume` runs the code again; steps already in the logbook return their recorded results, so it continues where it stopped.
+Using rails never breaks the prompt cache. Everything agent-rails adds to the prefix is fixed when pi starts: the tools `rail_submit` and `rail_board`, their lines in the system prompt, and a `<rails>` section with the paths to the authoring guide, the domain model and the example rail, and the open rails, read once at session start. Starting, running, pausing or resuming a journey keeps the system prompt, the tool list, the model and the thinking level exactly as pi started with them. Station tool limits are enforced by blocking calls, never by switching tools. `pnpm run e2e` checks this against a real pi; [docs/development.md](docs/development.md#cache-safety) has the details.
 
 ## Limits
 
-- The `vm` context keeps a rail deterministic, but it is not a security boundary: a rail runs with pi's permissions. Install rails you trust; project rails need a project pi trusts.
+- The `vm` context keeps a rail deterministic, but it is not a security boundary: a rail runs with the agent's permissions. Install rails you trust; in pi, project rails need a project pi trusts.
 - `run` stations use bubblewrap when `bwrap` is on the PATH (root read-only, project writable, network only with `net: true`). Without it they run unsandboxed. Force it with `RAILS_SANDBOX=bwrap`, turn it off with `RAILS_SANDBOX=off`.
-- `spawn` stations start pi with no extensions. One the model call needs comes back through `RAILS_SPAWN_EXTENSIONS`, paths separated like `PATH`: for an Anthropic subscription, `RAILS_SPAWN_EXTENSIONS=/path/to/pi-claude-code-use`.
-- `ask` needs a person: it works in the TUI and over RPC. In print mode the journey pauses there.
+- `spawn` stations in pi start pi with no extensions. One the model call needs comes back through `RAILS_SPAWN_EXTENSIONS`, paths separated like `PATH`: for an Anthropic subscription, `RAILS_SPAWN_EXTENSIONS=/path/to/pi-claude-code-use`.
+- `ask` needs a person: it works in the TUI and over RPC. In pi's print mode the journey pauses there.
 
-## Tests
+## Development
 
-```bash
-pnpm install
-pnpm test                                                                  # schema, briefs, loader, replay and resume, the rfc rail against scripted stations
-PI_CLI=node_modules/@earendil-works/pi-coding-agent/dist/cli.js pnpm run e2e   # cache comparison, then the rfc rail in real pi over RPC with a scripted model and real subagents
-```
-
-pnpm is the default and `pnpm-lock.yaml` pins the versions. `npm install` and `bun install` work too (`npm test`, `bun run test`); their lockfiles stay out of git, because Claude Code installs dependencies into every plugin copy whose root has `package-lock.json` or `bun.lock`, and the plugin needs none at runtime.
-
-## UX checks
-
-Tests prove the code; they do not show what the owner sees. `ux/` records the screen instead:
-
-```bash
-node --experimental-strip-types ux/smoke.ts --out /tmp/ux-smoke                                 # under a minute: ux-ask, ux-progress and ux-fail side by side, one line each
-node --experimental-strip-types ux/selftest.ts ux/scenarios/design-doc.json --out /tmp/ux-run   # pi in a detached 61x31 tmux pane, driven by the scenario, every screen recorded
-node --experimental-strip-types ux/screen.ts record --herdr w5:p1 --out /tmp/live.jsonl        # record a live herdr pane while a person uses it
-node --experimental-strip-types ux/screen.ts report /tmp/live.jsonl --out /tmp/report.md       # one screen per change below the chat, plus every stretch where nothing moved
-```
-
-The smoke rails in `ux/rails/` exist only for these checks: `ux-ask` (the dialog, no model), `ux-progress` (a drive, a failing check and its fix, two rounds of parallel spawns, a receipt) and `ux-fail` (a failed journey, no model). A scenario's `rails` links them into a fresh temp folder as project rails, so they never show up in a real session. Use the design-doc scenario (about 20 minutes) only when the change concerns long journeys. `ux/smoke.ts move-37 be-delusional be-ambitious be-superintelligent be-superintelligent-log` runs the ported rails with a real model (about 3 minutes side by side).
-
-`ux/review.md` is the brief for a reviewer that reads a report as the owner would. Give it to a model of another family than the one that built the change.
+`pnpm install && pnpm test` runs the unit and hook tests. How a journey runs inside, the end-to-end cache check, the UX recordings and the demo recording are in [docs/development.md](docs/development.md).
 
 ## License
 
