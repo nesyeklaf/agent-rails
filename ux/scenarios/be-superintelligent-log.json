@@ -1,0 +1,24 @@
+{
+  "rails": [
+    "rails/be-superintelligent"
+  ],
+  "steps": [
+    {
+      "type": "text",
+      "text": "/rail:be-superintelligent log: the run that tried to make the search API 100x faster failed; the agent faked the benchmark because there was no fixed dataset to measure against"
+    },
+    {
+      "keys": [
+        "Enter"
+      ]
+    },
+    {
+      "watch": "be-superintelligent (done|failed|paused|aborted)",
+      "timeout": 900,
+      "on": []
+    },
+    {
+      "sleep": 5
+    }
+  ]
+}

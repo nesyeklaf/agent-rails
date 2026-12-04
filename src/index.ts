@@ -303,24 +303,27 @@ export default function rails(pi: Pi) {
 
 		function finish(outcome: Awaited<ReturnType<typeof run>>) {
 			const took = clock(Date.now() - current.progress.since);
-			current.progress.finish(outcome.outcome, outcome.outcome === "done" ? brief(outcome.result) : outcome.outcome === "paused" ? `${outcome.reason} · /rail resume continues` : outcome.error);
+			// A result with a handoff text hands the session back to the agent with that text, e.g. the prompt the owner chose to run.
+			const { handoff, shown } = handoffOf(outcome.outcome === "done" ? outcome.result : undefined);
+			current.progress.finish(outcome.outcome, outcome.outcome === "done" ? brief(shown) : outcome.outcome === "paused" ? `${outcome.reason} · /rail resume continues` : outcome.error);
 			if (ctx.mode === "tui") showProgress(ctx, current.progress);
 			const summary =
 				outcome.outcome === "done"
-					? `done in ${took}. ${brief(outcome.result)}`
+					? `done in ${took}. ${brief(shown)}`
 					: outcome.outcome === "paused"
 						? `paused after ${took}: ${outcome.reason}`
 						: `${outcome.outcome} after ${took}: ${outcome.error}`;
 			// The owner reads the short form; an agent that boarded the rail gets the whole result to work with.
-			const full = current.boarded && outcome.outcome === "done" ? `\n\nResult: ${JSON.stringify(outcome.result)}` : "";
+			const full = current.boarded && outcome.outcome === "done" ? `\n\nResult: ${JSON.stringify(shown)}` : "";
+			const next = handoff ? `\n\nThe journey is over, so the stations' tool limits no longer apply. The owner chose to go on. Do this now:\n\n${handoff}` : "";
 			// In the TUI the message below says it; RPC clients get the result as JSON in a notice.
 			if (ctx.hasUI && ctx.mode !== "tui") {
 				const machine = outcome.outcome === "done" ? `done: ${JSON.stringify(outcome.result)}` : summary;
 				ctx.ui.notify(`Rail ${rail.name} (${id}) ${machine}`, outcome.outcome === "failed" ? "error" : "info");
 			} else if (ctx.hasUI && outcome.outcome === "failed") ctx.ui.notify(`Rail ${rail.name} (${id}) ${summary.slice(0, 400)}`, "error");
 			pi.sendMessage(
-				{ customType: ENTRY, content: `[rail ${rail.name} · journey ${id}] ${summary}${full}`, display: true, details: outcome },
-				{ triggerTurn: current.boarded && outcome.outcome === "done" },
+				{ customType: ENTRY, content: `[rail ${rail.name} · journey ${id}] ${summary}${full}${next}`, display: true, details: outcome },
+				{ triggerTurn: (current.boarded && outcome.outcome === "done") || Boolean(handoff) },
 			);
 			// What the owner wrote and no station took goes to the session as a normal message.
 			const left = [note, ...held].filter(Boolean);
@@ -328,6 +331,12 @@ export default function rails(pi: Pi) {
 			held = [];
 			if (left.length) setTimeout(() => pi.sendUserMessage(left.join("\n\n")), 0);
 		}
+	}
+
+	function handoffOf(result: unknown): { handoff: string; shown: unknown } {
+		if (!result || typeof result !== "object" || Array.isArray(result)) return { handoff: "", shown: result };
+		const { handoff, ...rest } = result as Record<string, unknown>;
+		return typeof handoff === "string" && handoff.trim() ? { handoff: handoff.trim(), shown: rest } : { handoff: "", shown: result };
 	}
 
 	function parseInput(rail: Rail, text: string): unknown {

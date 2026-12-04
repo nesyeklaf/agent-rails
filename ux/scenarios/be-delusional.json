@@ -1,0 +1,31 @@
+{
+  "rails": [
+    "rails/be-delusional"
+  ],
+  "steps": [
+    {
+      "type": "text",
+      "text": "/rail:be-delusional make a Python script that counts word frequencies in a 1 GB text file faster"
+    },
+    {
+      "keys": [
+        "Enter"
+      ]
+    },
+    {
+      "watch": "be-delusional (done|failed|paused|aborted)",
+      "timeout": 900,
+      "on": [
+        {
+          "match": "^ ?◆ be-delusional · ",
+          "keys": [
+            "Enter"
+          ]
+        }
+      ]
+    },
+    {
+      "sleep": 45
+    }
+  ]
+}

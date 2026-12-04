@@ -19,6 +19,8 @@ mkdir -p ~/.pi/agent/rails && ln -s <checkout>/rails/rfc ~/.pi/agent/rails/rfc
 
 The repo ships two rails: `rfc` writes an RFC that decides one question; `design-doc` writes a design doc whose sections and word budgets follow from facts about the change (how far it reaches, whether it can be undone, who builds it), and grows a section only where a reviewer shows something is missing. Link either the same way.
 
+Four more rails port skills from the [AttentionHeads.ai skills](https://github.com/DannyMac180/skills) by Dan McAteer (MIT; each folder's `NOTICE.md` has the source and license): `move-37` searches five structural axes for a non-obvious move and lets a fresh subagent kill weak candidates before you pick; `be-delusional` pushes a task 10x-100x on one axis, locked to an invariant and a proof; `be-ambitious` makes a task deeper, not bigger (open only to you, since a skill of that name is common); `be-superintelligent` divides the effort by 30 and writes a goal, guardrails and definition of done, and with `log` or `rerun` keeps `IMPOSSIBLE.md`. Each ends with a question; if you choose to run, the rail hands the prompt back to the agent.
+
 Rails are found in `<project>/.pi/rails/<name>/rail.js` (only in projects pi trusts) and `~/.pi/agent/rails/<name>/rail.js`.
 
 ## Use
@@ -81,6 +83,6 @@ node --experimental-strip-types ux/screen.ts record --herdr w5:p1 --out /tmp/liv
 node --experimental-strip-types ux/screen.ts report /tmp/live.jsonl --out /tmp/report.md       # one screen per change below the chat, plus every stretch where nothing moved
 ```
 
-The smoke rails in `ux/rails/` exist only for these checks: `ux-ask` (the dialog, no model), `ux-progress` (a drive, a failing check and its fix, two rounds of parallel spawns, a receipt) and `ux-fail` (a failed journey, no model). A scenario's `rails` links them into a fresh temp folder as project rails, so they never show up in a real session. Use the design-doc scenario (about 20 minutes) only when the change concerns long journeys.
+The smoke rails in `ux/rails/` exist only for these checks: `ux-ask` (the dialog, no model), `ux-progress` (a drive, a failing check and its fix, two rounds of parallel spawns, a receipt) and `ux-fail` (a failed journey, no model). A scenario's `rails` links them into a fresh temp folder as project rails, so they never show up in a real session. Use the design-doc scenario (about 20 minutes) only when the change concerns long journeys. `ux/smoke.ts move-37 be-delusional be-ambitious be-superintelligent be-superintelligent-log` runs the ported rails with a real model (about 3 minutes side by side).
 
 `ux/review.md` is the brief for a reviewer that reads a report as the owner would. Give it to a model of another family than the one that built the change.

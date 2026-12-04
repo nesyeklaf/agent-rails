@@ -55,6 +55,8 @@ under Not tested, with the reason.
 | Case | Test |
 |---|---|
 | done / failed / paused / aborted messages and journal end | flows (each outcome above) |
+| A result's `handoff` wakes the agent with that text; without it the owner's journey wakes nobody | flows: a result with a handoff… |
+| The ported rails (move-37, be-delusional, be-ambitious, be-superintelligent): gates send weak answers back, the question, run hands the prompt over, IMPOSSIBLE.md log/rerun | attention-rails (9 tests) · real runs: ux/scenarios/{move-37,be-*}.json |
 | `/rail resume`: nothing open, changed rail asks first, Cancel, no UI refuses | flows: /rail resume: nothing to resume… |
 | A rail that changed shape refuses its old logbook | journey: a rail that changed shape… |
 | `/rail abort` with nothing open; closes an earlier unfinished journey | flows: /rail abort with nothing open… |

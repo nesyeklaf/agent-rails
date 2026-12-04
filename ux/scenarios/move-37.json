@@ -1,0 +1,37 @@
+{
+  "rails": [
+    "rails/move-37"
+  ],
+  "steps": [
+    {
+      "type": "text",
+      "text": "/rail:move-37 our signup form gets 30% spam; add a CAPTCHA"
+    },
+    {
+      "keys": [
+        "Enter"
+      ]
+    },
+    {
+      "watch": "move-37 (done|failed|paused|aborted)",
+      "timeout": 900,
+      "on": [
+        {
+          "match": "^ ?◆ move-37 · ",
+          "keys": [
+            "3"
+          ]
+        },
+        {
+          "match": "Note for \"",
+          "keys": [
+            "Enter"
+          ]
+        }
+      ]
+    },
+    {
+      "sleep": 45
+    }
+  ]
+}

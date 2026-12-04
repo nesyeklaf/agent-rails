@@ -590,6 +590,34 @@ test("a question in the TUI opens the dialog; the answer and its comment reach t
 	}
 });
 
+test("a result with a handoff wakes the agent with that text; the owner sees it once, the summary leaves it out", async () => {
+	const HAND = {
+		rail: `export default rail({
+  description: "Hand a prompt back.",
+  stations: { go: ask("Run it?") },
+  async run(j) {
+    const go = await j.ask("go", { text: "Prompt: make it 10x faster", choices: ["run", "stop"] });
+    return { prompt: "make it 10x faster", handoff: go === "run" ? "make it 10x faster" : undefined };
+  },
+});`,
+	};
+	for (const [choice, wakes] of [["run", true], ["stop", false]] as const) {
+		const h = await harness({ rails: all({ hand: HAND }) });
+		try {
+			await h.type("/rail hand");
+			await h.until(() => h.dialogs.length === 1, "the dialog");
+			h.dialogs[0].answer(choice);
+			const end = await h.ended();
+			assert.equal(end.triggerTurn, wakes, `${choice}: the agent ${wakes ? "gets" : "does not get"} a turn`);
+			assert.equal((end.content.match(/make it 10x faster/g) ?? []).length, wakes ? 2 : 1, end.content);
+			if (wakes) assert.match(end.content, /The journey is over, so the stations' tool limits no longer apply\. The owner chose to go on\. Do this now:\n\nmake it 10x faster$/);
+			assert.doesNotMatch(end.content, /handoff/);
+		} finally {
+			h.restore();
+		}
+	}
+});
+
 test("Escape on a question pauses the journey; /rail resume asks it again", async () => {
 	const h = await harness({ rails: all({ ask: ASK }) });
 	try {

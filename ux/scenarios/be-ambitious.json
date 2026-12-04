@@ -1,0 +1,31 @@
+{
+  "rails": [
+    "rails/be-ambitious"
+  ],
+  "steps": [
+    {
+      "type": "text",
+      "text": "/rail:be-ambitious write a small Python module slugify.py with a slugify(title) function and pytest tests"
+    },
+    {
+      "keys": [
+        "Enter"
+      ]
+    },
+    {
+      "watch": "be-ambitious (done|failed|paused|aborted)",
+      "timeout": 900,
+      "on": [
+        {
+          "match": "^ ?◆ be-ambitious · ",
+          "keys": [
+            "Enter"
+          ]
+        }
+      ]
+    },
+    {
+      "sleep": 90
+    }
+  ]
+}

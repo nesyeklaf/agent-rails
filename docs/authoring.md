@@ -103,7 +103,7 @@ A brief is what the agent reads in a station. Write it like skill content: what 
        const value = await attempt(note);
        const problems = problemsOf(value);
        if (!problems.length) return value;
-       note = `Fix these first:\n- ${problems.join("\n- ")}`;
+       note = `The rail checked your last answer and sent it back. Fix these, then submit again:\n- ${problems.join("\n- ")}`;
      }
      throw new Error(`gate still failing after ${max} tries:\n${note}`);
    }
@@ -112,7 +112,7 @@ A brief is what the agent reads in a station. Write it like skill content: what 
 5. **One station, one job.** A station that plans and builds can't be gated between the two.
 6. **Choose skills per station.** A station's skills are inserted into its prompt every time it runs, so they cost tokens on every call.
 7. **Ask with real choices.** Put the evidence in `text`; keep `choices` to the decisions that change the path.
-8. **Return what the caller needs.** The return value of `run` is the journey's result, shown to the person and kept in the logbook.
+8. **Return what the caller needs.** The return value of `run` is the journey's result, shown to the person and kept in the logbook. A text in its `handoff` field goes to the agent when the journey ends, as its next task: use it when the person chose, in an `ask`, to go on with what the rail produced (for example "run this prompt now"). The free work after the rail then happens outside it, where the person can steer.
 
 ## Resume and changes
 

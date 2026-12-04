@@ -1,0 +1,37 @@
+{
+  "rails": [
+    "rails/be-superintelligent"
+  ],
+  "steps": [
+    {
+      "type": "text",
+      "text": "/rail:be-superintelligent we plan to migrate a 40k-line Python 2 monolith to Python 3 over the next 6 months"
+    },
+    {
+      "keys": [
+        "Enter"
+      ]
+    },
+    {
+      "watch": "be-superintelligent (done|failed|paused|aborted)",
+      "timeout": 900,
+      "on": [
+        {
+          "match": "^ ?◆ be-superintelligent · ",
+          "keys": [
+            "3"
+          ]
+        },
+        {
+          "match": "Note for \"",
+          "keys": [
+            "Enter"
+          ]
+        }
+      ]
+    },
+    {
+      "sleep": 5
+    }
+  ]
+}
