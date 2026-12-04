@@ -1,0 +1,18 @@
+{
+  "name": "agent-rails",
+  "owner": {
+    "name": "nesyeklaf",
+    "url": "https://github.com/nesyeklaf"
+  },
+  "metadata": {
+    "description": "Rails: agent skills that run as a program."
+  },
+  "plugins": [
+    {
+      "name": "rails",
+      "source": "./",
+      "description": "Agent skills that run as a program: code picks the next step, the agent works inside it. Per-step tool limits, human checkpoints, fresh-context review.",
+      "homepage": "https://github.com/nesyeklaf/agent-rails"
+    }
+  ]
+}
