@@ -1,0 +1,26 @@
+{
+  "cwd": "/tmp/ux-pirails",
+  "steps": [
+    {
+      "type": "text",
+      "text": "/rail:design-doc Show rail progress in the TUI: a widget above the editor with the current station, elapsed time, and what spawned subagents are doing, so the user always sees that a rail is working."
+    },
+    {
+      "keys": [
+        "Enter"
+      ]
+    },
+    {
+      "watch": "\\(j-[0-9a-f]+\\) (done|failed|paused|aborted)|journey j-[0-9a-f]+\\] (done|failed|paused|aborted)",
+      "timeout": 2700,
+      "on": [
+        {
+          "match": "\\[design-doc\\]",
+          "keys": [
+            "Enter"
+          ]
+        }
+      ]
+    }
+  ]
+}
