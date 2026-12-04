@@ -21,7 +21,7 @@
           ]
         },
         {
-          "match": "◆ design-doc ·|\\[design-doc\\]",
+          "match": "^ ?◆ design-doc · |^\\[design-doc\\]",
           "keys": [
             "Enter"
           ]
