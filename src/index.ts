@@ -7,7 +7,7 @@ import type { AskStation, DriveStation, Rail, RunStation, SpawnStation } from ".
 import { preflight } from "./define.ts";
 import { expandArgv, sandboxed, sandboxMode } from "./exec.ts";
 import { ENTRY, type JournalRecord, type JourneyState, journeys, latestOpen } from "./journal.ts";
-import { Aborted, type AskAnswer, type AskQuestion, createJourney, type Executors, Paused, type StationInfo } from "./journey.ts";
+import { Aborted, type AskAnswer, type AskQuestion, createJourney, type Executors, handoffOf, Paused, type StationInfo } from "./journey.ts";
 import { type SkillRef, stationPrompt } from "./prompt.ts";
 import { findRail, listRails } from "./registry.ts";
 import { check, coerce, parseAnswer } from "./schema.ts";
@@ -333,11 +333,6 @@ export default function rails(pi: Pi) {
 		}
 	}
 
-	function handoffOf(result: unknown): { handoff: string; shown: unknown } {
-		if (!result || typeof result !== "object" || Array.isArray(result)) return { handoff: "", shown: result };
-		const { handoff, ...rest } = result as Record<string, unknown>;
-		return typeof handoff === "string" && handoff.trim() ? { handoff: handoff.trim(), shown: rest } : { handoff: "", shown: result };
-	}
 
 	function parseInput(rail: Rail, text: string): unknown {
 		const trimmed = text.trim();

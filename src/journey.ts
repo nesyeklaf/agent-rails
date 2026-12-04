@@ -47,6 +47,13 @@ function plain(value: unknown): unknown {
 	return value === undefined ? undefined : JSON.parse(JSON.stringify(value));
 }
 
+/** A result with a handoff text hands the session back to the agent with that text; the rest is the result shown. */
+export function handoffOf(result: unknown): { handoff: string; shown: unknown } {
+	if (!result || typeof result !== "object" || Array.isArray(result)) return { handoff: "", shown: result };
+	const { handoff, ...rest } = result as Record<string, unknown>;
+	return typeof handoff === "string" && handoff.trim() ? { handoff: handoff.trim(), shown: rest } : { handoff: "", shown: result };
+}
+
 export function createJourney(options: JourneyOptions) {
 	const { id, rail, replay, executors } = options;
 	let seq = 0;
