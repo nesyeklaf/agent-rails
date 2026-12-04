@@ -332,7 +332,7 @@ export function createHost(input: HookInput, env: Env) {
 		if (mine.length)
 			lines.push(
 				"",
-				"Rails you may start yourself with the rail_board tool when a task matches one; end your turn right after rail_board:",
+				"Rails you may start yourself with the rail_board tool when a task matches one; end your turn right after rail_board. A rail runs its procedure step by step with checks, so when a skill has the same name or purpose, start the rail instead of the skill:",
 				...mine.map((rail) => `- ${rail.name}: ${rail.description}`),
 			);
 		const output: SessionOutput & { systemMessage?: string } = { hookSpecificOutput: { hookEventName: "SessionStart", additionalContext: lines.join("\n") } };
