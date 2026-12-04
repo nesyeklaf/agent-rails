@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { visibleWidth } from "@earendil-works/pi-tui";
-import { type AskState, type AskView, choicesOf, layout } from "../src/ask-dialog.ts";
+import { type AskState, type AskView, choicesOf, layout, selectLabels } from "../src/ask-dialog.ts";
 import { brief, describeTool, Progress } from "../src/progress.ts";
 
 const outline = Array.from({ length: 13 }, (_, i) => `- Section ${i + 1}: at most ${80 + i * 10} words, because the frame says so and the reader needs it`).join("\n");
@@ -67,7 +67,7 @@ test("progress shows the journey, each running station and what it does; paralle
 test("a journey's result reads as one line", () => {
 	assert.equal(
 		brief({ path: "docs/design/x.md", words: "1271 words", lenses: ["cut", "builder"], rejected: [], plan: { total: 3 }, published: true, stopped: false }),
-		"path: docs/design/x.md · words: 1271 words · lenses: 2 · plan: {…} · published · not stopped",
+		"path: docs/design/x.md · words: 1271 words · published",
 	);
 	assert.equal(brief(undefined), "");
 });
@@ -87,4 +87,24 @@ test("progress marks a journey that waits for the owner", () => {
 	assert.match(head, /^ \? rfc/);
 	assert.match(row, /confirm-size you 0:03 waiting for your answer/);
 	assert.equal(p.driving(), undefined);
+});
+
+test("the dialog never draws a line wider than the terminal, also in details at 40 columns", () => {
+	const text = Array.from({ length: 40 }, (_, i) => `line ${i} of a long plan`).join("\n");
+	const v: AskView = { rail: "design-doc", title: "confirm-plan", text, choices: choicesOf(["ok", "stop"]), comment: false };
+	for (const width of [12, 19, 40, 61])
+		for (const mode of ["pick", "details"] as const)
+			for (const line of layout(v, { ...pick, mode }, width, 24)) assert.ok(visibleWidth(line) <= width, `${mode} at ${width}: ${line}`);
+});
+
+test("long descriptions shrink to one line each so every choice stays on screen", () => {
+	const long = "word ".repeat(30).trim();
+	const v: AskView = { rail: "r", title: "t", text: "Which?", choices: ["a", "b", "c", "d"].map((label) => ({ label, description: long })), comment: false };
+	const lines = layout(v, pick, 40, 20);
+	assert.ok(lines.length <= 20, `${lines.length} rows`);
+	for (const label of ["1. a", "2. b", "3. c", "4. d"]) assert.ok(lines.some((l) => l.includes(label)), label);
+});
+
+test("RPC list entries are unique, so the pick maps back to the right choice", () => {
+	assert.deepEqual(selectLabels([{ label: "A", description: "B" }, { label: "A — B" }, { label: "c" }]), ["A — B", "A — B (2)", "c"]);
 });

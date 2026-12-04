@@ -125,7 +125,7 @@ export default rail({
       const last = round === 3;
       const text = plan.none
         ? "No design doc needed (" + plan.none + "): put the plan into the issue or PR description. Score " + weight.score + "."
-        : "Plan: " + plan.total + " words (score " + weight.score + ": " + (weight.why.join(", ") || "nothing raises it") + ").\n" + budgetsOf(plan);
+        : "Plan: " + plan.total + " words (score " + weight.score + ": " + (weight.why.join(", ") || "nothing raises it") + ").\n" + budgetsOf(plan) + "\n\nWhat each section says:\n" + outlineOf(plan);
       const choices = (plan.none ? ["ok", "write one anyway"] : last ? ["ok", "stop"] : ["ok", "smaller", "bigger", "stop"]).map((label) => ({ label, description: PLAN_CHOICES[plan.none ? "none-" + label : label] }));
       const answer = await j.ask("confirm-plan", { text, choices });
       if (answer === "stop" || (plan.none && answer === "ok")) return { path: "", plan: summaryOf(plan, weight), stopped: answer === "stop" };

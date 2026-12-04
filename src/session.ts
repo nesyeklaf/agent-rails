@@ -4,8 +4,8 @@ import { SUBMIT } from "./prompt.ts";
 import { Paused } from "./journey.ts";
 
 export type Ui = {
-	select(title: string, options: string[]): Promise<string | undefined>;
-	input(title: string, placeholder?: string): Promise<string | undefined>;
+	select(title: string, options: string[], opts?: { signal?: AbortSignal }): Promise<string | undefined>;
+	input(title: string, placeholder?: string, opts?: { signal?: AbortSignal }): Promise<string | undefined>;
 	notify(message: string, level?: "info" | "warning" | "error"): void;
 	setStatus(key: string, text: string | undefined): void;
 	/** TUI only: a component above the editor; undefined removes it. */

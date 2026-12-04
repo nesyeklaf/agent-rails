@@ -21,14 +21,11 @@ export function clock(ms: number): string {
 export function brief(result: unknown): string {
 	if (result === undefined || result === null) return "";
 	if (typeof result !== "object") return String(result);
+	// What a person checks first: plain values and the flags that are set. Nested objects and unset flags are noise here;
+	// the whole result stays in the journal and in the message's details.
 	return Object.entries(result as Record<string, unknown>)
-		.filter(([, v]) => v !== "" && v !== undefined && v !== null && !(Array.isArray(v) && v.length === 0))
-		.map(([k, v]) => {
-			if (typeof v === "boolean") return v ? k : `not ${k}`;
-			if (Array.isArray(v)) return `${k}: ${v.length}`;
-			if (typeof v === "object") return `${k}: {…}`;
-			return `${k}: ${v}`;
-		})
+		.filter(([, v]) => v !== "" && v !== undefined && v !== null && v !== false && typeof v !== "object")
+		.map(([k, v]) => (v === true ? k : `${k}: ${v}`))
 		.join(" · ");
 }
 

@@ -186,3 +186,92 @@ test("session start registers /rail:<name>, lists open rails, and rail_board ref
 		else process.env.PI_CODING_AGENT_DIR = before;
 	}
 });
+
+/** pi with one ask rail, a TUI whose dialog stays open until the test answers it, and every widget change recorded. */
+async function askHarness(appendEntry: () => void = () => {}) {
+	const { default: rails } = await import("../src/index.ts");
+	const root = mkdtempSync(join(tmpdir(), "rail-ask-"));
+	const agent = join(root, "agent");
+	mkdirSync(join(agent, "rails", "pick"), { recursive: true });
+	writeFileSync(
+		join(agent, "rails", "pick", "rail.js"),
+		`export default rail({ description: "Pick one.", stations: { q: ask("Pick") }, async run(j) { return { picked: await j.ask("q", { text: "Which?", choices: ["a", "b"] }) }; } });`,
+	);
+	const handlers = new Map<string, (event: any, ctx: any) => unknown>();
+	const commands = new Map<string, any>();
+	const messages: string[] = [];
+	const notices: string[] = [];
+	const widgets: unknown[] = [];
+	const dialogs: { done: (value: unknown) => void }[] = [];
+	const pi = {
+		on: (event: string, handler: (event: any, ctx: any) => unknown) => handlers.set(event, handler),
+		registerTool() {},
+		registerCommand: (name: string, options: any) => commands.set(name, options),
+		sendUserMessage() {},
+		sendMessage: (message: { content: string }) => messages.push(message.content),
+		appendEntry,
+		exec: async () => ({ stdout: "", stderr: "", code: 0 }),
+		getAllTools: () => [],
+		getActiveTools: () => [],
+		getThinkingLevel: () => "off",
+	};
+	const ui = {
+		select: async () => undefined,
+		input: async () => undefined,
+		notify: (text: string) => notices.push(text),
+		setStatus() {},
+		setWidget: (_key: string, content: unknown) => widgets.push(content),
+		custom: (factory: any) =>
+			new Promise((resolve) => {
+				const component = factory({ requestRender() {}, terminal: { rows: 31 } }, { fg: (_c: string, t: string) => t, bold: (t: string) => t }, {}, resolve);
+				dialogs.push({ done: resolve });
+				component.render(61);
+			}),
+	};
+	const ctx = { cwd: root, hasUI: true, mode: "tui", ui, abort() {}, isIdle: () => true, isProjectTrusted: () => true, sessionManager: { getBranch: () => [] } };
+	const before = process.env.PI_CODING_AGENT_DIR;
+	process.env.PI_CODING_AGENT_DIR = agent;
+	rails(pi as any);
+	handlers.get("session_start")?.({ type: "session_start" }, ctx);
+	const restore = () => (before === undefined ? delete process.env.PI_CODING_AGENT_DIR : (process.env.PI_CODING_AGENT_DIR = before));
+	const command = (args: string) => commands.get("rail").handler(args, ctx);
+	const until = async (done: () => boolean) => {
+		for (let i = 0; i < 100 && !done(); i++) await new Promise((r) => setTimeout(r, 10));
+		assert.ok(done(), "timed out");
+	};
+	return { command, messages, notices, widgets, dialogs, restore, until };
+}
+
+test("/rail abort closes an open question, ends the journey as aborted, and removes the widget", async () => {
+	const h = await askHarness();
+	try {
+		await h.command("pick");
+		await h.until(() => h.dialogs.length === 1);
+		await h.command("abort");
+		await h.until(() => h.messages.length === 1);
+		assert.match(h.messages.at(-1) ?? "", /aborted/);
+		assert.equal(h.widgets.at(-1), undefined, "no widget is left behind");
+	} finally {
+		h.restore();
+	}
+});
+
+test("a journal that cannot be written still removes the widget and frees the session for the next journey", async () => {
+	let full = true;
+	const h = await askHarness(() => {
+		if (full) throw new Error("ENOSPC");
+	});
+	try {
+		await h.command("pick");
+		await h.until(() => h.notices.some((n) => /stopped: ENOSPC/.test(n)));
+		assert.equal(h.widgets.at(-1), undefined);
+		full = false;
+		await h.command("pick");
+		await h.until(() => h.dialogs.length === 1);
+		h.dialogs[0].done({ choice: "b", comment: "" });
+		await h.until(() => h.messages.length === 1);
+		assert.match(h.messages.at(-1) ?? "", /done .*picked: b/);
+	} finally {
+		h.restore();
+	}
+});

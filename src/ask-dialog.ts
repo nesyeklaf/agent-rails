@@ -13,6 +13,21 @@ export function choicesOf(raw: readonly (string | Choice)[]): Choice[] {
 	return raw.map((choice) => (typeof choice === "string" ? { label: choice } : { label: String(choice.label), description: choice.description }));
 }
 
+/**
+ * The entries of a plain list (RPC): the description rides along in the label. Each entry is unique,
+ * so the picked string maps back to one choice.
+ */
+export function selectLabels(choices: Choice[]): string[] {
+	const seen = new Set<string>();
+	return choices.map((c) => {
+		const base = c.description ? `${c.label} — ${c.description}` : c.label;
+		let shown = base;
+		for (let n = 2; seen.has(shown); n++) shown = `${base} (${n})`;
+		seen.add(shown);
+		return shown;
+	});
+}
+
 const LABEL_COLUMN = 14;
 
 function wrapIndented(first: string, rest: string, text: string, width: number): string[] {
@@ -22,6 +37,8 @@ function wrapIndented(first: string, rest: string, text: string, width: number):
 
 /** The dialog's lines for a width and a height budget. */
 export function layout(view: AskView, state: AskState, width: number, height: number, paint: Paint = (_c, t) => t): string[] {
+	// Lines are built for at least 20 columns and cut to the real width at the end: pi refuses a line wider than the terminal.
+	const fit = (lines: string[]) => lines.map((line) => truncateToWidth(line, Math.max(1, width)));
 	const w = Math.max(20, width);
 	const rule = paint("accent", "─".repeat(w));
 	const head = ` ${paint("accent", "◆")} ${paint("accent", view.rail)} ${paint("dim", "·")} ${view.title}`;
@@ -39,9 +56,31 @@ export function layout(view: AskView, state: AskState, width: number, height: nu
 		const top = Math.min(state.scroll, Math.max(0, body.length - room));
 		const shown = body.slice(top, top + room);
 		const where = body.length > room ? paint("dim", ` lines ${top + 1}-${top + shown.length} of ${body.length}`) : "";
-		return [rule, head + where, ...shown, paint("dim", ` ${hint}`), rule];
+		return fit([rule, head + where, ...shown, paint("dim", ` ${hint}`), rule]);
 	}
 
+	const chrome = 2 + 1 + 1 + 1 + 1; // rules, head, blank, blank before hint, hint
+	const noteRows = state.mode === "comment" ? 2 + state.comment.length : 0;
+	let options = optionRows(view, state, w, paint, false);
+	// Every choice stays on screen: when descriptions take the room, each keeps one line.
+	if (chrome + 2 + options.length + noteRows > height) options = optionRows(view, state, w, paint, true);
+	const note: string[] = [];
+	if (state.mode === "comment") {
+		const chosen = view.choices[state.index]?.label ?? "";
+		note.push("", paint("muted", ` Note for "${chosen}" (optional):`), ...state.comment);
+	}
+	const room = Math.max(2, height - chrome - options.length - note.length);
+	let text = body;
+	if (body.length > room) {
+		const hidden = body.length - (room - 1);
+		text = [...body.slice(0, room - 1), paint("dim", ` … ${hidden} more lines · d shows all`)];
+	}
+	return fit([rule, head, ...(text.length ? [...text, ""] : []), ...options, ...note, "", paint("dim", ` ${hint}`), rule]);
+}
+
+function optionRows(view: AskView, state: AskState, w: number, paint: Paint, short: boolean): string[] {
+	const wrap = (first: string, rest: string, text: string) =>
+		short ? [first + truncateToWidth(text, Math.max(8, w - visibleWidth(first)))] : wrapIndented(first, rest, text, w);
 	const pad = Math.min(LABEL_COLUMN, Math.max(...view.choices.map((c) => visibleWidth(c.label)), 0));
 	const options: string[] = [];
 	for (const [i, choice] of view.choices.entries()) {
@@ -53,26 +92,12 @@ export function layout(view: AskView, state: AskState, width: number, height: nu
 		else if (visibleWidth(choice.label) <= LABEL_COLUMN) {
 			const first = ` ${mark} ${shown}${" ".repeat(pad - visibleWidth(choice.label) + 2)}`;
 			const indent = " ".repeat(visibleWidth(first));
-			options.push(...wrapIndented(first, indent, paint("muted", choice.description), w));
+			options.push(...wrap(first, indent, paint("muted", choice.description)));
 		} else {
-			options.push(` ${mark} ${shown}`, ...wrapIndented("      ", "      ", paint("muted", choice.description), w));
+			options.push(` ${mark} ${shown}`, ...wrap("      ", "      ", paint("muted", choice.description)));
 		}
 	}
-	const note: string[] = [];
-	if (state.mode === "comment") {
-		const chosen = view.choices[state.index]?.label ?? "";
-		note.push("", paint("muted", ` Note for "${chosen}" (optional):`), ...state.comment);
-	}
-	const chrome = 2 + 1 + 1 + 1 + 1; // rules, head, blank, blank before hint, hint
-	const room = Math.max(2, height - chrome - options.length - note.length);
-	let text = body;
-	if (body.length > room) {
-		const hidden = body.length - (room - 1);
-		text = [...body.slice(0, room - 1), paint("dim", ` … ${hidden} more lines · d shows all`)];
-	}
-	return [rule, head, ...(text.length ? [...text, ""] : []), ...options, ...note, "", paint("dim", ` ${hint}`), rule].map((line) =>
-		truncateToWidth(line, w),
-	);
+	return options;
 }
 
 type Tui = { requestRender(): void; terminal: { rows: number } };
@@ -84,10 +109,12 @@ type CustomUi = {
 	): Promise<T>;
 };
 
-/** Shows the dialog; resolves undefined when the owner leaves it for later (Esc). */
-export function askDialog(ui: CustomUi, view: AskView): Promise<AskReply | undefined> {
+/** Shows the dialog; resolves undefined when the owner leaves it for later (Esc) or the signal aborts. */
+export function askDialog(ui: CustomUi, view: AskView, signal?: AbortSignal): Promise<AskReply | undefined> {
+	if (signal?.aborted) return Promise.resolve(undefined);
 	return ui.custom<AskReply | undefined>(
 		(tui, theme, _keys, done) => {
+			signal?.addEventListener("abort", () => done(undefined), { once: true });
 			const state: AskState = { index: 0, mode: "pick", scroll: 0, comment: [] };
 			const editorTheme: EditorTheme = {
 				borderColor: (s) => theme.fg("accent", s),

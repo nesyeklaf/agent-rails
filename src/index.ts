@@ -2,7 +2,7 @@ import { randomBytes } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { askDialog, type AskReply, choicesOf } from "./ask-dialog.ts";
+import { askDialog, type AskReply, choicesOf, selectLabels } from "./ask-dialog.ts";
 import type { AskStation, DriveStation, Rail, RunStation, SpawnStation } from "./define.ts";
 import { preflight } from "./define.ts";
 import { expandArgv, sandboxed, sandboxMode } from "./exec.ts";
@@ -178,19 +178,21 @@ export default function rails(pi: Pi) {
 			async ask(station: AskStation, info: StationInfo, question: AskQuestion): Promise<AskAnswer> {
 				if (!ctx.hasUI) throw new Paused(`station ${info.station} needs an answer from a person; resume in the TUI or over RPC`);
 				const choices = choicesOf(question.choices);
+				if (!choices.length) throw new Error(`station ${info.station} asks a question without choices`);
 				let reply: AskReply | undefined;
 				if (ctx.mode === "tui" && ctx.ui.custom) {
-					reply = await askDialog(ctx.ui as never, { rail: rail.name, title: station.title, text: question.text ?? "", choices, comment: Boolean(question.comment) });
+					const view = { rail: rail.name, title: station.title, text: question.text ?? "", choices, comment: Boolean(question.comment) };
+					reply = await askDialog(ctx.ui as never, view, signal);
 				} else {
-					// RPC clients only offer a plain list: the description rides along in the label.
-					const shown = choices.map((c) => (c.description ? `${c.label} — ${c.description}` : c.label));
-					const picked = await ctx.ui.select(`[${rail.name}] ${question.text ?? station.title}`, shown);
+					const shown = selectLabels(choices);
+					const picked = await ctx.ui.select(`[${rail.name}] ${question.text ?? station.title}`, shown, { signal });
 					const choice = picked === undefined ? undefined : (choices[shown.indexOf(picked)] ?? choices.find((c) => c.label === picked))?.label;
 					if (choice !== undefined) {
-						const comment = question.comment && choice !== choices[0].label ? ((await ctx.ui.input(`[${rail.name}] Comment for "${choice}"`, "")) ?? "") : "";
+						const comment = question.comment && choice !== choices[0].label ? ((await ctx.ui.input(`[${rail.name}] Comment for "${choice}"`, "", { signal })) ?? "") : "";
 						reply = { choice, comment };
 					}
 				}
+				if (signal.aborted) throw new Aborted("aborted with /rail abort");
 				if (!reply) throw new Paused(`station ${info.station} was not answered; /rail resume asks again`);
 				ctx.ui.notify(`${rail.name} · ${station.title}: ${reply.choice}${reply.comment ? ` — ${reply.comment}` : ""}`, "info");
 				return question.comment ? reply : reply.choice;
@@ -233,7 +235,12 @@ export default function rails(pi: Pi) {
 		}
 	}
 
-	async function begin(ctx: Ctx, rail: Rail, input: unknown, options: { boarded?: boolean; resume?: JourneyState } = {}) {
+	/** Starts a journey in the background. Callers do not wait, so a failure outside the rail (the journal) is told here. */
+	function begin(ctx: Ctx, rail: Rail, input: unknown, options: { boarded?: boolean; resume?: JourneyState } = {}): Promise<void> {
+		return startJourney(ctx, rail, input, options).catch((error) => tell(ctx, `Rail ${rail.name} stopped: ${(error as Error).message}`, "error"));
+	}
+
+	async function startJourney(ctx: Ctx, rail: Rail, input: unknown, options: { boarded?: boolean; resume?: JourneyState }) {
 		if (active) {
 			if (ctx.hasUI) ctx.ui.notify(`Journey ${active.id} of rail ${active.rail.name} is still running.`, "warning");
 			return;
@@ -252,55 +259,68 @@ export default function rails(pi: Pi) {
 		const id = options.resume?.start.journey ?? `j-${randomBytes(3).toString("hex")}`;
 		const current: Active = { id, rail, abort: new AbortController(), boarded: Boolean(options.boarded), progress: new Progress(rail.name) };
 		active = current;
-		showProgress(ctx, current.progress);
 		note = "";
-		if (!options.resume) record({ t: "start", journey: id, rail: rail.name, hash: rail.hash, input, at: new Date().toISOString() });
-		if (ctx.hasUI) ctx.ui.notify(`Rail ${rail.name}: journey ${id} ${options.resume ? "resumes" : "starts"}.`, "info");
-		const journey = createJourney({
-			id,
-			rail,
-			input,
-			replay: options.resume?.calls ?? new Map(),
-			executors: executors(ctx, rail, current.abort.signal, activeTools),
-			record,
-			beforeStation: () => boundary(ctx),
-			onStation: (info, phase) => {
-				if (phase === "start") {
-					current.station = info.station;
-					current.progress.start(info);
-					if (ctx.mode !== "tui") showProgress(ctx, current.progress);
-				} else if (phase === "done") current.progress.done(info.seq);
-				else {
-					current.progress.start(info);
-					current.progress.done(info.seq);
-				}
-			},
-		});
-		const outcome = await journey.start();
-		active = undefined;
-		showProgress(ctx, undefined);
-		const took = clock(Date.now() - current.progress.since);
-		const summary =
-			outcome.outcome === "done"
-				? `done in ${took}. ${brief(outcome.result)}`
-				: outcome.outcome === "paused"
-					? `paused after ${took}: ${outcome.reason}`
-					: `${outcome.outcome} after ${took}: ${outcome.error}`;
-		// The owner reads the short form; an agent that boarded the rail gets the whole result to work with.
-		const full = current.boarded && outcome.outcome === "done" ? `\n\nResult: ${JSON.stringify(outcome.result)}` : "";
-		// In the TUI the message below says it; RPC clients get the result as JSON in a notice.
-		if (ctx.hasUI && ctx.mode !== "tui") {
-			const machine = outcome.outcome === "done" ? `done: ${JSON.stringify(outcome.result)}` : summary;
-			ctx.ui.notify(`Rail ${rail.name} (${id}) ${machine}`, outcome.outcome === "failed" ? "error" : "info");
-		} else if (ctx.hasUI && outcome.outcome === "failed") ctx.ui.notify(`Rail ${rail.name} (${id}) ${summary.slice(0, 400)}`, "error");
-		pi.sendMessage(
-			{ customType: ENTRY, content: `[rail ${rail.name} · journey ${id}] ${summary}${full}`, display: true, details: outcome },
-			{ triggerTurn: current.boarded && outcome.outcome === "done" },
-		);
-		if (held.length) {
-			const text = held.join("\n\n");
-			held = [];
-			setTimeout(() => pi.sendUserMessage(text), 0);
+		let outcome: Awaited<ReturnType<ReturnType<typeof createJourney>["start"]>>;
+		// Whatever happens, the widget and its timer go when the journey does.
+		try {
+			showProgress(ctx, current.progress);
+			outcome = await run();
+		} finally {
+			active = undefined;
+			showProgress(ctx, undefined);
+		}
+		finish(outcome);
+
+		async function run() {
+			if (!options.resume) record({ t: "start", journey: id, rail: rail.name, hash: rail.hash, input, at: new Date().toISOString() });
+			if (ctx.hasUI) ctx.ui.notify(`Rail ${rail.name}: journey ${id} ${options.resume ? "resumes" : "starts"}.`, "info");
+			const journey = createJourney({
+				id,
+				rail,
+				input,
+				replay: options.resume?.calls ?? new Map(),
+				executors: executors(ctx, rail, current.abort.signal, activeTools),
+				record,
+				beforeStation: () => boundary(ctx),
+				onStation: (info, phase) => {
+					if (phase === "start") {
+						current.station = info.station;
+						current.progress.start(info);
+						if (ctx.mode !== "tui") showProgress(ctx, current.progress);
+					} else if (phase === "done") current.progress.done(info.seq);
+					else {
+						current.progress.start(info);
+						current.progress.done(info.seq);
+					}
+				},
+			});
+			return journey.start();
+		}
+
+		function finish(outcome: Awaited<ReturnType<typeof run>>) {
+			const took = clock(Date.now() - current.progress.since);
+			const summary =
+				outcome.outcome === "done"
+					? `done in ${took}. ${brief(outcome.result)}`
+					: outcome.outcome === "paused"
+						? `paused after ${took}: ${outcome.reason}`
+						: `${outcome.outcome} after ${took}: ${outcome.error}`;
+			// The owner reads the short form; an agent that boarded the rail gets the whole result to work with.
+			const full = current.boarded && outcome.outcome === "done" ? `\n\nResult: ${JSON.stringify(outcome.result)}` : "";
+			// In the TUI the message below says it; RPC clients get the result as JSON in a notice.
+			if (ctx.hasUI && ctx.mode !== "tui") {
+				const machine = outcome.outcome === "done" ? `done: ${JSON.stringify(outcome.result)}` : summary;
+				ctx.ui.notify(`Rail ${rail.name} (${id}) ${machine}`, outcome.outcome === "failed" ? "error" : "info");
+			} else if (ctx.hasUI && outcome.outcome === "failed") ctx.ui.notify(`Rail ${rail.name} (${id}) ${summary.slice(0, 400)}`, "error");
+			pi.sendMessage(
+				{ customType: ENTRY, content: `[rail ${rail.name} · journey ${id}] ${summary}${full}`, display: true, details: outcome },
+				{ triggerTurn: current.boarded && outcome.outcome === "done" },
+			);
+			if (held.length) {
+				const text = held.join("\n\n");
+				held = [];
+				setTimeout(() => pi.sendUserMessage(text), 0);
+			}
 		}
 	}
 
