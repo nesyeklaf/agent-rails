@@ -5,8 +5,8 @@
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register } from 'claude-code'
 
-import type { View } from '../src/claude/view.ts'
-import type { Band } from './state'
+import type { Answer, CheckedRail, JourneyLog, ListedRail, View } from '../src/claude/view.ts'
+import type { Band, LogPage } from './state'
 
 /** A journey at a station; at an ask, the view carries the question. */
 type Asking = Extract<View, { station: string }>
@@ -19,23 +19,33 @@ const session = { attached: false }
 const band = atom({ plugin: 'rails', key: 'band' } as const, null)
 const clock = atom({ plugin: 'rails', key: 'now' } as const, 0)
 const submits = atom({ plugin: 'rails', key: 'submits' } as const, {})
+const logbook = atom({ plugin: 'rails', key: 'logbook' } as const, null)
+const unfolded = atom({ plugin: 'rails', key: 'unfolded' } as const, [])
+const PANE = 'rails-log'
+/** Whether the logbook pane has been opened: then each new step redraws it. */
+const pane = { isOpen: false }
 /** The view drawn last, to tell what changed: a station done, a journey ended. */
 const seen: { view?: View } = {}
 /** While a station works, a timer moves the band's clock each second, and looks again every third while a command or subagent runs (the stop holds every other event then). */
 const ticking: { timer?: { cancel(): void }; ticks: number; busy: boolean } = { ticks: 0, busy: false }
 
-/** Runs `hook.ts view` (or `attach`, `asking`); undefined when the engine cannot say (the reason goes to the debug log). */
-async function look($: EngineInterface, command: 'view' | 'attach' | 'asking' = 'view'): Promise<View | undefined> {
+/** Runs `hook.ts <command>` and reads its JSON; undefined when the engine cannot say (the reason goes to the debug log). */
+async function engine<T>($: EngineInterface, command: string, args?: string): Promise<T | undefined> {
   const env = await $.process.hookEnv()
   const ran = await $.process.run(
     ['node', '--experimental-strip-types', '--no-warnings', `${env.CLAUDE_PLUGIN_ROOT}/src/claude/hook.ts`, command],
-    { env, stdin: JSON.stringify({ session_id: env.CLAUDE_CODE_SESSION_ID }) },
+    { env, stdin: JSON.stringify({ session_id: env.CLAUDE_CODE_SESSION_ID, ...(args === undefined ? {} : { args }) }) },
   )
   if (ran.exitCode !== 0) {
     $.ui.log(`rails ${command} failed: ${(ran.stderr || ran.stdout).trim().slice(0, 300)}`, { to: 'debug' })
     return undefined
   }
   return JSON.parse(ran.stdout)
+}
+
+/** Where the session's latest journey stands (`hook.ts view`, or `attach`, `asking`). */
+function look($: EngineInterface, command: 'view' | 'attach' | 'asking' = 'view'): Promise<View | undefined> {
+  return engine<View>($, command)
 }
 
 /** What the band shows for a view: the journey at its station, or null. */
@@ -68,6 +78,8 @@ async function refresh($: EngineInterface, command: 'view' | 'attach' = 'view'):
     const before = seen.view
     seen.view = view
     for (const text of newsOf(before, view)) $.ui.toast(text)
+    // The pane follows the session's journey, a new one too.
+    if (pane.isOpen && moved(before, view)) await reloadLog($, view && 'journey' in view ? view.journey : undefined)
     const shown = bandOf(view)
     const now = await $.clock.now()
     await update($, band, () => shown)
@@ -106,7 +118,7 @@ function clockText(ms: number): string {
 }
 
 /** A submitted value in a few lines: each field on its own, long text cut, lists and objects counted. */
-function summaryOf(value: unknown): string[] {
+function summaryOf(value: unknown, fields = 6): string[] {
   let v = value
   if (typeof v === 'string') {
     try {
@@ -115,8 +127,8 @@ function summaryOf(value: unknown): string[] {
   }
   if (v === null || typeof v !== 'object' || Array.isArray(v)) return [shortOf(v)]
   const entries = Object.entries(v)
-  const lines = entries.slice(0, 6).map(([key, field]) => `${key}: ${shortOf(field)}`)
-  return entries.length > 6 ? [...lines, `${entries.length - 6} more`] : lines
+  const lines = entries.slice(0, fields).map(([key, field]) => `${key}: ${shortOf(field)}`)
+  return entries.length > fields ? [...lines, `${entries.length - fields} more`] : lines
 }
 
 function shortOf(value: unknown, width = 90): string {
@@ -134,6 +146,116 @@ function shortOf(value: unknown, width = 90): string {
   }
   return String(value)
 }
+
+/** Whether a journey took a step or changed its state between two views. */
+function moved(before: View | undefined, after: View | undefined): boolean {
+  if (!before || !after || before.kind !== after.kind) return before !== after
+  if (!('journey' in before) || !('journey' in after)) return false
+  return before.journey !== after.journey || before.steps.length !== after.steps.length
+}
+
+/** `/rails:rail list`: each rail with where it lives, whether the agent may start it, and what keeps it from running. */
+function listText(rails: ListedRail[], home: string): string {
+  if (!rails.length) return 'No rails. Put one in .claude/rails/<name>/rail.js or ~/.claude/rails/<name>/rail.js.'
+  const width = Math.max(...rails.map(rail => rail.name.length))
+  return rails
+    .map(rail => {
+      const badges = [rail.scope, ...(rail.mayStart ? ['agent may start'] : []), ...(!rail.loads ? ['does not load'] : rail.problems.length ? ['cannot run'] : [])]
+      const lines = [`${rail.name.padEnd(width)}  ${badges.join(' · ')}`, `  ${oneLine(rail.description, 110)}`]
+      for (const problem of foldProblems(rail.problems)) lines.push(`  ✗ ${problem}`)
+      lines.push(`  ${home && rail.dir.startsWith(home) ? `~${rail.dir.slice(home.length)}` : rail.dir}`)
+      return lines.join('\n')
+    })
+    .join('\n\n')
+}
+
+/** The engine's problems, the missing skills folded into one line. */
+function foldProblems(problems: string[]): string[] {
+  const skills = new Set<string>()
+  const other: string[] = []
+  for (const problem of problems) {
+    const skill = /skill (\S+) is not installed/.exec(problem)?.[1]
+    if (skill) skills.add(skill)
+    else other.push(problem)
+  }
+  return [...(skills.size ? [`skill${skills.size === 1 ? '' : 's'} missing: ${[...skills].join(', ')}`] : []), ...other]
+}
+
+/** `/rails:rail check <name>`: the rail's input and its stations as a tree, each skill marked installed or missing. */
+function checkText(rail: CheckedRail): string {
+  const width = Math.max(...rail.stations.map(station => station.id.length))
+  const rows = rail.stations.map((station, i) => {
+    const branch = i === rail.stations.length - 1 ? '└─' : '├─'
+    let what: string
+    if (station.kind === 'run') what = `run · ${station.argv.join(' ')}${station.net ? ' · network' : ''}`
+    else if (station.kind === 'ask') what = `ask · ${station.title}`
+    else {
+      const parts = [station.kind, `tools: ${station.tools.join(', ') || 'none'}`]
+      if (station.skills.length) parts.push(`skills: ${station.skills.map(skill => `${skill.name} ${skill.installed ? '✓' : '✗ missing'}`).join(', ')}`)
+      if (station.output) parts.push('→ value')
+      what = parts.join(' · ')
+    }
+    return `${branch} ${station.id.padEnd(width)}  ${what}`
+  })
+  const input = rail.input.length ? `input: ${rail.input.map(field => (field.required ? `${field.name}*` : field.name)).join(', ')}` : 'input: none'
+  return [`${rail.name} (${rail.hash})${rail.mayStart ? ' · agent may start' : ''}`, oneLine(rail.description, 1000), input, ...rows].join('\n')
+}
+
+function oneLine(text: string, width: number): string {
+  const line = text.replace(/\s+/g, ' ').trim()
+  return line.length > width ? `${line.slice(0, width - 1)}…` : line
+}
+
+/** A journey's logbook as the pane draws it. */
+function pageOf(log: JourneyLog, view?: View): LogPage {
+  const start = Date.parse(log.at)
+  const input = log.input && typeof log.input === 'object' && Object.keys(log.input).length ? summaryOf(log.input) : []
+  const at = log.isOpen && view && 'station' in view && view.journey === log.journey ? `${view.station} #${view.seq} · ${DOING[view.kind]}` : undefined
+  const end = log.end ? (log.end.outcome === 'failed' ? `failed${log.end.error ? `: ${oneLine(log.end.error, 200)}` : ''}` : log.end.outcome) : undefined
+  return {
+    journey: log.journey,
+    rail: log.rail,
+    input,
+    isOpen: log.isOpen,
+    ...(at ? { at } : {}),
+    ...(end ? { end } : {}),
+    steps: log.steps.map(step => {
+      const ok = step.kind === 'run' ? Boolean((step.value as { ok?: unknown } | null)?.ok) : undefined
+      return {
+        seq: step.seq,
+        kind: step.kind,
+        station: step.station,
+        mark: ok === undefined ? '' : ok ? ' ✓' : ' ✗',
+        after: `+${clockText(Date.parse(step.at) - start)}`,
+        lines: [...summaryOf(step.value, 12), ...(step.nudged ? ['(the agent was reminded to submit)'] : [])],
+      }
+    }),
+  }
+}
+
+/** Reads a journey's logbook for the pane: the one named, or the session's latest. */
+async function reloadLog($: EngineInterface, journey: string | undefined): Promise<Answer | undefined> {
+  const said = await engine<Answer>($, 'answer', journey ? `log ${journey}` : 'log')
+  if (said?.kind === 'log') {
+    const page = pageOf(said.log, seen.view)
+    const before = await read($, logbook)
+    await update($, logbook, () => page)
+    if (before?.journey !== page.journey) await update($, unfolded, () => [])
+  }
+  return said
+}
+
+/** The pane's abort button: the engine closes the journey, the band and the pane follow. */
+async function abortJourney($: EngineInterface): Promise<void> {
+  const said = await engine<Answer>($, 'answer', 'abort')
+  // A closed journey gets its toast from the band's refresh; only "nothing to abort" needs one here.
+  if (said?.kind === 'said' && !said.text.startsWith('Journey ')) $.ui.toast(said.text)
+  await refresh($)
+  await reloadLog($, (await read($, logbook))?.journey)
+}
+
+/** The words of /rails:rail this module answers itself, without the model. */
+const ANSWERED = new Set(['list', 'check', 'log'])
 
 const RAIL = /rail_(submit|board)$/
 
@@ -159,6 +281,16 @@ function card($: EngineInterface, e: Parameters<EngineInterface['ui']['resolve']
       {lines.length ? <Text dimColor>{lines.join('\n')}</Text> : null}
     </Box>
   )
+}
+
+/** The logbook as text, where no pane can be placed. */
+function logText(page: LogPage): string {
+  return [
+    `${page.rail} · ${page.journey} · ${page.isOpen ? 'open: /rails:rail resume or abort' : page.end}`,
+    ...(page.at ? [`at ${page.at}`] : []),
+    ...page.input.map(line => `  ${line}`),
+    ...page.steps.flatMap(step => [`#${step.seq} ${step.station}${step.mark}  ${step.kind} · ${step.after}`, ...step.lines.map(line => `    ${line}`)]),
+  ].join('\n')
 }
 
 const DOING = { drive: 'agent works', ask: 'waits for you', run: 'command runs', spawn: 'subagent works' } as const
@@ -330,6 +462,57 @@ export const register: Register = on => {
       <Box flexDirection="column">
         {others}
         {rails.map(call => card($, e, call, known))}
+      </Box>
+    )
+  })
+
+  // list, check and log need no model: the module answers them in place, the log in a pane. Everything else
+  // (start, resume, abort) goes to the command, whose prompt the engine's UserPromptSubmit hook reads.
+  on('command.run', async ($, e, next) => {
+    if (!/^(rails:)?rail$/.test(e.command) || !session.attached) return next(e)
+    const [word = 'list', name] = e.args.trim().split(/\s+/).filter(Boolean)
+    if (!ANSWERED.has(word)) return next(e)
+    if (word === 'log') {
+      const said = await reloadLog($, name)
+      if (said?.kind !== 'log') return { text: said?.kind === 'said' ? said.text : 'rails: the logbook could not be read.', isTextDisplayOnly: true }
+      pane.isOpen = true
+      const opened = await $.ui.open({ id: PANE, title: `Logbook · ${said.log.rail}` })
+      if (opened.isPlaced) return { text: `Logbook of ${said.log.rail} (${said.log.journey}) opened beside the chat.`, isTextDisplayOnly: true }
+      return { text: logText(pageOf(said.log, seen.view)), isTextDisplayOnly: true }
+    }
+    const said = await engine<Answer>($, 'answer', e.args)
+    const text = !said ? 'rails: the engine did not answer; see the debug log.' : said.kind === 'list' ? listText(said.rails, said.home) : said.kind === 'check' ? checkText(said.rail) : said.kind === 'said' ? said.text : ''
+    return { text, isTextDisplayOnly: true }
+  }).catch(($, e, next) => next(e))
+
+  on('ui.render', { component: 'Pane', requestId: PANE }, async ($, e) => {
+    const { Box, Button, Text } = $.ui.resolve(e)
+    const page = await read($, logbook)
+    if (!page) return <Text dimColor>No journey in this session yet.</Text>
+    const open = new Set(await read($, unfolded))
+    const toggle = (seq: number) => update($, unfolded, list => (list.includes(seq) ? list.filter(s => s !== seq) : [...list, seq]))
+    return (
+      <Box flexDirection="column">
+        <Text>
+          <Text bold>{page.rail}</Text> <Text dimColor>{page.journey}</Text> · {page.isOpen ? 'open' : page.end}
+        </Text>
+        {page.at ? <Text>{`at ${page.at}`}</Text> : null}
+        {page.input.length ? <Text dimColor>{page.input.join('\n')}</Text> : null}
+        {page.isOpen ? (
+          <Box flexDirection="row" gap={1}>
+            <Button key="resume" label="Resume" hotkey="r" variant="primary" onPress={() => $.command.run({ command: 'rails:rail', args: 'resume' })} />
+            <Button key="abort" label="Abort" hotkey="a" onPress={() => abortJourney($)} />
+          </Box>
+        ) : null}
+        {page.steps.length ? null : <Text dimColor>No step finished yet.</Text>}
+        {page.steps.map(step => (
+          <Box key={`step:${step.seq}`} flexDirection="column">
+            <Button key={`step:${step.seq}`} plain onPress={() => toggle(step.seq)}>
+              {`${open.has(step.seq) ? '▾' : '▸'} #${step.seq} ${step.station}${step.mark}`} <Text dimColor>{`${step.kind} · ${step.after}`}</Text>
+            </Button>
+            {open.has(step.seq) ? <Text dimColor>{step.lines.map(line => `    ${line}`).join('\n')}</Text> : null}
+          </Box>
+        ))}
       </Box>
     )
   })

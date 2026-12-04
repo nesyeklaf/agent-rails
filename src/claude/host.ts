@@ -20,7 +20,7 @@ import { type SkillRef, stationPrompt, SUBMIT } from "../prompt.ts";
 import { findRail, listRails, type RailRoot } from "../registry.ts";
 import { check, coerce, type JsonSchema, parseAnswer } from "../schema.ts";
 import { baseName, inside } from "../session.ts";
-import type { View, ViewActivity } from "./view.ts";
+import type { Answer, CheckedRail, JourneyLog, View, ViewActivity } from "./view.ts";
 
 export type HookEvent = "pre" | "stop" | "prompt" | "session";
 
@@ -35,6 +35,8 @@ export type HookInput = {
 	tool_name?: string;
 	tool_input?: Record<string, unknown>;
 	last_assistant_message?: string;
+	/** `hook.ts answer`: what followed /rails:rail, such as `check rfc`. */
+	args?: string;
 };
 
 export type Env = {
@@ -337,15 +339,95 @@ export function createHost(input: HookInput, env: Env) {
 	}
 
 	/** Every rail this session can see, with the error of one that does not load. */
-	function known(): { name: string; scope: string; dir: string; description: string; modelInvocation: boolean; problems: string[] }[] {
+	function known(): { name: string; scope: string; dir: string; description: string; loads: boolean; modelInvocation: boolean; problems: string[] }[] {
 		return listRails(env.project, roots).map((place) => {
 			try {
 				const rail = findRail(env.project, place.name, true, roots);
-				return { ...place, description: rail.description, modelInvocation: rail.modelInvocation, problems: missing(rail) };
+				return { ...place, description: rail.description, loads: true, modelInvocation: rail.modelInvocation, problems: missing(rail) };
 			} catch (error) {
-				return { ...place, description: `does not load: ${(error as Error).message}`, modelInvocation: false, problems: [] };
+				return { ...place, description: `does not load: ${(error as Error).message}`, loads: false, modelInvocation: false, problems: [] };
 			}
 		});
+	}
+
+	function abort(): string {
+		const current = open();
+		if (!current) return "Nothing to abort.";
+		add({ t: "end", journey: current.start.journey, outcome: "aborted", error: "aborted with /rails:rail abort", at: now() });
+		trace(`abort ${current.start.journey}`);
+		return `Journey ${current.start.journey} of rail ${current.start.rail} closed. Its tool limits no longer apply.`;
+	}
+
+	/** A rail's stations and input for `/rails:rail check`, each skill marked installed or not. */
+	function checked(name: string): CheckedRail {
+		const rail = findRail(env.project, name, true, roots);
+		const skills = new Set(installed().keys());
+		const required = new Set(rail.input.required ?? []);
+		return {
+			name: rail.name,
+			hash: rail.hash,
+			dir: rail.dir,
+			description: rail.description,
+			mayStart: rail.modelInvocation && !missing(rail).length,
+			input: Object.keys(rail.input.properties ?? {}).map((field) => ({ name: field, required: required.has(field) })),
+			stations: Object.entries(rail.stations).map(([id, station]) =>
+				station.kind === "run"
+					? { id, kind: "run", argv: Array.from(station.argv), net: station.net }
+					: station.kind === "ask"
+						? { id, kind: "ask", title: station.title }
+						// The rail's arrays come from its vm context; Array.from makes them plain arrays of this one.
+						: { id, kind: station.kind, tools: Array.from(station.tools), skills: Array.from(station.skills, (skill) => ({ name: skill, installed: skills.has(skill) })), output: Boolean(station.output) },
+			),
+		};
+	}
+
+	/** A journey's logbook entries for `/rails:rail log`: the latest journey, or the one named. */
+	function journeyLog(id?: string): Answer {
+		const all = read();
+		const starts = all.filter((r): r is StartRecord => r.t === "start");
+		const start = id ? starts.find((r) => r.journey === id) : starts.at(-1);
+		if (!start) return { kind: "said", text: id ? `No journey ${id} in this session.` : "No journeys in this session." };
+		const mine = all.filter((r) => r.journey === start.journey);
+		const nudged = new Set(mine.filter((r) => r.t === "nudge").map((r) => (r as NudgeRecord).seq));
+		const end = mine.find((r): r is EndRecord => r.t === "end");
+		const log: JourneyLog = {
+			journey: start.journey,
+			rail: start.rail,
+			hash: start.hash,
+			input: start.input,
+			at: start.at,
+			steps: mine.filter((r): r is CallRecord => r.t === "call").map((r) => ({ seq: r.seq, kind: r.kind, station: r.station, at: r.at, value: r.value, nudged: nudged.has(r.seq) })),
+			...(end ? { end: { outcome: end.outcome, ...(end.error ? { error: end.error } : {}), at: end.at } } : {}),
+			isOpen: !end,
+		};
+		return { kind: "log", log, journeys: starts.map((r) => r.journey) };
+	}
+
+	/** `/rails:rail list|check|log|abort` as data, for the rails-ui module, which answers them without the model. */
+	function answer(): Answer {
+		const [word = "list", name] = (input.args ?? "").trim().split(/\s+/).filter(Boolean);
+		try {
+			if (word === "list")
+				return {
+					kind: "list",
+					home: env.home,
+					rails: known().map((rail) => ({
+						name: rail.name,
+						scope: rail.scope,
+						dir: rail.dir,
+						description: rail.description,
+						loads: rail.loads,
+						mayStart: rail.modelInvocation && !rail.problems.length,
+						problems: rail.problems,
+					})),
+				};
+			if (word === "check") return { kind: "check", rail: checked(name ?? "") };
+			if (word === "log") return journeyLog(name);
+			if (word === "abort") return { kind: "said", text: abort() };
+			return { kind: "said", text: `rails: /rails:rail ${word} is not answered here.` };
+		} catch (error) {
+			return { kind: "said", text: `rails: ${(error as Error).message}` };
+		}
 	}
 
 	/** Where an open journey stands, for the owner: rail, journey, station and what it waits for. */
@@ -414,13 +496,7 @@ export function createHost(input: HookInput, env: Env) {
 			}
 			if (word === "check") return show(describeRail(findRail(env.project, rest[0] ?? "", true, roots)));
 			if (word === "log") return show(logText(rest[0]));
-			if (word === "abort") {
-				const current = open();
-				if (!current) return show("Nothing to abort.");
-				add({ t: "end", journey: current.start.journey, outcome: "aborted", error: "aborted with /rails:rail abort", at: now() });
-				trace(`abort ${current.start.journey}`);
-				return show(`Journey ${current.start.journey} of rail ${current.start.rail} closed. Its tool limits no longer apply.`);
-			}
+			if (word === "abort") return show(abort());
 			if (word === "resume") {
 				const state = await advance(false);
 				if (state.kind === "none" || state.kind === "ended") return show("No unfinished journey to resume.");
@@ -649,7 +725,7 @@ export function createHost(input: HookInput, env: Env) {
 		return view();
 	}
 
-	return { pre, stop, prompt, session, view, attach, ask, book };
+	return { pre, stop, prompt, session, view, attach, ask, answer, book };
 }
 
 function askText(state: Extract<Waiting, { kind: "ask" }>): string {
@@ -667,4 +743,9 @@ export type { View } from "./view.ts";
 export async function view(input: HookInput, env: Env, command: "view" | "attach" | "asking" = "view"): Promise<View> {
 	const host = createHost(input, env);
 	return command === "attach" ? host.attach() : command === "asking" ? host.ask() : host.view();
+}
+
+/** `hook.ts answer`: `/rails:rail list|check|log|abort` as data for the rails-ui module (input.args). */
+export function answer(input: HookInput, env: Env): Answer {
+	return createHost(input, env).answer();
 }

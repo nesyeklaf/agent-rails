@@ -52,6 +52,8 @@ Between stations, the attached Stop hook does not block with the next brief, whi
 
 `rail_submit` and `rail_board` calls draw as a card (`ui.render` on `ToolUse`, and on `ToolGroup` when Claude Code folds them into one line): the station a value answered, which the module notes at `tool.call` in `$.state`, and the value in a few lines. The ctrl+o transcript shows the calls in full.
 
+`/rails:rail list`, `check` and `log` need no model. A `command.run` hook answers them in place: it runs `hook.ts answer`, which prints the rails, a rail's stations or a journey's logbook as data (`Answer` in `src/claude/view.ts`), and draws them as text or, for `log`, in a pane (`ui.render` on `Pane`). The pane's rows and the steps unfolded in it are two more `$.state` values. Its Resume button runs `/rails:rail resume` through `$.command.run`; its Abort button runs `hook.ts answer abort`, which closes the journey as the command does. Starting a rail, `resume` and `abort` typed at the prompt still go to the command, whose prompt the UserPromptSubmit hook reads; so do all words in a session without a person.
+
 The dialog is an AskUserQuestion call, which the PreToolUse guard refuses at an `ask`. So the module runs `hook.ts asking` just before the dialog, and the guard lets the next AskUserQuestion through once. When the dialog is dismissed, the owner answers with a message. A question with more than four choices, which the dialog cannot take, the Stop hook puts in the chat as before. In `claude -p` the question stays in the chat.
 
 ```bash
@@ -67,6 +69,8 @@ What Claude Code 2.1.336 does, found with a probe module (December 2026):
 - `$.prompt.submit` from `turn.complete` starts a turn and reaches the command hooks' UserPromptSubmit; from a `command.run` hook it is refused. A `prompt.submit` hook can attach `context` the model reads and the owner does not see.
 - The "Stop hook reported a problem" label has no `ui.render` component, so no hook redraws it; the module avoids it by submitting the next prompt itself.
 - MCP calls fold into a `ToolGroup` line ("Called plugin:rails:rails") together with other calls such as the ToolSearch that loads them. Unfolding a group marks each row `isExpanded`, so a module draws folded rail calls itself.
+- A `command.run` hook that answers `{ text, isTextDisplayOnly: true }` without `next` runs no command and starts no turn: the text shows as the command's output under the plugin's name, and the model never reads it. A command a hook's own `$.command.run` raises skips that hook ("re-entry") and goes to the command.
+- `$.ui.open` from a command the person typed places a pane on a terminal of 200 columns. Its Buttons take the keyboard after ctrl+x tab; a `hotkey` presses one while the pane holds the focus.
 - The order at the end of a turn is `classic.Stop`, then `turn.complete`. `classic.Stop`'s `next(e)` answers the command hooks' block as `{ block }`.
 - Under Code Mode (`CLAUDE_CODE_EXPERIMENTAL_CODE_MODE`), PreToolUse fires for `REPL` and again for each call inside it under its own name; `tool.call` hears only the inner calls.
 

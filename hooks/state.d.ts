@@ -15,6 +15,21 @@ export type Band = {
   activity?: { calls: number; tool?: string; at: number }
 }
 
+/** A journey's logbook as the pane shows it: one row per step, its value in a few lines for when it is unfolded. */
+export type LogPage = {
+  journey: string
+  rail: string
+  /** The journey's input, a line per field. */
+  input: string[]
+  /** The journey has not ended: the pane offers resume and abort. */
+  isOpen: boolean
+  /** Where an open journey stands: its station and what it waits for. */
+  at?: string
+  /** How it ended: done, aborted, or failed with the reason. */
+  end?: string
+  steps: { seq: number; kind: string; station: string; mark: string; after: string; lines: string[] }[]
+}
+
 declare module 'claude-code' {
   interface PluginState {
     rails: {
@@ -24,6 +39,10 @@ declare module 'claude-code' {
       now: number
       /** The station each rail_submit call answered, by tool_use_id, for its card in the transcript. */
       submits: Record<string, { rail: string; station: string; seq: number }>
+      /** The journey the logbook pane shows; null before /rails:rail log. */
+      logbook: LogPage | null
+      /** The steps unfolded in the logbook pane, by seq. */
+      unfolded: number[]
     }
   }
 }

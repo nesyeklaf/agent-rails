@@ -1,12 +1,12 @@
 // Entry point of every Claude Code hook of the rails plugin: reads the hook input, answers on stdout.
-// Usage: node --experimental-strip-types src/claude/hook.ts pre|stop|prompt|session|view|attach|asking
+// Usage: node --experimental-strip-types src/claude/hook.ts pre|stop|prompt|session|view|attach|asking|answer
 import { appendFileSync, mkdirSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { type Env, type HookEvent, handle, view } from "./host.ts";
+import { answer, type Env, type HookEvent, handle, view } from "./host.ts";
 
-const event = process.argv[2] as HookEvent | "view" | "attach" | "asking";
+const event = process.argv[2] as HookEvent | "view" | "attach" | "asking" | "answer";
 // A spawn station's subagent runs with this plugin's hooks off, also when the plugin is installed for the user.
 if (process.env.RAILS_CLAUDE_CHILD) process.exit(0);
 
@@ -29,10 +29,10 @@ const env: Env = {
 	trace,
 };
 
-if (event === "view" || event === "attach" || event === "asking") {
+if (event === "view" || event === "attach" || event === "asking" || event === "answer") {
 	// The rails-ui module reads this; a failure is its to show, so it goes to stderr with a non-zero exit.
 	try {
-		process.stdout.write(JSON.stringify(await view(input, env, event)));
+		process.stdout.write(JSON.stringify(event === "answer" ? answer(input, env) : await view(input, env, event)));
 	} catch (error) {
 		process.stderr.write(`rails: ${(error as Error).message}`);
 		process.exitCode = 1;
