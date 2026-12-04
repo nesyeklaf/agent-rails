@@ -158,6 +158,60 @@ test("the hook process answers on stdout, stays silent in a subagent, and turns 
 	assert.match(JSON.parse(run("stop", { session_id: "p1" }).stdout).systemMessage, /^rails: /);
 });
 
+test("the session start tells the agent the rails it may start", async () => {
+	const { hook } = setup();
+	const told = reasonOf(await hook("session"));
+	assert.match(told, /\/rails:rail list/);
+	assert.match(told, /rail_board tool[\s\S]*- one: One value\.\n- proto: Test rail/);
+	assert.doesNotMatch(told, /closed/, "a rail without modelInvocation is the owner's to start");
+});
+
+test("/rails:rail lists and checks rails, and starts one with its first brief", async () => {
+	const { hook, tool } = setup();
+	const list = reasonOf(await hook("prompt", { prompt: "/rails:rail list" }));
+	assert.match(list, /Show them this output unchanged[\s\S]*closed \(project\) Owner only\.[\s\S]*one \(project, agent may start\)/);
+	assert.match(reasonOf(await hook("prompt", { prompt: "/rail check proto" })), /proto \(\w+\): Test rail[\s\S]*plan: drive tools=read,grep → value[\s\S]*verify: run sh[\s\S]*approve: ask/);
+	assert.match(reasonOf(await hook("prompt", { prompt: "/rails:rail nope" })), /rails: no rail nope in /);
+	assert.match(reasonOf(await hook("prompt", { prompt: "/rails:rail proto" })), /rails: input/, "the input is checked before the journey starts");
+
+	const started = reasonOf(await hook("prompt", { prompt: "/rails:rail proto green tea" }));
+	assert.match(started, /The owner started rail proto \(journey j-\w+\)\. Its first station:[\s\S]*Plan green tea\./);
+	assert.match(reasonOf(await tool("Write", { file_path: "x" })), /does not allow Write/, "the station's tools apply from the first turn");
+	assert.equal(decision(await tool(SUBMIT, { value: { steps: ["boil"] } })), "allow");
+	assert.match(reasonOf(await hook("stop")), /Write NOTES\.md/);
+	assert.match(reasonOf(await hook("prompt", { prompt: "/rails:rail one" })), /A journey is running in this session/);
+	assert.match(reasonOf(await hook("prompt", { prompt: "/rails:rail check one" })), /one \(\w+\): One value\./, "check works while a journey runs");
+});
+
+test("the owner starts a rail the agent may not, and a station gets its skill from .claude/skills", async () => {
+	const { hook, project } = setup();
+	const rail = join(project, ".claude", "rails", "skilled");
+	mkdirSync(rail, { recursive: true });
+	writeFileSync(join(rail, "rail.js"), `export default rail({ description: "Owner only, with a skill.", input: {}, stations: { brew: drive("brew", { skills: ["tea"] }) }, async run(j) { return await j.drive("brew"); } });\n`);
+	writeFileSync(join(rail, "briefs.md"), "## brew\n\nBrew.\n");
+	assert.match(reasonOf(await hook("prompt", { prompt: "/rails:rail list" })), /skilled \(project\) Owner only, with a skill\.\n.*\n  cannot run: station brew: skill tea is not installed/);
+	assert.match(reasonOf(await hook("prompt", { prompt: "/rails:rail skilled" })), /rails: rail skilled cannot run here: station brew: skill tea is not installed\. Install the skills/);
+	mkdirSync(join(project, ".claude", "skills", "tea"), { recursive: true });
+	writeFileSync(join(project, ".claude", "skills", "tea", "SKILL.md"), "---\nname: tea\n---\nSteep four minutes.\n");
+	const started = reasonOf(await hook("prompt", { prompt: "/rails:rail skilled" }));
+	assert.match(started, /<skill name="tea" location="[^"]*\/\.claude\/skills\/tea\/SKILL\.md">[\s\S]*Steep four minutes\./);
+	assert.match(reasonOf(await hook("stop", { last_assistant_message: "Brewed." })), /done\. Result: \{"said":"Brewed\."\}/);
+});
+
+test("without node 22.6 the session start says so instead of failing every hook", () => {
+	const { base } = setup();
+	const hooks = JSON.parse(readFileSync(join(ROOT, "hooks", "hooks.json"), "utf8")).hooks;
+	const empty = join(base, "no-node");
+	mkdirSync(empty);
+	const run = (command: string) => spawnSync("/bin/sh", ["-c", command], { encoding: "utf8", env: { PATH: empty, CLAUDE_PLUGIN_ROOT: ROOT } });
+	const start = run(hooks.SessionStart[0].hooks[0].command);
+	assert.match(JSON.parse(start.stdout).systemMessage, /needs Node 22\.6 or newer/);
+	for (const event of ["PreToolUse", "Stop", "UserPromptSubmit"]) {
+		const out = run(hooks[event][0].hooks[0].command);
+		assert.deepEqual([out.status, out.stdout], [0, ""], `${event} stays quiet without node`);
+	}
+});
+
 test("the plugin code imports only node built-ins and its own files, so it runs without node_modules", () => {
 	const seen = new Set<string>();
 	const walk = (file: string) => {

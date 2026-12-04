@@ -3,21 +3,22 @@
 // journey waits, for the agent (drive), for the owner (ask), or for this hook to run a command or a subagent.
 //   pre     PreToolUse: rail_board starts a journey, rail_submit is checked and logged, other tools are limited per station.
 //   stop    Stop: runs run and spawn stations, then blocks the stop with the next drive brief, or lets the turn end.
-//   prompt  UserPromptSubmit: the owner's message answers an open ask station.
+//   prompt  UserPromptSubmit: the owner's message answers an open ask station; /rails:rail lists, checks and starts rails.
+//   session SessionStart: tells the agent which rails it may start.
 import { spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { appendFileSync, existsSync, mkdirSync, readFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import type { DriveStation, Rail, SpawnStation } from "../define.ts";
+import { type DriveStation, describeRail, parseRailInput, preflight, type Rail, type SpawnStation } from "../define.ts";
 import { expandArgv, sandboxed, sandboxMode } from "../exec.ts";
 import type { CallRecord, EndRecord, JournalRecord, StartRecord } from "../journal.ts";
 import { type AskQuestion, createJourney, type Executors, handoffOf, Paused, type StationInfo } from "../journey.ts";
 import { type SkillRef, stationPrompt, SUBMIT } from "../prompt.ts";
-import { findRail, type RailRoot } from "../registry.ts";
+import { findRail, listRails, type RailRoot } from "../registry.ts";
 import { check, coerce, type JsonSchema, parseAnswer } from "../schema.ts";
 import { baseName, inside } from "../session.ts";
 
-export type HookEvent = "pre" | "stop" | "prompt";
+export type HookEvent = "pre" | "stop" | "prompt" | "session";
 
 /** The fields of Claude Code's hook input this host reads. */
 export type HookInput = {
@@ -74,6 +75,19 @@ export function claudeRoots(env: Pick<Env, "project" | "home" | "pluginRoot">): 
 	];
 }
 
+/** Skills a drive or spawn station can name: <name>/SKILL.md in the project's and the user's Claude Code skill folders. */
+export function claudeSkills(env: Pick<Env, "project" | "home">): Map<string, SkillRef> {
+	const found = new Map<string, SkillRef>();
+	for (const dir of [join(env.project, ".claude", "skills"), join(env.home, ".claude", "skills")]) {
+		if (!existsSync(dir)) continue;
+		for (const name of readdirSync(dir).sort()) {
+			const filePath = join(dir, name, "SKILL.md");
+			if (!found.has(name) && existsSync(filePath)) found.set(name, { name, filePath, baseDir: join(dir, name) });
+		}
+	}
+	return found;
+}
+
 /** Records only this host writes, next to the engine's: a brief was shown, the agent was nudged once, the station gave up. */
 type ShownRecord = { t: "shown"; journey: string; seq: number; at: string };
 type NudgeRecord = { t: "nudge"; journey: string; seq: number; at: string };
@@ -89,13 +103,21 @@ type State = { kind: "none" } | { kind: "ended"; rail: Rail; end: EndRecord } | 
 type PreOutput = { hookSpecificOutput: { hookEventName: "PreToolUse"; permissionDecision: "allow" | "deny"; permissionDecisionReason: string } };
 type StopOutput = { decision: "block"; reason: string } | { systemMessage: string };
 type PromptOutput = { decision: "block"; reason: string } | { hookSpecificOutput: { hookEventName: "UserPromptSubmit"; additionalContext: string } };
-export type HookOutput = PreOutput | StopOutput | PromptOutput | undefined;
+type SessionOutput = { hookSpecificOutput: { hookEventName: "SessionStart"; additionalContext: string } };
+export type HookOutput = PreOutput | StopOutput | PromptOutput | SessionOutput | undefined;
+
+/** The owner's /rails:rail command; Claude Code shows plugin commands namespaced, typed short when unambiguous. */
+const COMMAND = /^\/(?:rails:)?rail(?:\s+([\s\S]*))?$/;
 
 export function createHost(input: HookInput, env: Env) {
 	const now = env.now ?? (() => new Date().toISOString());
 	const trace = env.trace ?? (() => {});
 	const book = join(env.dataDir, "journeys", `${input.session_id.replace(/[^\w-]/g, "_")}.jsonl`);
 	const roots = claudeRoots(env);
+	let skillCache: Map<string, SkillRef> | undefined;
+	const installed = () => (skillCache ??= env.skills ?? claudeSkills(env));
+	/** What keeps a rail from starting here: skills its stations name that Claude Code does not have. */
+	const missing = (rail: Rail) => preflight(rail, { skills: new Set(installed().keys()) });
 
 	const read = (): LogRecord[] =>
 		existsSync(book)
@@ -131,7 +153,7 @@ export function createHost(input: HookInput, env: Env) {
 			waiting = w;
 			throw new Paused(`station ${w.station} waits`);
 		};
-		const skills = env.skills ?? new Map();
+		const skills = installed();
 		const executors: Executors = {
 			async drive(station: DriveStation, info: StationInfo, vars) {
 				const failed = gaveUp(info.seq);
@@ -240,6 +262,13 @@ export function createHost(input: HookInput, env: Env) {
 	};
 	const allow = (reason: string): PreOutput => ({ hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "allow", permissionDecisionReason: reason } });
 
+	function begin(rail: Rail, input: unknown): string {
+		const journey = `j-${randomBytes(3).toString("hex")}`;
+		add({ t: "start", journey, rail: rail.name, hash: rail.hash, input, at: now() });
+		trace(`board ${rail.name} ${journey}`);
+		return journey;
+	}
+
 	function board(args: Record<string, unknown>): PreOutput {
 		if (open()) return deny("A journey is running in this session; it cannot board another rail.");
 		let rail: Rail;
@@ -252,10 +281,80 @@ export function createHost(input: HookInput, env: Env) {
 		const value = coerce(args.input ?? {}, rail.input);
 		const problem = check(value, rail.input, "input");
 		if (problem) return deny(`rail ${rail.name}: ${problem}`);
-		const journey = `j-${randomBytes(3).toString("hex")}`;
-		add({ t: "start", journey, rail: rail.name, hash: rail.hash, input: value, at: now() });
-		trace(`board ${rail.name} ${journey}`);
+		const problems = missing(rail);
+		if (problems.length) return deny(`rail ${rail.name} cannot run here: ${problems.join("; ")}`);
+		begin(rail, value);
 		return allow("rail boarded");
+	}
+
+	/** Every rail this session can see, with the error of one that does not load. */
+	function known(): { name: string; scope: string; dir: string; description: string; modelInvocation: boolean; problems: string[] }[] {
+		return listRails(env.project, roots).map((place) => {
+			try {
+				const rail = findRail(env.project, place.name, true, roots);
+				return { ...place, description: rail.description, modelInvocation: rail.modelInvocation, problems: missing(rail) };
+			} catch (error) {
+				return { ...place, description: `does not load: ${(error as Error).message}`, modelInvocation: false, problems: [] };
+			}
+		});
+	}
+
+	function session(): HookOutput {
+		const mine = known().filter((rail) => rail.modelInvocation && !rail.problems.length);
+		const lines = [
+			`Rails (agent-rails plugin): programs that drive this session station by station. The owner runs /rails:rail list, /rails:rail check <name> and /rails:rail <name> [input]. Before writing or changing a rail, read ${join(env.pluginRoot, "docs", "authoring.md")}. Rails live in .claude/rails/<name>/rail.js or ~/.claude/rails/<name>/rail.js.`,
+		];
+		if (mine.length)
+			lines.push(
+				"",
+				"Rails you may start yourself with the rail_board tool when a task matches one; end your turn right after rail_board:",
+				...mine.map((rail) => `- ${rail.name}: ${rail.description}`),
+			);
+		return { hookSpecificOutput: { hookEventName: "SessionStart", additionalContext: lines.join("\n") } };
+	}
+
+	/** /rails:rail list | check <name> | <name> [input], answered through the agent, which shows the output or works the first station. */
+	async function command(args: string): Promise<HookOutput> {
+		const [word = "list", ...rest] = args.trim().split(/\s+/).filter(Boolean);
+		const tail = args.trim().slice(word.length).trim();
+		const context = (text: string): PromptOutput => ({ hookSpecificOutput: { hookEventName: "UserPromptSubmit", additionalContext: text } });
+		const show = (text: string) => context(`The owner ran /rails:rail ${args.trim()}. Show them this output unchanged in a code block, then end your turn:\n\n${text}`);
+		try {
+			if (word === "list") {
+				const all = known();
+				return show(
+					all.length
+						? all
+								.map((rail) => {
+									const head = `${rail.name} (${rail.scope}${rail.modelInvocation && !rail.problems.length ? ", agent may start" : ""}) ${rail.description}`;
+									return [head, `  ${rail.dir}`, ...rail.problems.map((problem) => `  cannot run: ${problem}`)].join("\n");
+								})
+								.join("\n")
+						: "No rails. Put one in .claude/rails/<name>/rail.js or ~/.claude/rails/<name>/rail.js.",
+				);
+			}
+			if (word === "check") return show(describeRail(findRail(env.project, rest[0] ?? "", true, roots)));
+			if (open()) return show(`A journey is running in this session (${open()?.start.journey}); it has to end before another starts.`);
+			const rail = findRail(env.project, word, true, roots);
+			const value = parseRailInput(rail, tail);
+			const problems = missing(rail);
+			if (problems.length) return show(`rails: rail ${rail.name} cannot run here: ${problems.join("; ")}. Install the skills in .claude/skills/<name>/SKILL.md or ~/.claude/skills/<name>/SKILL.md.`);
+			const journey = begin(rail, value);
+			const next = await advance(false);
+			const started = `The owner started rail ${rail.name} (journey ${journey}).`;
+			if (next.kind === "drive") {
+				add({ t: "shown", journey: next.journey, seq: next.seq, at: now() });
+				trace(`brief ${next.station} #${next.seq} (command)`);
+				return context(`${started} Its first station:\n\n${next.prompt}`);
+			}
+			if (next.kind === "ended") {
+				const told = endText(next);
+				return context(`${started} ${"reason" in told ? told.reason : told.systemMessage}`);
+			}
+			return context(`${started} End your turn now; the rail continues.`);
+		} catch (error) {
+			return show(`rails: ${(error as Error).message}`);
+		}
 	}
 
 	async function pre(): Promise<HookOutput> {
@@ -337,6 +436,8 @@ export function createHost(input: HookInput, env: Env) {
 	}
 
 	async function prompt(): Promise<HookOutput> {
+		const asked = COMMAND.exec(String(input.prompt ?? "").trim());
+		if (asked) return command(asked[1] ?? "");
 		const state = await advance(false);
 		if (state.kind !== "ask" || !state.shown) return undefined;
 		const said = String(input.prompt ?? "").trim();
@@ -362,7 +463,7 @@ export function createHost(input: HookInput, env: Env) {
 		return { hookSpecificOutput: { hookEventName: "UserPromptSubmit", additionalContext: context } };
 	}
 
-	return { pre, stop, prompt, book };
+	return { pre, stop, prompt, session, book };
 }
 
 function askText(state: Extract<Waiting, { kind: "ask" }>): string {

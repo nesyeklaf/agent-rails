@@ -1,5 +1,5 @@
 // Entry point of every Claude Code hook of the rails plugin: reads the hook input, answers on stdout.
-// Usage: node --experimental-strip-types src/claude/hook.ts pre|stop|prompt
+// Usage: node --experimental-strip-types src/claude/hook.ts pre|stop|prompt|session
 import { appendFileSync, mkdirSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";

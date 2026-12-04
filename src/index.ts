@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { askDialog, type AskReply, choicesOf, selectLabels } from "./ask-dialog.ts";
 import type { AskStation, DriveStation, Rail, RunStation, SpawnStation } from "./define.ts";
-import { preflight } from "./define.ts";
+import { describeRail, parseRailInput, preflight } from "./define.ts";
 import { expandArgv, sandboxed, sandboxMode } from "./exec.ts";
 import { ENTRY, type JournalRecord, type JourneyState, journeys, latestOpen } from "./journal.ts";
 import { Aborted, type AskAnswer, type AskQuestion, createJourney, type Executors, handoffOf, Paused, type StationInfo } from "./journey.ts";
@@ -334,18 +334,6 @@ export default function rails(pi: Pi) {
 	}
 
 
-	function parseInput(rail: Rail, text: string): unknown {
-		const trimmed = text.trim();
-		let value: unknown;
-		if (trimmed.startsWith("{")) value = JSON.parse(trimmed);
-		else {
-			const first = (rail.input.required ?? [])[0] ?? Object.keys(rail.input.properties ?? {})[0];
-			value = first && trimmed ? { [first]: trimmed } : {};
-		}
-		const problem = check(coerce(value, rail.input), rail.input, "input");
-		if (problem) throw new Error(`${problem}. Input shape: ${JSON.stringify(rail.input.properties ?? {})}`);
-		return coerce(value, rail.input);
-	}
 
 	const trusted = (ctx: Ctx) => ctx.isProjectTrusted?.() !== false;
 	const tell = (ctx: Ctx, text: string, level: "info" | "warning" | "error" = "info") => (ctx.hasUI ? ctx.ui.notify(text, level) : console.log(text));
@@ -376,7 +364,7 @@ export default function rails(pi: Pi) {
 					learnSkills(ctx.getSystemPromptOptions?.().skills);
 					try {
 						const rail = findRail(ctx.cwd, known.name, trusted(ctx));
-						void begin(ctx, rail, parseInput(rail, args));
+						void begin(ctx, rail, parseRailInput(rail, args));
 					} catch (error) {
 						tell(ctx, (error as Error).message, "error");
 					}
@@ -386,18 +374,6 @@ export default function rails(pi: Pi) {
 		return rails.filter((rail) => rail.modelInvocation).map(({ name, description }) => ({ name, description }));
 	}
 
-	function describe(rail: Rail): string {
-		const lines = [`${rail.name} (${rail.hash}): ${rail.description}`];
-		for (const [id, station] of Object.entries(rail.stations)) {
-			if (station.kind === "run") lines.push(`  ${id}: run ${station.argv.join(" ")}${station.net ? " [network]" : ""}`);
-			else if (station.kind === "ask") lines.push(`  ${id}: ask`);
-			else
-				lines.push(
-					`  ${id}: ${station.kind} tools=${station.tools.join(",") || "none"}${station.skills.length ? ` skills=${station.skills.join(",")}` : ""}${station.output ? " → value" : ""}`,
-				);
-		}
-		return lines.join("\n");
-	}
 
 	function logbook(state: JourneyState): string {
 		const lines = [
@@ -444,7 +420,7 @@ export default function rails(pi: Pi) {
 					scaffold(dir, name);
 					pi.sendMessage({ customType: ENTRY, content: `${docsNote()}\n\nA new rail ${name} is at ${dir}: rail.js, briefs.md and principles.md, ready to fill in; rails.d.ts gives editors the types. It becomes /rail:${name} after /reload.`, display: true }, { triggerTurn: false });
 				} else if (word === "check") {
-					say(describe(findRail(ctx.cwd, rest[0] ?? "", trusted(ctx))));
+					say(describeRail(findRail(ctx.cwd, rest[0] ?? "", trusted(ctx))));
 				} else if (word === "log") {
 					const all = journeys(ctx.sessionManager.getBranch());
 					const state = rest[0] ? all.get(rest[0]) : [...all.values()].at(-1);
@@ -476,7 +452,7 @@ export default function rails(pi: Pi) {
 					void begin(ctx, rail, state.start.input, { resume: state });
 				} else {
 					const rail = findRail(ctx.cwd, word, trusted(ctx));
-					void begin(ctx, rail, parseInput(rail, tail));
+					void begin(ctx, rail, parseRailInput(rail, tail));
 				}
 			} catch (error) {
 				say((error as Error).message, "error");
@@ -504,7 +480,7 @@ export default function rails(pi: Pi) {
 				if (!rail.modelInvocation)
 					throw new Error(`rail ${rail.name} is not open to the agent (no modelInvocation: true). The user starts it with /rail:${rail.name}.`);
 				const raw = typeof params.input === "string" ? params.input : JSON.stringify(params.input ?? {});
-				pendingBoard = { rail, input: parseInput(rail, raw) };
+				pendingBoard = { rail, input: parseRailInput(rail, raw) };
 				return { content: [{ type: "text", text: `Rail ${rail.name} boards when this turn ends. End your turn now.` }], details: undefined, terminate: true };
 			} catch (error) {
 				return { content: [{ type: "text", text: (error as Error).message }], details: undefined, isError: true };
