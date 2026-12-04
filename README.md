@@ -35,11 +35,21 @@ export default rail({
 
 Today's frontier models follow a short skill well: in [bench/skip-bench](bench/skip-bench) neither Opus 5.5 nor GPT-6.1 skipped a step of Dan McAteer's five-step [move-37 skill](https://github.com/DannyMac180/skills/tree/e66d46a/move-37) in 20 runs. Rails are for when "well" is not enough: long runs, gates that must hold every time, and work someone has to check afterwards. Every step goes into a logbook (`/rail log`).
 
-Rails run in [pi](https://pi.dev), a terminal coding agent.
+Rails run in [pi](https://pi.dev) and in [Claude Code](https://code.claude.com) (as a plugin). The same `rail.js` runs in both.
 
 **How to build a rail: [docs/authoring.md](docs/authoring.md).** The agent always has the path in its system prompt, the way pi gives it pi's own docs. The words used here: [docs/domain-model.md](docs/domain-model.md).
 
 ## Install
+
+In Claude Code (needs Node 22.6 or newer on `PATH`):
+
+```
+/plugin install rails --marketplace nesyeklaf/agent-rails
+```
+
+Before Claude Code 2.1.275 it takes two steps: `/plugin marketplace add nesyeklaf/agent-rails`, then `/plugin install rails@agent-rails`. The shipped rails are there at once; `/rails:rail list` shows them.
+
+In pi:
 
 ```bash
 pi install git:github.com/nesyeklaf/agent-rails
@@ -50,7 +60,7 @@ The repo ships two rails: `rfc` writes an RFC that decides one question; `design
 
 Four more rails port skills from the [AttentionHeads.ai skills](https://github.com/DannyMac180/skills) by Dan McAteer (MIT; each folder's `NOTICE.md` has the source and license): `move-37` searches five structural axes for a non-obvious move and lets a fresh subagent kill weak candidates before you pick; `be-delusional` pushes a task 10x-100x on one axis, locked to an invariant and a proof; `be-ambitious` makes a task deeper, not bigger (open only to you, since a skill of that name is common); `be-superintelligent` divides the effort by 30 and writes a goal, guardrails and definition of done, and with `log` or `rerun` keeps `IMPOSSIBLE.md`. Each ends with a question; if you choose to run, the rail hands the prompt back to the agent.
 
-Rails are found in `<project>/.pi/rails/<name>/rail.js` (only in projects pi trusts) and `~/.pi/agent/rails/<name>/rail.js`.
+Rails are found in `<project>/.pi/rails/<name>/rail.js` (only in projects pi trusts) and `~/.pi/agent/rails/<name>/rail.js`. Claude Code looks in `<project>/.claude/rails`, `~/.claude/rails`, then the two pi folders, then the rails the plugin ships; the first folder that has a name wins. `rfc` and `design-doc` name skills (`technical-writing`, `frame-the-problem` and others) that Claude Code finds in `.claude/skills` or `~/.claude/skills`; until they are installed, `/rails:rail list` says which are missing and the rail does not start.
 
 ## Use
 
@@ -66,7 +76,20 @@ Rails are found in `<project>/.pi/rails/<name>/rail.js` (only in projects pi tru
 | `/rail docs` | puts the link to the authoring guide into the conversation |
 | `/rail new <name>` | creates `.pi/rails/<name>` to start from, with `rails.d.ts` so editors check `rail.js`, and puts the guide's link into the conversation |
 
+In Claude Code the command is `/rails:rail` with `list`, `check <name>`, `<name> <input>`, `log`, `resume` and `abort`.
+
 `/rail` completes subcommands, rail names and journeys with Tab. A rail with `modelInvocation: true` is open to the agent: it is listed in the agent's prompt, and the agent may start it with `rail_board`. Every other rail only starts when you start it. Both shipped rails are open.
+
+## In Claude Code
+
+The plugin runs the same engine through Claude Code's hooks. Each hook is a short `node` process that replays the session's journey from its logbook, so there is no daemon. What works differently from pi:
+
+- **Tools are refused, not hidden.** A station's tool limit denies a call it does not list (also under `--permission-mode bypassPermissions`); the agent still sees every tool, so it sometimes tries one and is told no.
+- **Each next step shows as "Stop hook reported a problem".** That is how Claude Code labels a Stop hook that keeps the agent working; the station's brief is printed below it. Nothing is wrong.
+- **`ask` is a message.** The question and its numbered choices appear in the chat; your next message answers it, starting with a choice or its number, and anything after that is your comment.
+- **`spawn` runs `claude -p`** with only the station's tools, no settings and no MCP servers, on the session's model. A station cannot switch the model.
+- **The logbook does not follow `/rewind`.** It is one file per session in the plugin's data folder; `/rails:rail abort` closes a journey, `/rails:rail resume` hands the open station over again.
+- **Project rails are not gated by trust.** A rail runs commands with Claude Code's permissions; install rails you trust.
 
 ## Cache safety
 
