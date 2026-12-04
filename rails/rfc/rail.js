@@ -99,7 +99,11 @@ export default rail({
     if (size !== "none") {
       const answer = await j.ask("confirm-size", {
         text: `Size: ${size} (score ${sized.score}: ${sized.why.join(", ")}).`,
-        choices: ["ok", "smaller", "bigger"],
+        choices: [
+          { label: "ok", description: "write an RFC of this size" },
+          { label: "smaller", description: "one size down" },
+          { label: "bigger", description: "one size up" },
+        ],
       });
       size = ORDER[clamp(ORDER.indexOf(size) + { ok: 0, smaller: -1, bigger: 1 }[answer], 0, 2)];
     }
@@ -115,7 +119,14 @@ export default rail({
     let agreed = false;
     for (let round = 0; round < 3 && !agreed; round++) {
       problem = await gated(2, (note) => j.drive("problem", { frame, found, feedback, note }), problemProblems);
-      const reply = await j.ask("confirm-problem", { text: problem.problem, choices: ["ok", "change"], comment: true });
+      const reply = await j.ask("confirm-problem", {
+        text: problem.problem,
+        choices: [
+          { label: "ok", description: "agree; the agent lays out the options next" },
+          { label: "change", description: "say what to change; the agent redoes the problem" },
+        ],
+        comment: true,
+      });
       agreed = reply.choice === "ok";
       feedback = reply.comment ?? "";
     }
@@ -138,7 +149,10 @@ export default rail({
 
     const pick = await j.ask("recommend", {
       text: "Which option does the RFC recommend?",
-      choices: [...options.options.map((o) => o.name), "no recommendation yet"],
+      choices: [
+        ...options.options.map((o) => ({ label: o.name, description: o.summary })),
+        { label: "no recommendation yet", description: "the RFC lays out the options without picking one" },
+      ],
     });
 
     const author = input.author ?? ((await j.run("whoami")).stdout.trim() || "unknown");
@@ -176,7 +190,10 @@ export default rail({
 
     const decision = await j.ask("publish", {
       text: `${path}: ${stats}. Lenses: ${lenses.join(", ")}. ${unresolved.length} findings from the last round, ${rejected.length} rejected by the author agent.`,
-      choices: ["publish", "keep as draft"],
+      choices: [
+        { label: "publish", description: "commit the RFC to git" },
+        { label: "keep as draft", description: "leave it uncommitted for you to edit" },
+      ],
     });
     if (decision === "publish") {
       await j.run("status", [path]);

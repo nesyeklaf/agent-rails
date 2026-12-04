@@ -60,7 +60,7 @@ For editor checks, start `rail.js` with `// @ts-check` and `/// <reference path=
 | `drive(brief, { tools, skills, output })` | `await j.drive(name, vars)` | One turn of this session's agent. Calls to tools outside `tools` are blocked. With `output`, the agent answers through `rail_submit`, which checks the value against it; one reminder, then the station fails. Without `output` you get `{ said }`. |
 | `spawn(brief, { tools, skills, output })` | `await j.spawn(name, vars)` | A fresh pi process with only `tools`, no extensions and no session. Answers JSON like a drive station. Independent spawns can run together with `Promise.all`. |
 | `run(argv, { net, timeout })` | `await j.run(name, args)` | A command without a shell, in the project folder. `args` are appended as separate words, so a value can never become shell code. Returns `{ ok, code, stdout, stderr }`. Sandboxed with bubblewrap when installed; network only with `net: true`. |
-| `ask(title)` | `await j.ask(name, { text, choices, comment })` | A question to the person. Returns the choice. With `comment: true` it returns `{ choice, comment }` and asks for a comment on every choice but the first. |
+| `ask(title)` | `await j.ask(name, { text, choices, comment })` | A question to the person. A choice is a label or `{ label, description }`; the description says in a few words what picking it does. Returns the label. With `comment: true` it returns `{ choice, comment }` and asks for a comment on every choice but the first. |
 | | `await j.today()` | Today's date, recorded so it replays. |
 
 `brief` is a section name in `briefs.md`, `"<file>.md#<section>"`, or a list of them, joined in order.

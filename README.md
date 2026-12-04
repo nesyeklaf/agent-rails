@@ -69,3 +69,15 @@ After that, nothing changes: starting, running, pausing or resuming a journey ke
 npm test                                                                  # schema, briefs, loader, replay and resume, the rfc rail against scripted stations
 PI_CLI=node_modules/@earendil-works/pi-coding-agent/dist/cli.js npm run e2e   # cache comparison, then the rfc rail in real pi over RPC with a scripted model and real subagents
 ```
+
+## UX checks
+
+Tests prove the code; they do not show what the owner sees. `ux/` records the screen instead:
+
+```bash
+node --experimental-strip-types ux/selftest.ts ux/scenarios/design-doc.json --out /tmp/ux-run   # pi in a detached 61x31 tmux pane, driven by the scenario, every screen recorded
+node --experimental-strip-types ux/screen.ts record --herdr w5:p1 --out /tmp/live.jsonl        # record a live herdr pane while a person uses it
+node --experimental-strip-types ux/screen.ts report /tmp/live.jsonl --out /tmp/report.md       # one screen per change below the chat, plus every stretch where nothing moved
+```
+
+`ux/review.md` is the brief for a reviewer that reads a report as the owner would. Give it to a model of another family than the one that built the change.

@@ -2,6 +2,7 @@ import { randomBytes } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { askDialog, type AskReply, choicesOf } from "./ask-dialog.ts";
 import type { AskStation, DriveStation, Rail, RunStation, SpawnStation } from "./define.ts";
 import { preflight } from "./define.ts";
 import { expandArgv, sandboxed, sandboxMode } from "./exec.ts";
@@ -10,10 +11,11 @@ import { Aborted, type AskAnswer, type AskQuestion, createJourney, type Executor
 import { type SkillRef, stationPrompt } from "./prompt.ts";
 import { findRail, listRails } from "./registry.ts";
 import { check, coerce, parseAnswer } from "./schema.ts";
+import { brief, clock, describeTool, Progress } from "./progress.ts";
 import { type Ctx, installSession, type Pi } from "./session.ts";
-import { runChild } from "./spawn.ts";
+import { type ChildEvent, runChild } from "./spawn.ts";
 
-type Active = { id: string; rail: Rail; abort: AbortController; station?: string; boarded: boolean };
+type Active = { id: string; rail: Rail; abort: AbortController; station?: string; boarded: boolean; progress: Progress };
 
 const ROOT = fileURLToPath(new URL("..", import.meta.url)).replace(/\/$/, "");
 const DOCS = fileURLToPath(new URL("../docs/authoring.md", import.meta.url));
@@ -114,9 +116,22 @@ export default function rails(pi: Pi) {
 	});
 
 	const record = (data: JournalRecord) => pi.appendEntry(ENTRY, data);
-	const status = (ctx: Ctx, text: string | undefined) => {
-		if (ctx.hasUI) ctx.ui.setStatus("rails", text);
+	/** The progress widget above the editor; it redraws itself four times a second so the clock and spinner move. */
+	const showProgress = (ctx: Ctx, progress: Progress | undefined) => {
+		if (!ctx.hasUI) return;
+		// RPC clients read the station from the status line; only the TUI draws the widget.
+		if (ctx.mode !== "tui" || !ctx.ui.setWidget) return ctx.ui.setStatus("rails", progress?.station ? `rail ${progress.rail} › ${progress.station}` : undefined);
+		if (!progress) return ctx.ui.setWidget("rails", undefined);
+		ctx.ui.setWidget("rails", (tui, theme) => {
+			const timer = setInterval(() => tui.requestRender(), 250);
+			return { render: (width) => progress.lines(width, Date.now(), (c, t) => theme.fg(c, t)), invalidate() {}, dispose: () => clearInterval(timer) };
+		});
 	};
+	pi.on("tool_call", (event: { toolName: string; input?: unknown }) => {
+		const seq = active?.progress.driving();
+		if (active && seq !== undefined) active.progress.doing(seq, describeTool(event.toolName, event.input));
+		return undefined;
+	});
 
 	async function boundary(ctx: Ctx): Promise<void> {
 		if (active?.abort.signal.aborted) throw new Aborted("aborted with /rail abort");
@@ -158,29 +173,48 @@ export default function rails(pi: Pi) {
 					const prompt = stationPrompt(rail, here, info, vars, { skills, note: takeNote(), answerBy: "tool" });
 					return session.drive(ctx, info.station, prompt, here.tools, here.output);
 				}),
-			spawn: (station: SpawnStation, info, vars) => stopped(() => spawnStation(station, info, vars)),
+			spawn: (station: SpawnStation, info, vars) => stopped(() => spawnStation(station, info, vars, (event) => watchChild(info.seq, event))),
 			run: (station: RunStation, info, args) => stopped(() => runStation(station, info, args)),
 			async ask(station: AskStation, info: StationInfo, question: AskQuestion): Promise<AskAnswer> {
 				if (!ctx.hasUI) throw new Paused(`station ${info.station} needs an answer from a person; resume in the TUI or over RPC`);
-				const choices = question.choices.map(String);
-				const choice = await ctx.ui.select(`[${rail.name}] ${question.text ?? station.title}`, choices);
-				if (choice === undefined) throw new Paused(`station ${info.station} was not answered; /rail resume asks again`);
-				if (!question.comment) return choice;
-				const comment = choice === choices[0] ? "" : ((await ctx.ui.input(`[${rail.name}] Comment for "${choice}"`, "")) ?? "");
-				return { choice, comment };
+				const choices = choicesOf(question.choices);
+				let reply: AskReply | undefined;
+				if (ctx.mode === "tui" && ctx.ui.custom) {
+					reply = await askDialog(ctx.ui as never, { rail: rail.name, title: station.title, text: question.text ?? "", choices, comment: Boolean(question.comment) });
+				} else {
+					// RPC clients only offer a plain list: the description rides along in the label.
+					const shown = choices.map((c) => (c.description ? `${c.label} — ${c.description}` : c.label));
+					const picked = await ctx.ui.select(`[${rail.name}] ${question.text ?? station.title}`, shown);
+					const choice = picked === undefined ? undefined : (choices[shown.indexOf(picked)] ?? choices.find((c) => c.label === picked))?.label;
+					if (choice !== undefined) {
+						const comment = question.comment && choice !== choices[0].label ? ((await ctx.ui.input(`[${rail.name}] Comment for "${choice}"`, "")) ?? "") : "";
+						reply = { choice, comment };
+					}
+				}
+				if (!reply) throw new Paused(`station ${info.station} was not answered; /rail resume asks again`);
+				ctx.ui.notify(`${rail.name} · ${station.title}: ${reply.choice}${reply.comment ? ` — ${reply.comment}` : ""}`, "info");
+				return question.comment ? reply : reply.choice;
 			},
 			today: () => new Date().toISOString().slice(0, 10),
 			now: () => new Date().toISOString(),
 		};
 
-		async function spawnStation(station: SpawnStation, info: StationInfo, vars: Record<string, unknown>) {
+		function watchChild(seq: number, event: ChildEvent) {
+			const progress = active?.progress;
+			if (!progress) return;
+			if (event.type === "tool_execution_start" && event.toolName) progress.doing(seq, describeTool(event.toolName, event.args));
+			else if (event.type === "turn_start") progress.doing(seq, "thinking");
+			else if (event.type === "message_update" && event.assistantMessageEvent?.type === "text_delta") progress.doing(seq, "writing its answer");
+		}
+
+		async function spawnStation(station: SpawnStation, info: StationInfo, vars: Record<string, unknown>, onEvent: (event: ChildEvent) => void) {
 			const model = ctx.model ? `${ctx.model.provider}/${ctx.model.id}` : undefined;
 			let problem = "";
 			for (let attempt = 0; attempt < 2; attempt++) {
 				const prompt =
 					stationPrompt(rail, station, info, vars, { skills, answerBy: "text" }) +
 					(problem ? `\n\nYour last answer was rejected: ${problem}. Answer again.` : "");
-				const text = await runChild({ cwd: ctx.cwd, prompt, model, thinking: pi.getThinkingLevel(), tools: station.tools, signal });
+				const text = await runChild({ cwd: ctx.cwd, prompt, model, thinking: pi.getThinkingLevel(), tools: station.tools, signal, onEvent });
 				if (!station.output) return { said: text };
 				const parsed = parseAnswer(text);
 				const value = parsed === undefined ? undefined : coerce(parsed, station.output);
@@ -216,8 +250,9 @@ export default function rails(pi: Pi) {
 			ctx.ui.notify(`Rail ${rail.name}: ${missing.join(", ")} not active in this session, so its stations go without. Rails never change the active tools after pi started.`, "warning");
 		}
 		const id = options.resume?.start.journey ?? `j-${randomBytes(3).toString("hex")}`;
-		const current: Active = { id, rail, abort: new AbortController(), boarded: Boolean(options.boarded) };
+		const current: Active = { id, rail, abort: new AbortController(), boarded: Boolean(options.boarded), progress: new Progress(rail.name) };
 		active = current;
+		showProgress(ctx, current.progress);
 		note = "";
 		if (!options.resume) record({ t: "start", journey: id, rail: rail.name, hash: rail.hash, input, at: new Date().toISOString() });
 		if (ctx.hasUI) ctx.ui.notify(`Rail ${rail.name}: journey ${id} ${options.resume ? "resumes" : "starts"}.`, "info");
@@ -232,22 +267,34 @@ export default function rails(pi: Pi) {
 			onStation: (info, phase) => {
 				if (phase === "start") {
 					current.station = info.station;
-					status(ctx, `rail ${rail.name} › ${info.station}`);
+					current.progress.start(info);
+					if (ctx.mode !== "tui") showProgress(ctx, current.progress);
+				} else if (phase === "done") current.progress.done(info.seq);
+				else {
+					current.progress.start(info);
+					current.progress.done(info.seq);
 				}
 			},
 		});
 		const outcome = await journey.start();
 		active = undefined;
-		status(ctx, undefined);
+		showProgress(ctx, undefined);
+		const took = clock(Date.now() - current.progress.since);
 		const summary =
 			outcome.outcome === "done"
-				? `done: ${JSON.stringify(outcome.result)}`
+				? `done in ${took}. ${brief(outcome.result)}`
 				: outcome.outcome === "paused"
-					? `paused: ${outcome.reason}`
-					: `${outcome.outcome}: ${outcome.error}`;
-		if (ctx.hasUI) ctx.ui.notify(`Rail ${rail.name} (${id}) ${summary.slice(0, 400)}`, outcome.outcome === "failed" ? "error" : "info");
+					? `paused after ${took}: ${outcome.reason}`
+					: `${outcome.outcome} after ${took}: ${outcome.error}`;
+		// The owner reads the short form; an agent that boarded the rail gets the whole result to work with.
+		const full = current.boarded && outcome.outcome === "done" ? `\n\nResult: ${JSON.stringify(outcome.result)}` : "";
+		// In the TUI the message below says it; RPC clients get the result as JSON in a notice.
+		if (ctx.hasUI && ctx.mode !== "tui") {
+			const machine = outcome.outcome === "done" ? `done: ${JSON.stringify(outcome.result)}` : summary;
+			ctx.ui.notify(`Rail ${rail.name} (${id}) ${machine}`, outcome.outcome === "failed" ? "error" : "info");
+		} else if (ctx.hasUI && outcome.outcome === "failed") ctx.ui.notify(`Rail ${rail.name} (${id}) ${summary.slice(0, 400)}`, "error");
 		pi.sendMessage(
-			{ customType: ENTRY, content: `[rail ${rail.name} · journey ${id}] ${summary}`, display: true, details: outcome },
+			{ customType: ENTRY, content: `[rail ${rail.name} · journey ${id}] ${summary}${full}`, display: true, details: outcome },
 			{ triggerTurn: current.boarded && outcome.outcome === "done" },
 		);
 		if (held.length) {

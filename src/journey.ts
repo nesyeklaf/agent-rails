@@ -2,7 +2,7 @@ import type { AskStation, DriveStation, Rail, RunStation, SpawnStation, Station 
 import type { CallRecord, JournalRecord } from "./journal.ts";
 
 export type RunResult = { ok: boolean; code: number; stdout: string; stderr: string };
-export type AskQuestion = { text?: string; choices: string[]; comment?: boolean };
+export type AskQuestion = { text?: string; choices: (string | { label: string; description?: string })[]; comment?: boolean };
 export type AskAnswer = string | { choice: string; comment: string };
 
 export type StationInfo = { journey: string; rail: string; station: string; kind: string; seq: number };

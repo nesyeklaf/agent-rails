@@ -34,8 +34,10 @@ interface RailRunResult {
 }
 
 interface RailQuestion {
+  /** The evidence the person decides on. Long text is folded; the person can open it in full. */
   text?: string;
-  choices: string[];
+  /** What the person can pick. The answer is the label; a description says in a few words what the choice does. */
+  choices: (string | { label: string; description?: string })[];
   /** Ask for a comment on every choice but the first; the answer becomes { choice, comment }. */
   comment?: boolean;
 }

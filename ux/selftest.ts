@@ -1,5 +1,6 @@
 // Self-test: start pi in a detached tmux pane at the owner's phone size, drive it by a scenario, record every screen.
-//   node ux/selftest.ts ux/scenarios/design-doc.json [--model anthropic/claude-haiku-5-5] [--thinking high] [--out DIR]
+//   node ux/selftest.ts ux/scenarios/design-doc.json [--model anthropic/claude-haiku-5-5] [--thinking high] [--out DIR] [-- PI_ARGS...]
+// Arguments after -- go to pi, e.g. -- --no-extensions -e ../pi-rails-ux/src/index.ts to test a work tree.
 // A scenario is JSON: { "cwd"?: "...", "steps": Step[] }. Steps:
 //   { "type": "text", "text": "..." }            types literal text
 //   { "keys": ["Enter"] }                          sends tmux key names
@@ -21,7 +22,9 @@ type Step =
 	| { sleep: number }
 	| { watch: string; timeout?: number; on?: Rule[] };
 
-const args = process.argv.slice(2);
+const dash = process.argv.indexOf("--");
+const args = process.argv.slice(2, dash < 0 ? undefined : dash);
+const piArgs = dash < 0 ? [] : process.argv.slice(dash + 1).map((a) => (a.startsWith(".") ? resolve(a) : a));
 const flag = (name: string, fallback: string) => {
 	const i = args.indexOf(`--${name}`);
 	return i >= 0 ? args[i + 1] : fallback;
@@ -39,7 +42,7 @@ const cwd = scenario.cwd ? resolve(scenario.cwd) : mkdtempSync(join(tmpdir(), "u
 const socket = "pi-rails-ux";
 const target = `ux-${process.pid}`;
 const tmux = (...a: string[]) => execFileSync("tmux", ["-L", socket, ...a], { encoding: "utf8" });
-const pi = ["pi", "--model", flag("model", "anthropic/claude-haiku-5-5"), "--thinking", flag("thinking", "high"), "--session-dir", join(out, "sessions")];
+const pi = ["pi", "--model", flag("model", "anthropic/claude-haiku-5-5"), "--thinking", flag("thinking", "high"), "--session-dir", join(out, "sessions"), ...piArgs];
 
 tmux("new-session", "-d", "-s", target, "-x", flag("cols", "61"), "-y", flag("rows", "31"), "-c", cwd, pi.map((p) => `'${p}'`).join(" "));
 tmux("set-option", "-t", target, "remain-on-exit", "on");

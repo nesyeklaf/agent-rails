@@ -42,6 +42,14 @@ const LENSES = {
 };
 
 const SCALE = { ok: 1, smaller: 0.75, bigger: 1.33 };
+const PLAN_CHOICES = {
+  ok: "write the doc with this plan",
+  smaller: "cut every budget to three quarters",
+  bigger: "raise every budget by a third",
+  stop: "end here; no doc is written",
+  "none-ok": "agree; no doc is written",
+  "none-write one anyway": "plan a doc despite the low score",
+};
 // A change with score 0 and at most two parts needs no design doc, unless it touches one of these.
 const RISKY = ["data", "api", "auth", "network", "personal-data", "migration"];
 const HEADER_WORDS = 60;
@@ -117,8 +125,8 @@ export default rail({
       const last = round === 3;
       const text = plan.none
         ? "No design doc needed (" + plan.none + "): put the plan into the issue or PR description. Score " + weight.score + "."
-        : "Plan: " + plan.total + " words (score " + weight.score + ": " + (weight.why.join(", ") || "nothing raises it") + ").\n" + outlineOf(plan);
-      const choices = plan.none ? ["ok", "write one anyway"] : last ? ["ok", "stop"] : ["ok", "smaller", "bigger", "stop"];
+        : "Plan: " + plan.total + " words (score " + weight.score + ": " + (weight.why.join(", ") || "nothing raises it") + ").\n" + budgetsOf(plan);
+      const choices = (plan.none ? ["ok", "write one anyway"] : last ? ["ok", "stop"] : ["ok", "smaller", "bigger", "stop"]).map((label) => ({ label, description: PLAN_CHOICES[plan.none ? "none-" + label : label] }));
       const answer = await j.ask("confirm-plan", { text, choices });
       if (answer === "stop" || (plan.none && answer === "ok")) return { path: "", plan: summaryOf(plan, weight), stopped: answer === "stop" };
       if (answer === "write one anyway") {
@@ -137,7 +145,14 @@ export default rail({
     let agreed = false;
     for (let round = 0; round < 3 && !agreed; round++) {
       scope = await gated(2, (note) => j.drive("scope", { frame, found, feedback, note }), scopeProblems);
-      const reply = await j.ask("confirm-scope", { text: scopeText(scope), choices: ["ok", "change"], comment: true });
+      const reply = await j.ask("confirm-scope", {
+        text: scopeText(scope),
+        choices: [
+          { label: "ok", description: "agree; the agent works out the options next" },
+          { label: "change", description: "say what to change; the agent redoes the scope" },
+        ],
+        comment: true,
+      });
       agreed = reply.choice === "ok";
       feedback = reply.comment ?? "";
     }
@@ -145,9 +160,10 @@ export default rail({
 
     const options = await gated(2, (note) => j.drive("options", { frame, found, scope, note }), optionsProblems);
     const names = options.options.map((o) => o.name);
+    const summaryOfOption = (name) => options.options.find((o) => o.name === name)?.summary;
     const pick = await j.ask("approach", {
-      text: "Which approach does the design doc describe? Recommended: " + options.recommended + ".\n" + options.options.map((o) => "- " + o.name + ": " + o.summary).join("\n"),
-      choices: [options.recommended, ...names.filter((n) => n !== options.recommended)],
+      text: "Which approach does the design doc describe? The first one is the agent's recommendation.",
+      choices: [options.recommended, ...names.filter((n) => n !== options.recommended)].map((label) => ({ label, description: summaryOfOption(label) })),
     });
 
     const learned = [];
@@ -204,7 +220,10 @@ export default rail({
 
     const decision = await j.ask("publish", {
       text: path + ": " + stats + ". Lenses: " + lenses.join(", ") + ". " + unresolved.length + " findings from the last round, " + rejected.length + " rejected by the author agent" + (grown.length ? ", grown: " + grown.map((g) => g.section + " +" + g.words).join(", ") : "") + ".",
-      choices: ["publish", "keep as draft"],
+      choices: [
+        { label: "publish", description: "commit the doc to git" },
+        { label: "keep as draft", description: "leave it uncommitted for you to edit" },
+      ],
     });
     if (decision === "publish") {
       await j.run("status", [path]);
@@ -242,6 +261,11 @@ function planOf(frame, weight, scale) {
   const total = sections.reduce((sum, s) => sum + s.words, 0) + HEADER_WORDS;
   const none = weight.score === 0 && f.parts <= 2 && !RISKY.some((t) => has(f, t)) ? "score 0, " + f.parts + " part" + (f.parts > 1 ? "s" : "") + ", touches none of " + RISKY.join(", ") : "";
   return { sections, total, none };
+}
+
+// The plan as the owner reads it: section and budget, and why an optional section is in.
+function budgetsOf(plan) {
+  return plan.sections.map((s) => s.name + " " + s.words + (s.why === "always" ? "" : " (" + s.why + ")")).join(" · ");
 }
 
 function outlineOf(plan) {

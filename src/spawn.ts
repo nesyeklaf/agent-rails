@@ -12,7 +12,11 @@ export type ChildOptions = {
 	signal?: AbortSignal;
 	timeoutMs?: number;
 	piCommand?: { command: string; args: string[] };
+	/** Every event of the child's JSON stream, for showing what it does. */
+	onEvent?: (event: ChildEvent) => void;
 };
+
+export type ChildEvent = { type?: string; toolName?: string; args?: unknown; assistantMessageEvent?: { type?: string } };
 
 export function piInvocation(): { command: string; args: string[] } {
 	if (process.env.RAILS_PI_COMMAND) return { command: process.env.RAILS_PI_COMMAND, args: [] };
@@ -62,12 +66,13 @@ export async function runChild(options: ChildOptions): Promise<string> {
 			let stderr = "";
 			const line = (text: string) => {
 				if (!text.trim()) return;
-				let event: { type?: string; message?: { role?: string; content?: unknown; stopReason?: string; errorMessage?: string } };
+				let event: ChildEvent & { message?: { role?: string; content?: unknown; stopReason?: string; errorMessage?: string } };
 				try {
 					event = JSON.parse(text);
 				} catch {
 					return;
 				}
+				options.onEvent?.(event);
 				if (event.type !== "message_end" || event.message?.role !== "assistant") return;
 				const said = textOf(event.message);
 				if (said.trim()) last = said;

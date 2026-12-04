@@ -75,35 +75,61 @@ const clock = (ms: number) => {
 	return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
 };
 
-/** A report a reviewer reads as the user: every distinct screen once, with when it appeared and how long it stayed. */
-export function report(frames: Frame[], title = "Recording"): string {
-	const shots: { from: number; to: number; text: string }[] = [];
+/** The part of the screen below the chat: dialogs, working line, widgets, editor and footer. Starts at the first full rule. */
+export function chrome(text: string): string {
+	const lines = text.split("\n");
+	const at = lines.findIndex((line) => /^─{30,}\s*$|^── /.test(line));
+	return at < 0 ? "" : lines.slice(at).join("\n");
+}
+
+/**
+ * A report a reviewer reads as the user. A screen is kept when the part below the chat changes (a dialog, a status, the
+ * footer) or when the last kept screen is older than every seconds; streamed chat text in between is only counted.
+ */
+export function report(frames: Frame[], title = "Recording", every = 60): string {
+	const shots: { from: number; to: number; text: string; streamed: number }[] = [];
 	for (const [i, frame] of frames.entries()) {
 		const end = frames[i + 1]?.t ?? frame.t;
 		const prev = shots.at(-1);
-		if (prev && normalize(prev.text) === normalize(frame.text)) prev.to = end;
-		else shots.push({ from: frame.t, to: end, text: frame.text });
+		// Token and cost counters in the footer tick with every reply; digits do not make a new screen.
+		const masked = (text: string) => normalize(chrome(text)).replace(/\d/g, "#");
+		const same = prev && masked(prev.text) === masked(frame.text);
+		if (prev && same && frame.t - prev.from < every * 1000) {
+			if (normalize(prev.text) !== normalize(frame.text)) prev.streamed++;
+			prev.to = end;
+			prev.text = frame.text;
+		} else shots.push({ from: frame.t, to: end, text: frame.text, streamed: 0 });
 	}
 	const width = Math.max(...frames.map((f) => Math.max(...f.text.split("\n").map((l) => [...l].length))), 0);
 	const rows = frames[0]?.text.split("\n").length ?? 0;
-	const longest = [...shots].sort((a, b) => b.to - b.from - (a.to - a.from)).slice(0, 5);
+	// Stretches where the whole screen (spinners and clocks aside) did not change at all.
+	const still: { from: number; to: number }[] = [];
+	for (const [i, frame] of frames.entries()) {
+		const prev = still.at(-1);
+		const end = frames[i + 1]?.t ?? frame.t;
+		if (prev && i > 0 && normalize(frames[i - 1].text) === normalize(frame.text)) prev.to = end;
+		else still.push({ from: frame.t, to: end });
+	}
+	const frozen = still.filter((s) => s.to - s.from >= 30_000).sort((a, b) => b.to - b.from - (a.to - a.from));
 	const lines = [
 		`# ${title}`,
 		"",
-		`${frames.length} raw frames, ${shots.length} distinct screens (spinners and clocks ignored), ${clock(frames.at(-1)?.t ?? 0)} long, screen about ${width}x${rows}.`,
+		`${frames.length} raw frames over ${clock(frames.at(-1)?.t ?? 0)}, screen about ${width}x${rows}. ${shots.length} screens kept: each change below the chat, or every ${every}s.`,
 		"",
-		"Longest unchanged screens: " + longest.map((s) => `#${shots.indexOf(s) + 1} ${clock(s.to - s.from)}`).join(", "),
+		"Stretches of 30s or more where the screen did not change at all (spinners and clocks aside): " +
+			(frozen.length ? frozen.map((s) => `${clock(s.from)}-${clock(s.to)} (${clock(s.to - s.from)})`).join(", ") : "none"),
 		"",
 	];
 	for (const [i, shot] of shots.entries()) {
-		lines.push(`## #${i + 1} at ${clock(shot.from)}, stays ${clock(shot.to - shot.from)}`, "", "```", shot.text.replace(/\s+$/, ""), "```", "");
+		const streamed = shot.streamed ? `, chat text changed ${shot.streamed} times` : "";
+		lines.push(`## #${i + 1} at ${clock(shot.from)}, stays ${clock(shot.to - shot.from)}${streamed}`, "", "```", shot.text.replace(/\s+$/, ""), "```", "");
 	}
 	return lines.join("\n");
 }
 
 // CLI: record live from herdr or tmux, or turn a recording into a report.
 //   node ux/screen.ts record --herdr w5:p1 --out /tmp/rec.jsonl [--every 250] [--ansi] [--for 600]
-//   node ux/screen.ts report /tmp/rec.jsonl [--out report.md]
+//   node ux/screen.ts report /tmp/rec.jsonl [--out report.md] [--every 60]
 if (import.meta.url === `file://${process.argv[1]}`) {
 	const args = process.argv.slice(2);
 	const flag = (name: string) => {
@@ -126,12 +152,12 @@ if (import.meta.url === `file://${process.argv[1]}`) {
 		const limit = flag("for");
 		if (limit) setTimeout(end, Number(limit) * 1000);
 	} else if (args[0] === "report") {
-		const text = report(readFrames(args[1]), args[1]);
+		const text = report(readFrames(args[1]), args[1], Number(flag("every") ?? 60));
 		const out = flag("out");
 		if (out) writeFileSync(out, text);
 		else process.stdout.write(text);
 	} else {
-		console.error("usage: screen.ts record (--herdr PANE | --tmux TARGET [--socket S]) [--out FILE] [--every MS] [--ansi] [--for SEC]\n       screen.ts report FILE [--out FILE]");
+		console.error("usage: screen.ts record (--herdr PANE | --tmux TARGET [--socket S]) [--out FILE] [--every MS] [--ansi] [--for SEC]\n       screen.ts report FILE [--out FILE] [--every SEC]");
 		process.exit(2);
 	}
 }

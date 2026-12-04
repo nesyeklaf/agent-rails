@@ -8,11 +8,21 @@ export type Ui = {
 	input(title: string, placeholder?: string): Promise<string | undefined>;
 	notify(message: string, level?: "info" | "warning" | "error"): void;
 	setStatus(key: string, text: string | undefined): void;
+	/** TUI only: a component above the editor; undefined removes it. */
+	setWidget?(key: string, content: WidgetFactory | undefined): void;
+	/** TUI only: a custom dialog in place of the editor. */
+	custom?: unknown;
 };
+
+export type WidgetFactory = (
+	tui: { requestRender(): void },
+	theme: { fg(color: string, text: string): string },
+) => { render(width: number): string[]; invalidate(): void; dispose?(): void };
 
 export type Ctx = {
 	cwd: string;
 	hasUI: boolean;
+	mode?: "tui" | "rpc" | "json" | "print";
 	ui: Ui;
 	isIdle(): boolean;
 	hasPendingMessages(): boolean;

@@ -11,11 +11,11 @@
       ]
     },
     {
-      "watch": "\\(j-[0-9a-f]+\\) (done|failed|paused|aborted)|journey j-[0-9a-f]+\\] (done|failed|paused|aborted)",
+      "watch": "journey j-[0-9a-f]+\\] (done|failed|paused|aborted)|\\(j-[0-9a-f]+\\) (done|failed|paused|aborted)|\"published\":",
       "timeout": 2700,
       "on": [
         {
-          "match": "\\[design-doc\\]",
+          "match": "◆ design-doc ·|\\[design-doc\\]",
           "keys": [
             "Enter"
           ]
