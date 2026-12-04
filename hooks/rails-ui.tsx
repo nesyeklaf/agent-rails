@@ -18,6 +18,7 @@ const session = { attached: false }
 
 const band = atom({ plugin: 'rails', key: 'band' } as const, null)
 const clock = atom({ plugin: 'rails', key: 'now' } as const, 0)
+const submits = atom({ plugin: 'rails', key: 'submits' } as const, {})
 /** The view drawn last, to tell what changed: a station done, a journey ended. */
 const seen: { view?: View } = {}
 /** While a station works, a timer moves the band's clock each second, and looks again every third while a command or subagent runs (the stop holds every other event then). */
@@ -102,6 +103,62 @@ async function tick($: EngineInterface): Promise<void> {
 function clockText(ms: number): string {
   const seconds = Math.max(0, Math.floor(ms / 1000))
   return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`
+}
+
+/** A submitted value in a few lines: each field on its own, long text cut, lists and objects counted. */
+function summaryOf(value: unknown): string[] {
+  let v = value
+  if (typeof v === 'string') {
+    try {
+      v = JSON.parse(v)
+    } catch {}
+  }
+  if (v === null || typeof v !== 'object' || Array.isArray(v)) return [shortOf(v)]
+  const entries = Object.entries(v)
+  const lines = entries.slice(0, 6).map(([key, field]) => `${key}: ${shortOf(field)}`)
+  return entries.length > 6 ? [...lines, `${entries.length - 6} more`] : lines
+}
+
+function shortOf(value: unknown, width = 90): string {
+  if (typeof value === 'string') {
+    const line = value.replace(/\s+/g, ' ').trim()
+    return line.length > width ? `${line.slice(0, width - 1)}…` : line
+  }
+  if (Array.isArray(value)) {
+    const first = value.length ? ` · ${shortOf(value[0], 60)}` : ''
+    return `${value.length} item${value.length === 1 ? '' : 's'}${first}`
+  }
+  if (value && typeof value === 'object') {
+    const keys = Object.keys(value)
+    return `{ ${keys.slice(0, 4).join(', ')}${keys.length > 4 ? ', …' : ''} }`
+  }
+  return String(value)
+}
+
+const RAIL = /rail_(submit|board)$/
+
+type RailCall = { tool: string; tool_use_id?: string; input: unknown }
+
+/** One rail call's card: the station a value answered and the value in a few lines, or the rail boarded. */
+function card($: EngineInterface, e: Parameters<EngineInterface['ui']['resolve']>[0], call: RailCall, known: Record<string, { rail: string; station: string; seq: number }>) {
+  const args = (call.input ?? {}) as { rail?: unknown; input?: unknown; value?: unknown }
+  let title: string
+  let lines: string[]
+  if (/rail_board$/.test(call.tool)) {
+    title = `Boarded ${String(args.rail ?? 'a rail')}`
+    lines = args.input && typeof args.input === 'object' && Object.keys(args.input).length ? summaryOf(args.input) : []
+  } else {
+    const at = call.tool_use_id ? known[call.tool_use_id] : undefined
+    title = at ? `${at.rail} › ${at.station} #${at.seq} · value recorded` : 'Value recorded'
+    lines = summaryOf(args.value)
+  }
+  const { Box, Text } = $.ui.resolve(e)
+  return (
+    <Box flexDirection="column" borderStyle="round" paddingX={1}>
+      <Text bold>{title}</Text>
+      {lines.length ? <Text dimColor>{lines.join('\n')}</Text> : null}
+    </Box>
+  )
 }
 
 const DOING = { drive: 'agent works', ask: 'waits for you', run: 'command runs', spawn: 'subagent works' } as const
@@ -195,6 +252,11 @@ export const register: Register = on => {
   }).catch(($, e, next) => next(e))
 
   on('tool.call', async ($, e, next) => {
+    const at = seen.view
+    if (/rail_submit$/.test(e.tool) && e.tool_use_id && at && 'station' in at) {
+      const id = e.tool_use_id
+      await update($, submits, all => ({ ...all, [id]: { rail: at.rail, station: at.station, seq: at.seq } }))
+    }
     const ran = await next(e)
     if (/rail_(submit|board)$/.test(e.tool)) await refresh($)
     return ran
@@ -205,11 +267,21 @@ export const register: Register = on => {
     const completed = await next(e)
     if (!session.attached || e.agentId) return completed
     const view = await refresh($)
-    if (view?.kind !== 'ask' || !view.shown || (view.question?.choices.length ?? 0) > 4) return completed
+    if (!view || !('station' in view)) return completed
+    // Due: a brief nobody has handed over, or a question that has been put.
+    const due = view.kind === 'drive' ? !view.shown : view.kind === 'ask' && view.shown
+    if (!due) return completed
     const key = `${view.journey}:${view.seq}`
     if (asked.has(key)) return completed
-    asked.add(key)
-    await askOwner($, view)
+    if (view.kind === 'drive') {
+      // The engine left the next brief to this prompt, which its UserPromptSubmit hook fills in. Not after an Esc.
+      if (e.isAborted) return completed
+      asked.add(key)
+      await $.prompt.submit({ text: `Next station: ${view.rail} › ${view.station}` })
+    } else if (view.kind === 'ask' && view.question && view.question.choices.length <= 4) {
+      asked.add(key)
+      await askOwner($, view)
+    }
     return completed
   }).catch(($, e, next) => next(e))
 
@@ -235,6 +307,29 @@ export const register: Register = on => {
           </Text>
         ) : null}
         {done.length ? <Text dimColor>{`  ${more}${done.join(' · ')}`}</Text> : null}
+      </Box>
+    )
+  })
+
+  // rail_submit and rail_board calls as a short card instead of their raw JSON, as a row of their own or inside the
+  // line Claude Code folds a run of calls into; ctrl+o still shows each call in full.
+  on('ui.render', { component: 'ToolUse' }, async ($, e, next) => {
+    const call = e.props
+    if (!RAIL.test(call.tool) || call.isRunning || call.isErrored || call.isInterrupted || call.isExpanded) return next(e)
+    return card($, e, call, await read($, submits))
+  })
+
+  on('ui.render', { component: 'ToolGroup' }, async ($, e, next) => {
+    const { calls, isActive, isExpanded } = e.props
+    const rails = calls.filter(call => RAIL.test(call.tool) && !call.isRunning && !call.isErrored && !call.isInterrupted)
+    if (isExpanded || isActive || !rails.length) return next(e)
+    const known = await read($, submits)
+    const { Box } = $.ui.resolve(e)
+    const others = calls.length > rails.length ? await next(e) : null
+    return (
+      <Box flexDirection="column">
+        {others}
+        {rails.map(call => card($, e, call, known))}
       </Box>
     )
   })

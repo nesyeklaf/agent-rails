@@ -48,7 +48,11 @@ At an `ask`, the module draws the question:
 
 The band above the prompt (`ui.render` on `AbovePrompt`) draws from two `$.state` values that `hooks/state.d.ts` declares: the journey at its station, and the time. While a station works, a `$.clock.every` timer moves the time each second. While a command or subagent runs, it also runs `hook.ts view` every three seconds, since the Stop hook holds the turn and no other event comes then. A subagent writes its `stream-json` events to a file next to the logbook, and `view` counts its tool calls from that file. Toasts come from the difference between two views of one journey.
 
-The dialog is an AskUserQuestion call, which the PreToolUse guard refuses at an `ask`. So the module runs `hook.ts asking` just before the dialog, and the guard lets the next AskUserQuestion through once. When the dialog is dismissed, or the question has more than four choices, the owner answers with a message. In `claude -p` the question stays in the chat.
+Between stations, the attached Stop hook does not block with the next brief, which Claude Code would label "Stop hook reported a problem". It lets the turn end, and at `turn.complete` the module submits `Next station: <rail> › <station>`. The UserPromptSubmit hook hands over a brief nobody has seen with whatever prompt comes next, so the owner's own message would carry it too. After an Esc the module submits nothing. The nudge for a station that ended without its value still blocks the stop.
+
+`rail_submit` and `rail_board` calls draw as a card (`ui.render` on `ToolUse`, and on `ToolGroup` when Claude Code folds them into one line): the station a value answered, which the module notes at `tool.call` in `$.state`, and the value in a few lines. The ctrl+o transcript shows the calls in full.
+
+The dialog is an AskUserQuestion call, which the PreToolUse guard refuses at an `ask`. So the module runs `hook.ts asking` just before the dialog, and the guard lets the next AskUserQuestion through once. When the dialog is dismissed, the owner answers with a message. A question with more than four choices, which the dialog cannot take, the Stop hook puts in the chat as before. In `claude -p` the question stays in the chat.
 
 ```bash
 pnpm test:ui        # the module's tests in Claude Code's test kit (claude plugin test), on a copy of the plugin
@@ -61,7 +65,8 @@ What Claude Code 2.1.336 does, found with a probe module (December 2026):
 - `$.ui.ask` opens Claude Code's own question dialog from a hook; text typed under "Type something" comes back as the answer. It is an AskUserQuestion tool call, so command PreToolUse hooks see it and can refuse it. The options show labels only.
 - A row appended with `$.session.append({ message: { type: "system", name: "rails.<kind>", ... } })` is drawn by a `ui.render` hook on `{ plugin, component: "<kind>" }`, Markdown included. The terminal refuses Markdown right above the question dialog.
 - `$.prompt.submit` from `turn.complete` starts a turn and reaches the command hooks' UserPromptSubmit; from a `command.run` hook it is refused. A `prompt.submit` hook can attach `context` the model reads and the owner does not see.
-- The "Stop hook reported a problem" label has no `ui.render` component, so no hook redraws it.
+- The "Stop hook reported a problem" label has no `ui.render` component, so no hook redraws it; the module avoids it by submitting the next prompt itself.
+- MCP calls fold into a `ToolGroup` line ("Called plugin:rails:rails") together with other calls such as the ToolSearch that loads them. Unfolding a group marks each row `isExpanded`, so a module draws folded rail calls itself.
 - The order at the end of a turn is `classic.Stop`, then `turn.complete`. `classic.Stop`'s `next(e)` answers the command hooks' block as `{ block }`.
 - Under Code Mode (`CLAUDE_CODE_EXPERIMENTAL_CODE_MODE`), PreToolUse fires for `REPL` and again for each call inside it under its own name; `tool.call` hears only the inner calls.
 
