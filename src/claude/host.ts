@@ -58,8 +58,12 @@ export const CLAUDE_TOOLS: Record<string, string[]> = {
 	find: ["Glob"],
 	ls: ["Glob"],
 };
-/** Tools that only manage the conversation; a station never needs to forbid them. ToolSearch loads rail_submit. */
-const ALWAYS = new Set(["ToolSearch", "TodoWrite"]);
+/**
+ * Tools that only manage the conversation; a station never needs to forbid them. ToolSearch loads rail_submit.
+ * In Code Mode (CLAUDE_CODE_EXPERIMENTAL_CODE_MODE) the agent calls every tool from REPL, and each call inside it
+ * reaches PreToolUse under its own name, so REPL and Poll only carry calls that are checked one by one.
+ */
+const ALWAYS = new Set(["ToolSearch", "TodoWrite", "REPL", "Poll"]);
 const WRITERS = new Set(["Write", "Edit", "MultiEdit", "NotebookEdit"]);
 
 export function claudeTools(tools: string[]): string[] {

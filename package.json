@@ -1,6 +1,6 @@
 {
   "name": "agent-rails",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "description": "Agent skills that run as a program, in pi and Claude Code. Code drives the session station by station; the agent works inside each station.",
   "license": "MIT",
   "type": "module",
