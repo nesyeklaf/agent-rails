@@ -25,7 +25,7 @@ createInterface({ input: process.stdin }).on("line", (line) => {
 	const { id, method, params } = JSON.parse(line);
 	if (id === undefined) return;
 	if (method === "initialize")
-		return send({ jsonrpc: "2.0", id, result: { protocolVersion: params?.protocolVersion ?? "2025-06-18", capabilities: { tools: {} }, serverInfo: { name: "rails", version: "0.1.1" } } });
+		return send({ jsonrpc: "2.0", id, result: { protocolVersion: params?.protocolVersion ?? "2025-06-18", capabilities: { tools: {} }, serverInfo: { name: "rails", version: "0.1.2" } } });
 	if (method === "tools/list") return send({ jsonrpc: "2.0", id, result: { tools } });
 	if (method === "tools/call") return send({ jsonrpc: "2.0", id, result: { content: [{ type: "text", text: answers[params?.name] ?? "Unknown tool." }], isError: !answers[params?.name] } });
 	send({ jsonrpc: "2.0", id, error: { code: -32601, message: `method ${method} not found` } });

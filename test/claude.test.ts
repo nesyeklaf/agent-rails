@@ -87,6 +87,7 @@ test("a journey with every station kind runs to its end through the hooks", asyn
 	assert.match(reasonOf(plan), /station plan[\s\S]*Plan tea\./);
 	assert.equal(await tool("Read"), undefined, "an allowed tool passes");
 	assert.equal(await tool("ToolSearch"), undefined, "ToolSearch loads rail_submit, so it always passes");
+	assert.equal(await tool("REPL", { code: "await Write({})" }), undefined, "Code Mode's REPL passes: each call inside it is checked by name");
 	assert.match(reasonOf(await tool("Write", { file_path: "PLAN.txt" })), /does not allow Write\. Allowed: Read, Grep/);
 	assert.match(reasonOf(await tool(SUBMIT, { value: { steps: "boil" } })), /Rejected: .*steps/);
 	assert.equal(decision(await tool(SUBMIT, { value: { steps: ["boil", "steep", "pour"] } })), "allow");
