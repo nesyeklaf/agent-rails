@@ -15,7 +15,7 @@ In Claude Code (needs Node 22.6 or newer on `PATH`):
 
 Before Claude Code 2.1.275 the install takes two steps: `/plugin marketplace add nesyeklaf/agent-rails`, then `/plugin install rails@agent-rails`.
 
-`be-ambitious` needs no other skills. The agent names the field your task belongs to, says what a top professional would do, and rewrites your task as a prompt. Then the rail stops and asks you `run`, `change` or `stop`; answer in the chat with the word or its number. `/rails:rail log` shows each step and its recorded result.
+`be-ambitious` needs no other skills. The agent names the field your task belongs to, says what a top professional would do, and rewrites your task as a prompt. Then the rail stops and asks you in the chat: `1 run` ends the journey and hands the prompt to the agent, which starts on it; `2 change` writes it again with your comment; `3 stop` ends with the prompt only in the result. Answer with the word or its number. `/rails:rail log` shows each step and its recorded result.
 
 In pi, see [Install in pi](#install-in-pi).
 
