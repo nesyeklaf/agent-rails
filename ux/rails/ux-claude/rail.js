@@ -16,7 +16,7 @@ export default rail({
     const verify = await j.run("verify");
     if (!verify.ok) return { failed: "verify", verify };
     const review = await j.spawn("review", { path: written.path });
-    const answer = await j.ask("approve", { text: "Review says " + (review.ok ? "ok" : "not ok") + ": " + review.why, choices: ["ship", "redo"] });
+    const answer = await j.ask("approve", { text: "Review says " + (review.ok ? "ok" : "not ok") + ": " + review.why, choices: [{ label: "ship", description: "keep NOTES.md as written and finish; nothing is committed or pushed" }, { label: "redo", description: "finish too, with a note that the notes need another pass" }] });
     const wrap = await j.drive("wrap", { answer });
     return { steps: plan.steps.length, lines: verify.stdout.trim(), review, answer, wrap };
   },

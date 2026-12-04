@@ -17,6 +17,8 @@ export type View =
 			steps: ViewStep[];
 			/** When the journey reached this station: the time of its latest logbook entry. */
 			since: string;
+			/** The station's place among the rail's stations, as the rail lists them (1-based), and how many there are. */
+			place: { index: number; total: number };
 			/** spawn: what the subagent has done so far, while it runs. */
 			activity?: ViewActivity;
 			/** drive: the station's brief has been handed to the agent. ask: the question has been put to the owner. */
@@ -26,7 +28,16 @@ export type View =
 			/** ask: the question as the owner should see it. With comment, every choice but the first takes an optional note. */
 			question?: { text: string; choices: { label: string; description?: string }[]; comment: boolean };
 	  }
-	| { kind: "ended"; rail: string; journey: string; steps: ViewStep[]; outcome: "done" | "failed" | "aborted"; error?: string };
+	| {
+			kind: "ended";
+			rail: string;
+			journey: string;
+			steps: ViewStep[];
+			outcome: "done" | "failed" | "aborted";
+			error?: string;
+			/** The result waits for the module's prompt, which hands it to the agent. */
+			held?: true;
+	  };
 
 /** A rail as `/rails:rail list` shows it. `mayStart`: the agent may board it (modelInvocation, and it can run). */
 export type ListedRail = { name: string; scope: string; dir: string; description: string; loads: boolean; mayStart: boolean; problems: string[] };

@@ -1,6 +1,6 @@
 {
   "name": "rails",
-  "version": "0.1.2",
+  "version": "0.2.0",
   "description": "Agent skills that run as a program: code picks the next step, the agent works inside it. Per-step tool limits, human checkpoints, fresh-context review.",
   "repository": "https://github.com/nesyeklaf/agent-rails",
   "license": "MIT",

@@ -123,7 +123,9 @@ export function claudeSkills(env: Pick<Env, "project" | "home">): Map<string, Sk
 type ShownRecord = { t: "shown"; journey: string; seq: number; at: string };
 type NudgeRecord = { t: "nudge"; journey: string; seq: number; at: string };
 type GiveUpRecord = { t: "giveup"; journey: string; seq: number; error: string; at: string };
-type LogRecord = JournalRecord | ShownRecord | NudgeRecord | GiveUpRecord;
+/** The end of a journey left to the rails-ui module's prompt, and that prompt's arrival. */
+type HeldRecord = { t: "held" | "told"; journey: string; at: string };
+type LogRecord = JournalRecord | ShownRecord | NudgeRecord | GiveUpRecord | HeldRecord;
 
 type Waiting =
 	| { kind: "drive"; journey: string; station: string; seq: number; prompt: string; tools: string[]; output?: JsonSchema; shown: boolean; nudged: boolean }
@@ -580,14 +582,23 @@ export function createHost(input: HookInput, env: Env) {
 		const { handoff, shown } = handoffOf(end.result);
 		if (handoff)
 			return { decision: "block", reason: `${head} done. Result: ${JSON.stringify(shown)}\n\nThe journey is over, so the stations' tool limits no longer apply. The owner chose to go on. Do this now:\n\n${handoff}` };
-		return { decision: "block", reason: `${head} done. Result: ${JSON.stringify(shown)}\n\nTell the owner the outcome in a few sentences, then end your turn.` };
+		return { decision: "block", reason: `${head} done. Result: ${JSON.stringify(shown)}\n\nTell the owner the outcome in a few sentences, unless your last reply already did; then end your turn.` };
 	}
 
 	async function stop(): Promise<HookOutput> {
 		for (let guard = 0; guard < 200; guard++) {
 			const state = await advance(true);
 			if (state.kind === "none") return undefined;
-			if (state.kind === "ended") return endText(state);
+			if (state.kind === "ended") {
+				const told = endText(state);
+				// Like a brief: the module hands the result over as a prompt, which prompt() fills in.
+				if ("decision" in told && existsSync(drawn)) {
+					add({ t: "held", journey: state.end.journey, at: now() });
+					trace(`end of ${state.end.journey} left to the module`);
+					return undefined;
+				}
+				return told;
+			}
 			if (state.kind === "drive") {
 				if (!state.shown) {
 					// The rails-ui module hands the brief over as a prompt once the turn is over, which prompt() fills in;
@@ -635,6 +646,12 @@ export function createHost(input: HookInput, env: Env) {
 	async function prompt(): Promise<HookOutput> {
 		const asked = COMMAND.exec(String(input.prompt ?? "").trim());
 		if (asked) return command(asked[1] ?? "");
+		const held = heldEnd();
+		if (held) {
+			add({ t: "told", journey: held.end.journey, at: now() });
+			const told = endText(held);
+			return { hookSpecificOutput: { hookEventName: "UserPromptSubmit", additionalContext: "reason" in told ? told.reason : told.systemMessage } };
+		}
 		const state = await advance(false);
 		if (state.kind === "drive" && !state.shown) {
 			// A brief nobody has handed over yet (the module's prompt, or the owner's own) goes with this prompt.
@@ -666,6 +683,17 @@ export function createHost(input: HookInput, env: Env) {
 		return { hookSpecificOutput: { hookEventName: "UserPromptSubmit", additionalContext: context } };
 	}
 
+	/** The latest journey's end when the Stop hook left it to the module's prompt and no prompt has carried it yet. */
+	function heldEnd(): Extract<State, { kind: "ended" }> | undefined {
+		const all = read();
+		const start = all.filter((r): r is StartRecord => r.t === "start").at(-1);
+		if (!start) return undefined;
+		const mine = all.filter((r) => r.journey === start.journey);
+		const end = mine.find((r): r is EndRecord => r.t === "end");
+		if (!end || !mine.some((r) => r.t === "held") || mine.some((r) => r.t === "told")) return undefined;
+		return { kind: "ended", rail: findRail(env.project, start.rail, true, roots), end };
+	}
+
 	async function view(): Promise<View> {
 		const all = read();
 		const start = all.filter((r): r is StartRecord => r.t === "start").at(-1);
@@ -675,14 +703,17 @@ export function createHost(input: HookInput, env: Env) {
 			.filter((r): r is CallRecord => r.t === "call")
 			.map((r) => ({ seq: r.seq, kind: r.kind, station: r.station, ...(r.kind === "run" ? { ok: Boolean((r.value as { ok?: boolean } | null)?.ok) } : {}) }));
 		const base = { rail: start.rail, journey: start.journey, steps };
-		const ended = (end: EndRecord): View => ({ kind: "ended", ...base, outcome: end.outcome, ...(end.error ? { error: end.error } : {}) });
+		const held = mine.some((r) => r.t === "held") && !mine.some((r) => r.t === "told");
+		const ended = (end: EndRecord): View => ({ kind: "ended", ...base, outcome: end.outcome, ...(end.error ? { error: end.error } : {}), ...(held ? { held: true as const } : {}) });
 		const end = mine.find((r): r is EndRecord => r.t === "end");
 		if (end) return ended(end);
 		const state = await advance(false, false);
 		if (state.kind === "none") return { kind: "none" };
 		if (state.kind === "ended") return ended(state.end);
 		const since = mine.reduce((latest, r) => ("at" in r && r.at > latest ? r.at : latest), start.at);
-		const at = { kind: state.kind, ...base, station: state.station, seq: state.seq, since };
+		const order = Object.keys(findRail(env.project, start.rail, true, roots).stations);
+		const place = { index: order.indexOf(state.station) + 1, total: order.length };
+		const at = { kind: state.kind, ...base, station: state.station, seq: state.seq, since, place };
 		if (state.kind === "spawn") {
 			const activity = spawnActivity();
 			return activity ? { ...at, activity } : at;
