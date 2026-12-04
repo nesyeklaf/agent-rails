@@ -15,7 +15,7 @@ In Claude Code (needs Node 22.6 or newer on `PATH`):
 
 Before Claude Code 2.1.275 the install takes two steps: `/plugin marketplace add nesyeklaf/agent-rails`, then `/plugin install rails@agent-rails`.
 
-`be-ambitious` needs no other skills. The agent names the field your task belongs to, says what a top professional would do, and rewrites your task as a prompt. Then the rail stops and asks you in the chat: `1 run` ends the journey and hands the prompt to the agent, which starts on it; `2 change` writes it again with your comment; `3 stop` ends with the prompt only in the result. Answer with the word or its number. `/rails:rail log` shows each step and its recorded result.
+`be-ambitious` needs no other skills. The agent names the field your task belongs to, says what a top professional would do, and rewrites your task as a prompt. Then the rail stops, shows the prompt and asks you in a dialog: `run` ends the journey and hands the prompt to the agent, which starts on it; `change` asks for a note and writes it again with it; `stop` ends with the prompt only in the result. Pick one with the arrow keys, or press Esc and answer with your next message. `/rails:rail log` shows each step and its recorded result.
 
 ![be-ambitious in Claude Code: the agent rewrites the task, the rail asks run, change or stop, the logbook shows both steps](docs/demo.gif)
 
@@ -108,7 +108,7 @@ The plugin runs the same engine through Claude Code's hooks. Each hook is a shor
 
 - **Tools are refused, not hidden.** A station's tool limit denies a call it does not list (also under `--permission-mode bypassPermissions`); the agent still sees every tool, so it sometimes tries one and is told no.
 - **Each next step shows as "Stop hook reported a problem".** That is how Claude Code labels a Stop hook that keeps the agent working; the station's brief is printed below it. Nothing is wrong.
-- **`ask` is a message.** The question and its numbered choices appear in the chat; your next message answers it, starting with a choice or its number, and anything after that is your comment.
+- **`ask` is Claude Code's question dialog.** The rail's text shows as a card above it; every choice but the first asks for an optional note when the rail takes comments. Press Esc to answer with your next message instead: a choice or its number, then your note. In `claude -p`, and in a Claude Code without hooks modules, the question and its numbered choices appear in the chat and your next message answers it.
 - **`spawn` runs `claude -p`** with only the station's tools, no settings and no MCP servers, on the session's model. A station cannot switch the model.
 - **The logbook does not follow `/rewind`.** It is one file per session in the plugin's data folder; `/rails:rail abort` closes a journey, `/rails:rail resume` hands the open station over again.
 - **Project rails are not gated by trust.** A rail runs commands with Claude Code's permissions; install rails you trust.

@@ -38,7 +38,7 @@ export default rail({
         text: [`Lever: ${up.levers.join(" + ")} · target: ${up.target}`, `Invariant: ${up.invariant}`, `Honest floor: ${up.floor}`, "", up.prompt].join("\n"),
         choices: [
           { label: "run", description: "hand this prompt to the agent now" },
-          { label: "change", description: "write it again with your note (n)" },
+          { label: "change", description: "write it again with your note" },
           { label: "stop", description: "end here; the prompt stays in the result" },
         ],
         comment: true,

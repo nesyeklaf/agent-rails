@@ -28,11 +28,11 @@ Sleep 4s
 Show
 
 Type "/rails:rail be-ambitious make the README of this project clearer" Sleep 500ms Enter
-# The drive station: the agent answers the four questions and submits; the rail then asks run, change or stop.
-Wait+Screen@180s /Answer with your next message/
+# The drive station: the agent answers the four questions and submits; the rail then asks run, change or stop in a dialog.
+Wait+Screen@180s /Enter to select/
 Sleep 12s
 
-Type "stop" Sleep 500ms Enter
+Down Sleep 500ms Down Sleep 500ms Enter
 Sleep 14s
 
 Type "/rails:rail log" Sleep 500ms Enter

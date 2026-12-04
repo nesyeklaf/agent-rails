@@ -39,7 +39,7 @@ const Sharpened = { prompt: "text", check: "text", sharper: "text" };
 
 const CHOICES = [
   { label: "run", description: "hand this prompt to the agent now" },
-  { label: "change", description: "write it again with your note (n)" },
+  { label: "change", description: "write it again with your note" },
   { label: "stop", description: "end here; the prompt stays in the result" },
 ];
 

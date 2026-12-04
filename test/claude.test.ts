@@ -167,6 +167,25 @@ test("view says where the journey stands for the rails-ui module, and writes not
 	assert.deepEqual(ended.kind === "ended" && { outcome: ended.outcome, last: ended.steps.at(-1)?.station }, { outcome: "done", last: "wrap" });
 });
 
+test("with the rails-ui module attached, the stop leaves the question to it and the answer goes in as before", async () => {
+	const { env, hook, tool, project } = setup();
+	const input = { session_id: "s1", cwd: project };
+	assert.deepEqual(await view(input, env, "attach"), { kind: "none" }, "attach prints the view");
+	await tool(BOARD, { rail: "proto", input: { topic: "tea" } });
+	await hook("stop");
+	await tool(SUBMIT, { value: { steps: ["boil"] } });
+	await hook("stop");
+	await tool(SUBMIT, { value: { path: "NOTES.md" } });
+	assert.equal(await hook("stop"), undefined, "no question in the chat: the module asks it");
+	const asking = await view(input, env);
+	assert.deepEqual(asking.kind === "ask" && { title: asking.title, shown: asking.shown }, { title: "Ship the notes?", shown: true });
+	assert.match(reasonOf(await tool("AskUserQuestion", { questions: [] })), /waits for the owner's answer/, "the agent may not ask");
+	await view(input, env, "asking");
+	assert.equal(await tool("AskUserQuestion", { questions: [] }), undefined, "the module's dialog goes through");
+	assert.match(reasonOf(await tool("AskUserQuestion", { questions: [] })), /waits for the owner's answer/, "once");
+	assert.match(reasonOf(await hook("prompt", { prompt: "redo: one more line" })), /answered the rail's question \(approve\): "redo"/);
+});
+
 test("boarding and submitting are refused where pi refuses them", async () => {
 	const { tool, hook } = setup();
 	assert.match(reasonOf(await tool(SUBMIT, { value: 1 })), /No rail station expects a value now/);

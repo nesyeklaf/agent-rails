@@ -6,9 +6,11 @@
 //   prompt  UserPromptSubmit: the owner's message answers an open ask station; /rails:rail lists, checks and starts rails.
 //   session SessionStart: tells the agent which rails it may start.
 //   view    not a hook: prints where the session's latest journey stands, as JSON, for the rails-ui hooks module.
+//   attach  not a hook: the rails-ui module draws this session's questions, so the stop leaves them to it; prints the view.
+//   asking  not a hook: the rails-ui module is about to open its dialog; the next AskUserQuestion at an ask is let through.
 import { spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { type DriveStation, describeRail, parseRailInput, preflight, type Rail, type SpawnStation } from "../define.ts";
 import { expandArgv, sandboxed, sandboxMode } from "../exec.ts";
@@ -140,6 +142,10 @@ export function createHost(input: HookInput, env: Env) {
 	const now = env.now ?? (() => new Date().toISOString());
 	const trace = env.trace ?? (() => {});
 	const book = join(env.dataDir, "journeys", `${input.session_id.replace(/[^\w-]/g, "_")}.jsonl`);
+	/** Present when the rails-ui hooks module asks this session's questions in Claude Code's own dialog. */
+	const drawn = book.replace(/\.jsonl$/, ".ui");
+	/** Present between the module's `asking` and the AskUserQuestion of its dialog, which the guard lets through once. */
+	const asking = book.replace(/\.jsonl$/, ".asking");
 	const roots = claudeRoots(env);
 	let skillCache: Map<string, SkillRef> | undefined;
 	const installed = () => (skillCache ??= env.skills ?? claudeSkills(env));
@@ -465,7 +471,15 @@ export function createHost(input: HookInput, env: Env) {
 				return deny(`Station ${state.station} writes only inside the working directory ${env.project}; ${target} is outside it. Use a path inside it.`);
 			return undefined;
 		}
-		if (state.kind === "ask") return deny("The rail waits for the owner's answer. End your turn.");
+		if (state.kind === "ask") {
+			// The module's dialog is a tool call like the agent's; the marker tells them apart.
+			if (name === "AskUserQuestion" && existsSync(asking)) {
+				rmSync(asking, { force: true });
+				trace(`dialog ${state.station}`);
+				return undefined;
+			}
+			return deny("The rail waits for the owner's answer. End your turn.");
+		}
 		return deny("The rail continues when your turn ends. End your turn now.");
 	}
 
@@ -512,7 +526,9 @@ export function createHost(input: HookInput, env: Env) {
 			}
 			if (state.kind === "ask") {
 				if (!state.shown) add({ t: "shown", journey: state.journey, seq: state.seq, at: now() });
-				trace(`ask ${state.station}`);
+				trace(`ask ${state.station}${existsSync(drawn) ? " (drawn)" : ""}`);
+				// The rails-ui module shows the question as a card and opens the dialog once the turn is over.
+				if (existsSync(drawn)) return undefined;
 				return { systemMessage: `${askText(state)}\nAnswer with your next message.` };
 			}
 			throw new Error(`station ${state.station} did not run`);
@@ -566,10 +582,23 @@ export function createHost(input: HookInput, env: Env) {
 		if (state.kind !== "ask") return at;
 		// The choices come from the rail's vm context; Array.from makes them plain arrays of this one.
 		const choices = Array.from(state.question.choices, (c) => (typeof c === "string" ? { label: c } : { label: c.label, ...(c.description ? { description: c.description } : {}) }));
-		return { ...at, shown: state.shown, question: { text: state.question.text ?? state.title, choices, comment: Boolean(state.question.comment) } };
+		return { ...at, shown: state.shown, title: state.title, question: { text: state.question.text ?? state.title, choices, comment: Boolean(state.question.comment) } };
 	}
 
-	return { pre, stop, prompt, session, view, book };
+	async function ask(): Promise<View> {
+		const now = await view();
+		if (now.kind === "ask") writeFileSync(asking, String(now.seq));
+		return now;
+	}
+
+	async function attach(): Promise<View> {
+		mkdirSync(join(env.dataDir, "journeys"), { recursive: true });
+		writeFileSync(drawn, now());
+		trace("attach rails-ui");
+		return view();
+	}
+
+	return { pre, stop, prompt, session, view, attach, ask, book };
 }
 
 function askText(state: Extract<Waiting, { kind: "ask" }>): string {
@@ -584,6 +613,7 @@ export async function handle(event: HookEvent, input: HookInput, env: Env): Prom
 
 export type { View } from "./view.ts";
 
-export async function view(input: HookInput, env: Env): Promise<View> {
-	return createHost(input, env).view();
+export async function view(input: HookInput, env: Env, command: "view" | "attach" | "asking" = "view"): Promise<View> {
+	const host = createHost(input, env);
+	return command === "attach" ? host.attach() : command === "asking" ? host.ask() : host.view();
 }
