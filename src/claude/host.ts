@@ -77,10 +77,29 @@ export function claudeRoots(env: Pick<Env, "project" | "home" | "pluginRoot">): 
 	];
 }
 
-/** Skills a drive or spawn station can name: <name>/SKILL.md in the project's and the user's Claude Code skill folders. */
+type InstalledPlugin = { scope?: string; projectPath?: string; installPath?: string };
+
+/** The skills/ folders of the plugins Claude Code has installed for this project: user scope, and project or local scope for this project only. */
+function pluginSkillDirs(env: Pick<Env, "project" | "home">): string[] {
+	let plugins: Record<string, InstalledPlugin[]>;
+	try {
+		plugins = JSON.parse(readFileSync(join(env.home, ".claude", "plugins", "installed_plugins.json"), "utf8")).plugins ?? {};
+	} catch {
+		return [];
+	}
+	const dirs: string[] = [];
+	for (const id of Object.keys(plugins).sort()) {
+		const installs = Array.isArray(plugins[id]) ? plugins[id] : [];
+		const install = installs.find((i) => i.scope !== "user" && i.projectPath === env.project) ?? installs.find((i) => i.scope === "user");
+		if (install?.installPath) dirs.push(join(install.installPath, "skills"));
+	}
+	return dirs;
+}
+
+/** Skills a drive or spawn station can name: <name>/SKILL.md in the project's and the user's Claude Code skill folders, then in the installed plugins' skills/ folders, by bare name. */
 export function claudeSkills(env: Pick<Env, "project" | "home">): Map<string, SkillRef> {
 	const found = new Map<string, SkillRef>();
-	for (const dir of [join(env.project, ".claude", "skills"), join(env.home, ".claude", "skills")]) {
+	for (const dir of [join(env.project, ".claude", "skills"), join(env.home, ".claude", "skills"), ...pluginSkillDirs(env)]) {
 		if (!existsSync(dir)) continue;
 		for (const name of readdirSync(dir).sort()) {
 			const filePath = join(dir, name, "SKILL.md");
@@ -395,7 +414,7 @@ export function createHost(input: HookInput, env: Env) {
 			const rail = findRail(env.project, word, true, roots);
 			const value = parseRailInput(rail, tail);
 			const problems = missing(rail);
-			if (problems.length) return show(`rails: rail ${rail.name} cannot run here: ${problems.join("; ")}. Install the skills in .claude/skills/<name>/SKILL.md or ~/.claude/skills/<name>/SKILL.md.`);
+			if (problems.length) return show(`rails: rail ${rail.name} cannot run here: ${problems.join("; ")}. Install the skills in .claude/skills/<name>/SKILL.md or ~/.claude/skills/<name>/SKILL.md, or install a plugin that brings them.`);
 			const journey = begin(rail, value);
 			const next = await advance(false);
 			const started = `The owner started rail ${rail.name} (journey ${journey}).`;
