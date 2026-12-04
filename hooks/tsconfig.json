@@ -1,0 +1,6 @@
+{
+  "//": "The hooks module's types. Claude Code lays ../.claude-plugin/types when it loads the plugin from this folder (claude --plugin-dir .).",
+  "extends": "../.claude-plugin/types/tsconfig.json",
+  "compilerOptions": { "allowImportingTsExtensions": true },
+  "include": [".", "../src/claude/view.ts"]
+}

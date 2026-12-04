@@ -6,3 +6,5 @@ package-lock.json
 npm-shrinkwrap.json
 bun.lock
 bun.lockb
+# Laid by Claude Code when it loads the plugin from this folder (claude --plugin-dir .): the hooks module API types.
+.claude-plugin/types/

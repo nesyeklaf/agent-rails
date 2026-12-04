@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { type Env, type HookEvent, type HookInput, type HookOutput, handle } from "../src/claude/host.ts";
+import { type Env, type HookEvent, type HookInput, type HookOutput, handle, view } from "../src/claude/host.ts";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 process.env.RAILS_SANDBOX = "off";
@@ -132,6 +132,41 @@ test("a drive station takes its value from the text, nudges once, then fails", a
 	assert.match(reasonOf(failed), /failed: station give ended without a valid rail_submit \(last text: still seven\)/);
 });
 
+test("view says where the journey stands for the rails-ui module, and writes nothing", async () => {
+	const { env, hook, tool, project } = setup();
+	const look = () => view({ session_id: "s1", cwd: project }, env);
+	const book = join(env.dataDir, "journeys", "s1.jsonl");
+	assert.deepEqual(await look(), { kind: "none" });
+
+	await tool(BOARD, { rail: "proto", input: { topic: "tea" } });
+	const before = readFileSync(book, "utf8");
+	const { journey, ...first } = (await look()) as { journey: string };
+	assert.match(journey, /^j-\w+$/);
+	assert.deepEqual(first, { kind: "drive", rail: "proto", station: "plan", seq: 0, steps: [], shown: false });
+	assert.equal(readFileSync(book, "utf8"), before, "reading the view leaves the logbook as it was");
+
+	await hook("stop");
+	assert.equal((await look() as { shown?: boolean }).shown, true, "the brief went to the agent");
+	await tool(SUBMIT, { value: { steps: ["boil"] } });
+	await hook("stop");
+	await tool(SUBMIT, { value: { path: "NOTES.md" } });
+	assert.equal((await look()).kind, "run", "the command waits for the stop");
+	await hook("stop");
+	const asking = await look();
+	assert.deepEqual(asking.kind === "ask" && { station: asking.station, steps: asking.steps.map((s) => s.station), shown: asking.shown, question: asking.question }, {
+		station: "approve",
+		steps: ["plan", "write", "verify", "review"],
+		shown: true,
+		question: { text: "Review: three lines", choices: [{ label: "ship" }, { label: "redo" }], comment: true },
+	});
+
+	await hook("prompt", { prompt: "redo" });
+	await hook("stop");
+	await hook("stop", { last_assistant_message: "Done." });
+	const ended = await look();
+	assert.deepEqual(ended.kind === "ended" && { outcome: ended.outcome, last: ended.steps.at(-1)?.station }, { outcome: "done", last: "wrap" });
+});
+
 test("boarding and submitting are refused where pi refuses them", async () => {
 	const { tool, hook } = setup();
 	assert.match(reasonOf(await tool(SUBMIT, { value: 1 })), /No rail station expects a value now/);
@@ -143,7 +178,7 @@ test("boarding and submitting are refused where pi refuses them", async () => {
 	assert.match(reasonOf(await tool(BOARD, { rail: "one" })), /A journey is running/);
 });
 
-test("the hook process answers on stdout, stays silent in a subagent, and turns errors into a message", () => {
+test("the hook process answers on stdout (view too), stays silent in a subagent, and turns errors into a message", () => {
 	const { base, project } = setup();
 	const run = (event: string, input: object, env: Record<string, string> = {}) =>
 		spawnSync(process.execPath, ["--experimental-strip-types", "--no-warnings", join(ROOT, "src/claude/hook.ts"), event], {
@@ -155,8 +190,12 @@ test("the hook process answers on stdout, stays silent in a subagent, and turns 
 	assert.equal(JSON.parse(board.stdout).hookSpecificOutput.permissionDecision, "allow");
 	assert.equal(run("stop", { session_id: "p1" }, { RAILS_CLAUDE_CHILD: "1" }).stdout, "", "a subagent's hooks do nothing");
 	assert.match(JSON.parse(run("stop", { session_id: "p1" }).stdout).reason, /Give n = 7/);
+	assert.deepEqual(JSON.parse(run("view", { session_id: "p1" }).stdout).station, "give", "view prints the journey's place as JSON");
 	writeFileSync(join(project, ".claude", "rails", "one", "rail.js"), "broken(");
 	assert.match(JSON.parse(run("stop", { session_id: "p1" }).stdout).systemMessage, /^rails: /);
+	const broken = run("view", { session_id: "p1" });
+	assert.equal(broken.status, 1, "a view that fails exits non-zero, for the module to show");
+	assert.match(broken.stderr, /^rails: /);
 });
 
 test("the session start tells the agent the rails it may start", async () => {
