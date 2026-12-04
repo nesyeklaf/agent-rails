@@ -43,29 +43,34 @@ export function layout(view: AskView, state: AskState, width: number, height: nu
 	const rule = paint("accent", "─".repeat(w));
 	const head = ` ${paint("accent", "◆")} ${paint("accent", view.rail)} ${paint("dim", "·")} ${view.title}`;
 	const n = view.choices.length;
-	const hint =
+	const hintFor = (cut: boolean) =>
 		state.mode === "comment"
 			? "Enter sends · Esc back"
 			: state.mode === "details"
 				? "↑↓ scroll · d or Esc back"
-				: `↑↓ · Enter · 1-${n} pick${view.comment ? " · n note" : ""} · Esc later`;
-	const body = view.text ? view.text.split("\n").flatMap((line) => (line.trim() ? wrapTextWithAnsi(line, w - 2).map((l) => ` ${l}`) : [""])) : [];
+				: `↑↓ · Enter · 1-${n} pick${view.comment ? " · n note" : ""}${cut ? " · d all" : ""} · Esc later`;
+	const wrapBody = (text: string) => text.split("\n").flatMap((line) => (line.trim() ? wrapTextWithAnsi(line, w - 2).map((l) => ` ${l}`) : [""]));
+	const body = view.text ? wrapBody(view.text) : [];
 
 	if (state.mode === "details") {
+		// Everything the pick screen may have cut: the whole text and every choice with its whole description.
+		const all = [...body, ...(body.length ? [""] : []), ...view.choices.flatMap((c, i) => wrapBody(`${i + 1}. ${c.label}${c.description ? ` — ${c.description}` : ""}`))];
+		const hint = hintFor(false);
 		const room = Math.max(3, height - 5);
-		const top = Math.min(state.scroll, Math.max(0, body.length - room));
-		const shown = body.slice(top, top + room);
-		const where = body.length > room ? paint("dim", ` lines ${top + 1}-${top + shown.length} of ${body.length}`) : "";
+		const top = Math.min(state.scroll, Math.max(0, all.length - room));
+		const shown = all.slice(top, top + room);
+		const where = all.length > room ? paint("dim", ` lines ${top + 1}-${top + shown.length} of ${all.length}`) : "";
 		return fit([rule, head + where, ...shown, paint("dim", ` ${hint}`), rule]);
 	}
 
 	const chrome = 2 + 1 + 1 + 1 + 1; // rules, head, blank, blank before hint, hint
 	const noteRows = state.mode === "comment" ? 2 + state.comment.length : 0;
 	// Every choice stays on screen: when descriptions take the room, each keeps two lines, then one.
-	let options: string[] = [];
-	for (const most of [Number.POSITIVE_INFINITY, 2, 1]) {
-		options = optionRows(view, state, w, paint, most);
+	const whole = optionRows(view, state, w, paint, Number.POSITIVE_INFINITY);
+	let options = whole;
+	for (const most of [2, 1]) {
 		if (chrome + 2 + options.length + noteRows <= height) break;
+		options = optionRows(view, state, w, paint, most);
 	}
 	const note: string[] = [];
 	if (state.mode === "comment") {
@@ -78,6 +83,7 @@ export function layout(view: AskView, state: AskState, width: number, height: nu
 		const hidden = body.length - (room - 1);
 		text = [...body.slice(0, room - 1), paint("dim", ` … ${hidden} more lines · d shows all`)];
 	}
+	const hint = hintFor(options.length < whole.length || text.length < body.length);
 	return fit([rule, head, ...(text.length ? [...text, ""] : []), ...options, ...note, "", paint("dim", ` ${hint}`), rule]);
 }
 
@@ -178,7 +184,7 @@ export function askDialog(ui: CustomUi, view: AskView, signal?: AbortSignal, onA
 					else if (matchesKey(data, Key.down)) state.index = (state.index + 1) % n;
 					else if (matchesKey(data, Key.enter)) return choose(state.index);
 					else if (/^[1-9]$/.test(data) && Number(data) <= n) return choose(Number(data) - 1);
-					else if (data === "d" && view.text) {
+					else if (data === "d") {
 						state.mode = "details";
 						state.scroll = 0;
 					} else if (data === "n" && view.comment) state.mode = "comment";

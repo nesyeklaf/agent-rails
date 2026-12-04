@@ -72,7 +72,7 @@ Scope: $scope
 $note
 
 - Two to four options. At least one reuses what exists or removes something instead of adding.
-- Each has a summary, pros, at least one real downside under `cons`, and a cost in days.
+- Each has a summary, pros, at least one real downside under `cons`, and a cost in days. The owner picks from the summaries on a phone: one sentence of at most 15 words that says what changes.
 - `recommended`: the name of the option you would build, exactly as written.
 - `unknowns`: what you couldn't settle. `blocks: true` when the choice or the design depends on it. `settle`: `prototype` when running code can answer it, `person` when one specific person knows (name them in `who`), `open` otherwise.
 

@@ -202,7 +202,8 @@ export default rail({
       const committed = await j.run("commit", [`rfc ${number}: ${frame.decision}`, "--", ...(questions ? [path, questions] : [path])]);
       commit = /^\[[^\]]*?([0-9a-f]{7,})\]/m.exec(committed.stdout)?.[1] ?? "";
     }
-    return { path, size, score: sized.score, lenses, rounds, unresolved, rejected, published: decision === "publish", commit };
+    // The receipt reads the plain fields in this order: what a person checks first comes first.
+    return { path, published: decision === "publish", commit, size, score: sized.score, rounds, lenses, unresolved, rejected };
   },
 });
 

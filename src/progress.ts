@@ -10,12 +10,13 @@ type End = { mark: string; ok: boolean; head: string; detail: string };
 export type AgentEvent = { type?: string; toolName?: string; args?: unknown; isError?: boolean; result?: unknown; assistantMessageEvent?: { type?: string } };
 
 const SPIN = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
-/** Who works, where the station name does not already say it. */
-const WHO: Record<string, string> = { run: "command", ask: "you" };
+/** Who works: the head line says it once; ask and command rows say it again because their names often don't. */
+const WHO: Record<string, string> = { drive: "agent", spawn: "subagent", run: "command", ask: "you" };
+const SHOWN_KINDS = new Set(Object.keys(WHO));
 /** Rows for running stations; the rest fold into one line that still names them. */
 const SHOWN = 3;
 /** After this long without any event from a station, the widget says so: working and hanging look alike otherwise. */
-const QUIET_MS = 60_000;
+const QUIET_MS = 30_000;
 
 export function clock(ms: number): string {
 	const s = Math.max(0, Math.floor(ms / 1000));
@@ -92,7 +93,7 @@ export function follow(progress: Progress, seq: number, event: AgentEvent, now =
 	if (event.type === "tool_execution_start" && event.toolName) progress.doing(seq, describeTool(event.toolName, event.args), now, true);
 	else if (event.type === "tool_execution_end" && event.isError && event.toolName) {
 		const reason = why(event.result);
-		progress.problem(seq, `${event.toolName} failed${reason ? `: ${reason}` : ""}`, now);
+		progress.problem(seq, `${event.toolName} failed, the agent carries on${reason ? `: ${reason}` : ""}`, now);
 	} else if (event.type === "turn_start") progress.doing(seq, "thinking", now);
 	else if (event.type === "message_update" && event.assistantMessageEvent?.type === "text_delta") progress.doing(seq, "writing", now);
 	else progress.heard(seq, now);
@@ -123,6 +124,8 @@ export class Progress {
 		this.since = since;
 	}
 	start(info: { seq: number; station: string; kind: string }, now = Date.now()): void {
+		// Bookkeeping calls such as j.today() are steps of the journal, not work the owner waits for.
+		if (!SHOWN_KINDS.has(info.kind)) return;
 		if (!this.running.size) {
 			this.group.clear();
 			this.groupDone = 0;
@@ -182,24 +185,32 @@ export class Progress {
 		const fit = (lines: string[]) => lines.map((line) => truncateToWidth(line, width));
 		if (this.end) {
 			const { mark, ok, head, detail } = this.end;
-			const wrapped = detail ? wrapTextWithAnsi(detail, Math.max(10, width - 3)).slice(0, 2) : [];
+			const wrapped = detail ? wrapTextWithAnsi(detail, Math.max(10, width - 3)).slice(0, 3) : [];
 			return fit([` ${paint(ok ? "success" : "warning", mark)} ${paint("accent", this.rail)} ${head}`, ...wrapped.map((l) => `   ${paint("muted", l)}`)]);
 		}
 		const spin = SPIN[Math.floor(now / 250) % SPIN.length];
 		const runs = [...this.running.values()];
 		const waiting = runs.length > 0 && runs.every((r) => r.kind === "ask");
 		const together = [...this.group.values()];
+		const current = runs.at(-1);
 		const phase =
-			together.length > 1 ? `${groupName(together)} ×${together.length} · ${this.groupDone} done` : (runs.at(-1)?.station ?? `${this.finished} steps done`);
-		const round = Math.max(0, ...together.map((s) => this.visits.get(s) ?? 0));
-		const where = `${phase}${round > 1 ? ` · round ${round}` : ""}`;
+			together.length > 1
+				? `${groupName(together)} ×${together.length} ${paint("dim", "subagents")} · ${this.groupDone} done`
+				: current
+					? `${current.station} ${paint("dim", current.kind === "ask" ? "your answer" : WHO[current.kind])}`
+					: "next step";
+		// A command that runs again is another attempt (a check after a fix); an agent's station again is another round.
+		const visits = Math.max(0, ...together.map((s) => this.visits.get(s) ?? 0));
+		const repeat = visits > 1 ? ` · ${current?.kind === "run" && together.length === 1 ? "attempt" : "round"} ${visits}` : "";
+		const where = `${phase}${repeat}`;
 		const head = ` ${paint("accent", waiting ? "?" : spin)} ${paint("accent", this.rail)} › ${where} ${paint("dim", `· ${clock(now - this.since)}`)}`;
 		// "lens-cost 1:51 · 4 calls · reading x.md 0:03": the calls count up while it moves; a silent minute turns the end yellow.
 		const row = (r: Running) => {
-			const who = paint("dim", `${WHO[r.kind] ? `${WHO[r.kind]} ` : ""}${clock(now - r.since)}${r.calls ? ` · ${r.calls} ${r.calls === 1 ? "call" : "calls"}` : ""}`);
+			const named = r.kind === "ask" || r.kind === "run";
+			const who = paint("dim", `${named ? `${WHO[r.kind]} ` : ""}${clock(now - r.since)}${r.calls ? ` · ${r.calls} ${r.calls === 1 ? "call" : "calls"}` : ""}`);
 			if (r.kind === "ask") return `   ${paint("dim", "↳")} ${r.station} ${who} ${paint("muted", r.doing)}`;
 			const quiet = now - r.heard >= QUIET_MS;
-			const doing = quiet ? `${paint("muted", r.doing)} · ${paint("warning", `no output ${clock(now - r.heard)}`)}` : paint("muted", `${r.doing} ${clock(now - r.doingSince)}`);
+			const doing = quiet ? `${paint("muted", r.doing)} · ${paint("warning", `no events ${clock(now - r.heard)}`)}` : paint("muted", `${r.doing} ${clock(now - r.doingSince)}`);
 			return `   ${paint("dim", "↳")} ${r.station} ${who} · ${doing}`;
 		};
 		const folded = runs.slice(SHOWN - 1);

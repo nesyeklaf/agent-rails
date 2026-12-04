@@ -59,7 +59,7 @@ test("progress shows the rail, where it is and who runs; a parallel group reads 
 	p.doing(10, describeTool("read", { path: "docs/design/x.md" }), 60_000, true);
 	const lines = p.lines(61, 65_000);
 	assert.equal(lines.length, 5);
-	assert.match(lines[0], /design-doc › lens ×5 · 1 done · 1:05/);
+	assert.match(lines[0], /design-doc › lens ×5 subagents · 1 done · 1:05/);
 	assert.match(lines[1], /lens-0 0:34 · 1 call · reading x\.md 0:05/);
 	assert.match(lines[3], /also running: lens-2, lens-3/);
 	assert.match(lines[4], /✓ lens-4 done in 0:09 · 0:25 ago/);
@@ -75,8 +75,13 @@ test("the second visit of a station is its round 2", () => {
 	p.done(2, { ok: false, code: 1 }, 3000);
 	p.start({ seq: 3, station: "revise", kind: "drive" }, 3000);
 	const lines = p.lines(61, 4000);
-	assert.match(lines[0], /› revise · round 2 ·/);
+	assert.match(lines[0], /› revise agent · round 2 ·/);
 	assert.match(lines.at(-1) ?? "", /✗ check failed \(exit 1\)/);
+	p.done(3, {}, 5000);
+	p.start({ seq: 4, station: "check", kind: "run" }, 5000);
+	assert.match(p.lines(61, 6000)[0], /› check command · attempt 2 ·/);
+	p.start({ seq: 5, station: "today", kind: "today" }, 6000);
+	assert.doesNotMatch(p.lines(61, 6000).join("\n"), /today/, "bookkeeping steps stay out of sight");
 });
 
 test("a running station reads as moving or quiet: calls count up, and a minute without any event says so", () => {
@@ -85,17 +90,18 @@ test("a running station reads as moving or quiet: calls count up, and a minute w
 	follow(p, 1, { type: "tool_execution_start", toolName: "read", args: { path: "docs/rfcs/0001.md" } }, 10_000);
 	follow(p, 1, { type: "turn_start" }, 12_000);
 	follow(p, 1, { type: "message_update", assistantMessageEvent: { type: "thinking_delta" } }, 50_000);
-	assert.match(p.lines(61, 100_000)[1], /lens-cost 1:40 · 1 call · thinking 1:28/, "thinking that streams is not quiet");
-	assert.match(p.lines(61, 111_000)[1], /1 call · thinking · no output 1:01$/);
+	assert.match(p.lines(61, 70_000)[1], /lens-cost 1:10 · 1 call · thinking 0:58/, "thinking that streams is not quiet");
+	assert.doesNotMatch(p.lines(61, 79_000)[1], /no events/);
+	assert.match(p.lines(61, 81_000)[1], /1 call · thinking · no events 0:31$/);
 	follow(p, 1, { type: "tool_execution_end", toolName: "notebook", isError: true, result: { content: [{ type: "text", text: "Station scope does not allow notebook.\nmore" }] } }, 112_000);
-	assert.match(p.lines(80, 113_000).at(-1) ?? "", /✗ notebook failed: Station scope does not allow notebook\./);
+	assert.match(p.lines(80, 113_000).at(-1) ?? "", /✗ notebook failed, the agent carries on: Station scope does not/);
 });
 
 test("progress marks a journey that waits for the owner, and shows the answer the moment it is given", () => {
 	const p = new Progress("rfc", 0);
 	p.start({ seq: 1, station: "confirm-size", kind: "ask" }, 0);
 	const [head, row] = p.lines(61, 3000);
-	assert.match(head, /^ \? rfc › confirm-size/);
+	assert.match(head, /^ \? rfc › confirm-size your answer/);
 	assert.match(row, /confirm-size you 0:03 waiting for your answer/);
 	assert.equal(p.driving(), undefined);
 	p.done(1, { choice: "ok", comment: "" }, 4000);
@@ -142,6 +148,17 @@ test("descriptions keep two lines each before they shrink to one", () => {
 	const lines = layout(v, pick, 61, 22);
 	assert.ok(lines.length <= 22, `${lines.length} rows`);
 	assert.equal(lines.filter((l) => l.includes("word")).length, 6);
+});
+
+test("when the dialog cuts a description, the hint offers d, and d shows every choice in full", () => {
+	const long = "word ".repeat(60).trim() + " END";
+	const v: AskView = { rail: "r", title: "t", text: "Which?", choices: ["a", "b", "c"].map((label) => ({ label, description: long })), comment: false };
+	const cut = layout(v, pick, 61, 22);
+	assert.ok(cut.some((l) => l.includes("d all")));
+	assert.ok(!cut.some((l) => l.includes("END")));
+	const details = layout(v, { ...pick, mode: "details" }, 61, 80);
+	assert.equal(details.filter((l) => l.includes("END")).length, 3);
+	assert.ok(!layout({ ...v, choices: choicesOf(["ok", "stop"]) }, pick, 61, 22).some((l) => l.includes("d all")), "nothing cut, no hint");
 });
 
 test("RPC list entries are unique, so the pick maps back to the right choice", () => {

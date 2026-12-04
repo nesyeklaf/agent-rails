@@ -232,7 +232,8 @@ export default rail({
       await j.run("stage", [path]);
       commit = commitOf(await j.run("commit", ["design: " + frame.title, "--", path]));
     }
-    return { path, plan: summaryOf(plan, weight), words: stats, lenses, rounds, unresolved, rejected, grown, published: decision === "publish", commit };
+    // The receipt reads the plain fields in this order: what a person checks first comes first.
+    return { path, published: decision === "publish", commit, rounds, words: stats, plan: summaryOf(plan, weight), lenses, unresolved, rejected, grown };
   },
 });
 
