@@ -231,3 +231,181 @@ test('a folded run of calls draws a card for each rail call, under the line for 
   expect(await textOf(group([read]))).toBe('engine')
   expect(await textOf(group([submit], { isActive: true }))).toBe('engine')
 })
+
+/** Answers `hook.ts answer` from `replies` by its first word (and keeps what was asked), every view with none. */
+function answers(on: On, replies: Record<string, unknown>, views: { now: View } = { now: { kind: 'none' } }) {
+  const asked: string[] = []
+  on('process.hookEnv', () => ({ value: { CLAUDE_PLUGIN_ROOT: '/plugin', CLAUDE_CODE_SESSION_ID: 's1', HOME: '/home/me' } }))
+  on('process.run', (_, e) => {
+    const args = e.argv.at(-1) === 'answer' ? String(JSON.parse(String(e.init?.stdin)).args) : undefined
+    if (args !== undefined) asked.push(args)
+    const reply = args === undefined ? views.now : replies[args.split(' ')[0] ?? '']
+    return { value: { exitCode: 0, stdout: JSON.stringify(reply), stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
+  })
+  on('clock.now', () => ({ value: T0 }))
+  on('ui.log', () => ({ value: undefined }))
+  on('ui.toast', () => ({ value: undefined }))
+  on('session.start', (_, e) => ({ cwd: e.cwd }))
+  on('command.run', () => ({ text: 'engine' }))
+  on('classic.Stop', () => ({}))
+  return asked
+}
+
+/** The owner types `/<command> <args>` at the prompt. */
+function typed($: Parameters<TestBody>[0], args: string, command = 'rails:rail') {
+  return $.command.run({ command, args, origin: { kind: 'composer' }, presentation: { isFullscreen: false, columns: 120 } })
+}
+
+const LIST = {
+  kind: 'list',
+  home: '/home/me',
+  rails: [
+    { name: 'be-ambitious', scope: 'user', dir: '/home/me/.claude/rails/be-ambitious', description: 'Turn a task into a deeper one.', loads: true, mayStart: true, problems: [] },
+    { name: 'rfc', scope: 'project', dir: '/p/.claude/rails/rfc', description: 'Write an RFC.', loads: true, mayStart: false, problems: ['station frame: skill grill is not installed', 'station draft: skill grill is not installed', 'station draft: skill unslop is not installed'] },
+  ],
+}
+
+const CHECK = {
+  kind: 'check',
+  rail: {
+    name: 'rfc', hash: 'a1b2c3', dir: '/p/.claude/rails/rfc', description: 'Write an RFC.', mayStart: false,
+    input: [{ name: 'decision', required: true }, { name: 'context', required: false }],
+    stations: [
+      { id: 'frame', kind: 'drive', tools: ['Read', 'Grep'], skills: [{ name: 'grill', installed: false }], output: true },
+      { id: 'pick', kind: 'ask', title: 'Which option?' },
+      { id: 'test', kind: 'run', argv: ['npm', 'test'], net: false },
+    ],
+  },
+}
+
+const LOG = {
+  kind: 'log',
+  journeys: ['j-1'],
+  log: {
+    journey: 'j-1', rail: 'move-37', hash: 'h', input: { task: 'rename photos' }, at: '2026-12-04T10:00:00.000Z', isOpen: true,
+    steps: [
+      { seq: 1, kind: 'drive', station: 'search', at: '2026-12-04T10:01:30.000Z', value: { candidates: [1, 2, 3] }, nudged: false },
+      { seq: 2, kind: 'run', station: 'test', at: '2026-12-04T10:02:00.000Z', value: { ok: false, stdout: 'boom' }, nudged: false },
+    ],
+  },
+}
+
+const PANE = {
+  plugin: 'rails', component: 'Pane', requestId: 'rails-log', surface: 'terminal',
+  props: { title: 'Logbook', isFocused: false, bodyColumns: 80, placement: 'dock', scroll: { offset: 0, bodyRows: 30 }, view: {} },
+} as const
+
+test('list and check are answered without the model: badges, missing skills on one line, the stations as a tree', async ($, on) => {
+  answers(on, { list: LIST, check: CHECK })
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+
+  const list = await typed($, 'list', 'rails:rail')
+  expect(list.isTextDisplayOnly).toBe(true)
+  expect(list.text).toBe(
+    [
+      'be-ambitious  user · agent may start',
+      '  Turn a task into a deeper one.',
+      '  ~/.claude/rails/be-ambitious',
+      '',
+      'rfc           project · cannot run',
+      '  Write an RFC.',
+      '  ✗ skills missing: grill, unslop',
+      '  /p/.claude/rails/rfc',
+    ].join('\n'),
+  )
+
+  const check = await typed($, 'check rfc', 'rails:rail')
+  expect(check.text).toBe(
+    [
+      'rfc (a1b2c3)',
+      'Write an RFC.',
+      'input: decision*, context',
+      '├─ frame  drive · tools: Read, Grep · skills: grill ✗ missing · → value',
+      '├─ pick   ask · Which option?',
+      '└─ test   run · npm test',
+    ].join('\n'),
+  )
+})
+
+test('starting, resuming and a session without a person go to the command as before', async ($, on) => {
+  const asked = answers(on, { list: LIST })
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  expect((await typed($, 'move-37 rename photos', 'rails:rail')).text).toBe('engine')
+  expect((await typed($, 'resume', 'rails:rail')).text).toBe('engine')
+  expect((await typed($, 'list', 'review')).text).toBe('engine')
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: false })
+  expect((await typed($, 'list', 'rails:rail')).text).toBe('engine')
+  expect(asked).toEqual([])
+})
+
+test('log opens the logbook in a pane: a step unfolds to its value, abort closes the journey', async ($, on) => {
+  const asked = answers(on, { log: LOG, abort: { kind: 'said', text: 'Journey j-1 of rail move-37 closed.' } })
+  const opened: string[] = []
+  on('ui.open', (_, e) => {
+    opened.push(e.title ?? '')
+    return { value: { isPlaced: true } }
+  })
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+
+  const log = await typed($, 'log', 'rails:rail')
+  expect(log.text).toBe('Logbook of move-37 (j-1) opened beside the chat.')
+  expect(opened).toEqual(['Logbook · move-37'])
+
+  const ui = await $.ui.mount(PANE as never)
+  const texts = async () => [...(await ui.findAll({ type: 'Button' })), ...(await ui.findAll({ type: 'Text' }))].map(t => t.text).join('\n')
+  expect(await texts()).toContain('move-37 j-1 · open')
+  expect(await texts()).toContain('task: rename photos')
+  expect(await texts()).toContain('▸ #2 test ✗')
+  expect(await texts()).not.toContain('candidates')
+
+  await ui.press({ key: 'step:1' })
+  expect(await texts()).toContain('▾ #1 search')
+  expect(await texts()).toContain('candidates: 3 items · 1')
+
+  LOG.log.isOpen = false
+  ;(LOG.log as { end?: unknown }).end = { outcome: 'aborted', at: '2026-12-04T10:03:00.000Z' }
+  await ui.press({ key: 'abort' })
+  expect(asked).toEqual(['log', 'abort', 'log j-1'])
+  expect(await texts()).toContain('move-37 j-1 · aborted')
+  await ui.unmount()
+
+  // Typed again without a name, log shows the session's latest journey, not the one the pane showed.
+  await typed($, 'log')
+  expect(asked.at(-1)).toBe('log')
+})
+
+test('where no pane can be placed, log answers with the logbook as text', async ($, on) => {
+  answers(on, { log: { ...LOG, log: { ...LOG.log, isOpen: true, end: undefined } } })
+  on('ui.open', () => ({ value: { isPlaced: false, reason: 'narrow' } }))
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  const log = await typed($, 'log', 'rails:rail')
+  expect(log.text).toBe(
+    [
+      'move-37 · j-1 · open: /rails:rail resume or abort',
+      '  task: rename photos',
+      '#1 search  drive · +1:30',
+      '    candidates: 3 items · 1',
+      '#2 test ✗  run · +2:00',
+      '    ok: false',
+      '    stdout: boom',
+    ].join('\n'),
+  )
+})
+
+test('the open pane follows the journey: a step done or a new journey reads the logbook again', async ($, on) => {
+  const search: Running = { ...ASK, journey: 'j-1', kind: 'drive', station: 'search', seq: 1, shown: true }
+  const views: { now: View } = { now: search }
+  const asked = answers(on, { log: LOG }, views)
+  on('ui.open', () => ({ value: { isPlaced: true } }))
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  await typed($, 'log')
+  await $.classic.Stop({ stop_hook_active: false })
+  expect(asked).toEqual(['log'])
+
+  const test: Running = { ...search, kind: 'run', station: 'test', seq: 2, steps: [...ASK.steps, { seq: 1, kind: 'drive', station: 'search' }] }
+  views.now = test
+  await $.classic.Stop({ stop_hook_active: false })
+  views.now = { ...test, journey: 'j-2' }
+  await $.classic.Stop({ stop_hook_active: false })
+  expect(asked).toEqual(['log', 'log j-1', 'log j-2'])
+})

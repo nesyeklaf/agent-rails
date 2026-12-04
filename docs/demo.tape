@@ -36,5 +36,5 @@ Down Sleep 500ms Down Sleep 500ms Enter
 Sleep 14s
 
 Type "/rails:rail log" Sleep 500ms Enter
-Wait+Screen@60s /#1 ask/
+Wait+Screen@60s /opened beside the chat/
 Sleep 12s

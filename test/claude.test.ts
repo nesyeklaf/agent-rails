@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { type Env, type HookEvent, type HookInput, type HookOutput, handle, view } from "../src/claude/host.ts";
+import { answer, type Env, type HookEvent, type HookInput, type HookOutput, handle, view } from "../src/claude/host.ts";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 process.env.RAILS_SANDBOX = "off";
@@ -239,6 +239,46 @@ test("with the rails-ui module attached, a question of more than four choices st
 	await tool(BOARD, { rail: "five", input: {} });
 	const said = await hook("stop");
 	assert.match(said && "systemMessage" in said ? String(said.systemMessage) : "", /5\. e[^]*Answer with your next message/);
+});
+
+test("list, check, log and abort come as data for the rails-ui module", async () => {
+	const { env, project, tool } = setup();
+	const rail = join(project, ".claude", "rails", "skilled");
+	mkdirSync(rail, { recursive: true });
+	writeFileSync(join(rail, "rail.js"), `export default rail({ description: "Two skills.", modelInvocation: true, input: { topic: "text" }, stations: { brew: drive("brew", { skills: ["tea", "milk"] }), pour: drive("pour", { skills: ["tea"] }) }, async run(j) { return await j.drive("brew"); } });\n`);
+	writeFileSync(join(rail, "briefs.md"), "## brew\n\nBrew.\n\n## pour\n\nPour.\n");
+	const said = (args: string) => answer({ session_id: "s1", cwd: project, args }, env);
+
+	const list = said("list");
+	assert.equal(list.kind, "list");
+	const rails = list.kind === "list" ? list.rails : [];
+	assert.deepEqual(
+		rails.map((r) => [r.name, r.mayStart, r.problems.length]),
+		[["closed", false, 0], ["one", true, 0], ["proto", true, 0], ["skilled", false, 3]],
+		"a rail that cannot run is not the agent's to start",
+	);
+
+	const check = said("check skilled");
+	assert.ok(check.kind === "check");
+	assert.deepEqual(check.rail.input, [{ name: "topic", required: true }]);
+	assert.deepEqual(check.rail.stations[0], { id: "brew", kind: "drive", tools: [], skills: [{ name: "tea", installed: false }, { name: "milk", installed: false }], output: false });
+	const nope = said("check nope");
+	assert.match(nope.kind === "said" ? nope.text : "", /^rails: no rail nope in /);
+
+	assert.deepEqual(said("log"), { kind: "said", text: "No journeys in this session." });
+	await tool(BOARD, { rail: "one", input: {} });
+	const log = said("log");
+	assert.ok(log.kind === "log");
+	assert.equal(log.log.rail, "one");
+	assert.equal(log.log.isOpen, true);
+	assert.deepEqual(log.journeys, [log.log.journey]);
+
+	assert.match(JSON.stringify(said("abort")), /Journey j-\w+ of rail one closed/);
+	const aborted = said("log");
+	assert.ok(aborted.kind === "log");
+	assert.equal(aborted.log.end?.outcome, "aborted");
+	assert.equal(aborted.log.isOpen, false);
+	assert.deepEqual(said("abort"), { kind: "said", text: "Nothing to abort." });
 });
 
 test("boarding and submitting are refused where pi refuses them", async () => {

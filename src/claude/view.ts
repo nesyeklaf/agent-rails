@@ -27,3 +27,31 @@ export type View =
 			question?: { text: string; choices: { label: string; description?: string }[]; comment: boolean };
 	  }
 	| { kind: "ended"; rail: string; journey: string; steps: ViewStep[]; outcome: "done" | "failed" | "aborted"; error?: string };
+
+/** A rail as `/rails:rail list` shows it. `mayStart`: the agent may board it (modelInvocation, and it can run). */
+export type ListedRail = { name: string; scope: string; dir: string; description: string; loads: boolean; mayStart: boolean; problems: string[] };
+/** A station as `/rails:rail check` shows it; a skill says whether it is installed. */
+export type CheckedStation =
+	| { id: string; kind: "drive" | "spawn"; tools: string[]; skills: { name: string; installed: boolean }[]; output: boolean }
+	| { id: string; kind: "run"; argv: string[]; net: boolean }
+	| { id: string; kind: "ask"; title: string };
+export type CheckedRail = { name: string; hash: string; dir: string; description: string; mayStart: boolean; input: { name: string; required: boolean }[]; stations: CheckedStation[] };
+/** One step of a journey in its logbook, with the value it recorded. */
+export type LogStep = { seq: number; kind: string; station: string; at: string; value: unknown; nudged: boolean };
+export type JourneyLog = {
+	journey: string;
+	rail: string;
+	hash: string;
+	input: unknown;
+	at: string;
+	steps: LogStep[];
+	end?: { outcome: "done" | "failed" | "aborted"; error?: string; at: string };
+	/** The journey has not ended: it can be resumed or aborted. */
+	isOpen: boolean;
+};
+/** What `hook.ts answer` prints for `/rails:rail list|check|log|abort`: the data the rails-ui module draws, or what to say. */
+export type Answer =
+	| { kind: "list"; rails: ListedRail[]; home: string }
+	| { kind: "check"; rail: CheckedRail }
+	| { kind: "log"; log: JourneyLog; journeys: string[] }
+	| { kind: "said"; text: string };
