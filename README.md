@@ -101,7 +101,7 @@ Using rails never breaks the prompt cache. Everything agent-rails adds to the pr
 
 After that, nothing changes: starting, running, pausing or resuming a journey keeps the system prompt, the tool list, the model and the thinking level exactly as pi started with them, and every request only appends to the one before. Station tool limits are enforced by blocking calls, never by switching tools. Adding or editing rails mid-session changes nothing either: the list of open rails and the `/rail:<name>` commands are read at session start, and change only with `/reload` or a new session.
 
-`npm run e2e` checks this: it shows that installing adds only the items above, then runs a full journey and checks that every request has the system prompt and tools of a freshly started pi, carries no system prompt patch, and appends to the request before it.
+`pnpm run e2e` checks this: it shows that installing adds only the items above, then runs a full journey and checks that every request has the system prompt and tools of a freshly started pi, carries no system prompt patch, and appends to the request before it.
 
 ## How a journey runs
 
@@ -121,9 +121,12 @@ After that, nothing changes: starting, running, pausing or resuming a journey ke
 ## Tests
 
 ```bash
-npm test                                                                  # schema, briefs, loader, replay and resume, the rfc rail against scripted stations
-PI_CLI=node_modules/@earendil-works/pi-coding-agent/dist/cli.js npm run e2e   # cache comparison, then the rfc rail in real pi over RPC with a scripted model and real subagents
+pnpm install
+pnpm test                                                                  # schema, briefs, loader, replay and resume, the rfc rail against scripted stations
+PI_CLI=node_modules/@earendil-works/pi-coding-agent/dist/cli.js pnpm run e2e   # cache comparison, then the rfc rail in real pi over RPC with a scripted model and real subagents
 ```
+
+pnpm is the default and `pnpm-lock.yaml` pins the versions. `npm install` and `bun install` work too (`npm test`, `bun run test`); their lockfiles stay out of git, because Claude Code installs dependencies into every plugin copy whose root has `package-lock.json` or `bun.lock`, and the plugin needs none at runtime.
 
 ## UX checks
 

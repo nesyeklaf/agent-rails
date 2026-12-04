@@ -1,1 +1,8 @@
 node_modules/
+# pnpm is the default (pnpm-lock.yaml); npm and bun work too, but their lockfiles stay out of git:
+# Claude Code runs an install into every plugin copy whose root has package-lock.json,
+# npm-shrinkwrap.json or bun.lock, and the plugin needs no dependencies at runtime.
+package-lock.json
+npm-shrinkwrap.json
+bun.lock
+bun.lockb

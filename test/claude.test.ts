@@ -248,3 +248,10 @@ test("the plugin code imports only node built-ins and its own files, so it runs 
 	walk(join(ROOT, "src/claude/mcp.ts"));
 	assert.ok(seen.size > 5);
 });
+
+test("the repo tracks no lockfile that makes Claude Code install dependencies into the plugin copy", (t) => {
+	// Claude Code runs an install in a plugin copy whose root has one of these; the plugin needs none (see the test above).
+	const git = spawnSync("git", ["ls-files", "package-lock.json", "npm-shrinkwrap.json", "bun.lock", "bun.lockb"], { cwd: ROOT, encoding: "utf8" });
+	if (git.status !== 0) return t.skip("not a git checkout");
+	assert.equal(git.stdout.trim(), "");
+});
