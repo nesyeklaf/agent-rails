@@ -8,6 +8,7 @@
     "name": "Falk Eysen",
     "url": "https://github.com/nesyeklaf"
   },
+  "types": "./hooks/state.d.ts",
   "mcpServers": {
     "rails": {
       "command": "node",

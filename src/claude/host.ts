@@ -10,8 +10,8 @@
 //   asking  not a hook: the rails-ui module is about to open its dialog; the next AskUserQuestion at an ask is let through.
 import { spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { appendFileSync, closeSync, existsSync, mkdirSync, openSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
 import { type DriveStation, describeRail, parseRailInput, preflight, type Rail, type SpawnStation } from "../define.ts";
 import { expandArgv, sandboxed, sandboxMode } from "../exec.ts";
 import type { CallRecord, EndRecord, JournalRecord, StartRecord } from "../journal.ts";
@@ -20,7 +20,7 @@ import { type SkillRef, stationPrompt, SUBMIT } from "../prompt.ts";
 import { findRail, listRails, type RailRoot } from "../registry.ts";
 import { check, coerce, type JsonSchema, parseAnswer } from "../schema.ts";
 import { baseName, inside } from "../session.ts";
-import type { View } from "./view.ts";
+import type { View, ViewActivity } from "./view.ts";
 
 export type HookEvent = "pre" | "stop" | "prompt" | "session";
 
@@ -146,6 +146,8 @@ export function createHost(input: HookInput, env: Env) {
 	const drawn = book.replace(/\.jsonl$/, ".ui");
 	/** Present between the module's `asking` and the AskUserQuestion of its dialog, which the guard lets through once. */
 	const asking = book.replace(/\.jsonl$/, ".asking");
+	/** The running subagent's output, one JSON event per line (claude -p --output-format stream-json), for `view`. */
+	const spawning = book.replace(/\.jsonl$/, ".spawn.jsonl");
 	const roots = claudeRoots(env);
 	let skillCache: Map<string, SkillRef> | undefined;
 	const installed = () => (skillCache ??= env.skills ?? claudeSkills(env));
@@ -247,12 +249,23 @@ export function createHost(input: HookInput, env: Env) {
 				stationPrompt(rail, station, info, vars, { skills, answerBy: "text", cwd: env.project }) +
 				(problem ? `\n\nYour last answer was rejected: ${problem}. Answer again.` : "");
 			// No settings, no MCP servers, no plugins: the child sees only the station's tools, all of them allowed.
-			const args = ["-p", "--output-format", "json", "--no-session-persistence", "--setting-sources", "", "--strict-mcp-config", "--tools", tools, "--allowedTools", tools];
+			const args = ["-p", "--output-format", "stream-json", "--verbose", "--no-session-persistence", "--setting-sources", "", "--strict-mcp-config", "--tools", tools, "--allowedTools", tools];
 			if (model) args.push("--model", model);
 			trace(`spawn ${info.station} start`);
-			const child = spawnSync(env.claude, args, { cwd: env.project, input: prompt, encoding: "utf8", timeout: 1_800_000, maxBuffer: 1 << 26, env: { ...process.env, RAILS_CLAUDE_CHILD: "1" } });
+			// The events go to a file, not a pipe, so that `view` can tell the owner what the subagent is doing meanwhile.
+			mkdirSync(dirname(spawning), { recursive: true });
+			const out = openSync(spawning, "w");
+			const child = (() => {
+				try {
+					return spawnSync(env.claude, args, { cwd: env.project, input: prompt, stdio: ["pipe", out, "pipe"], encoding: "utf8", timeout: 1_800_000, maxBuffer: 1 << 26, env: { ...process.env, RAILS_CLAUDE_CHILD: "1" } });
+				} finally {
+					closeSync(out);
+				}
+			})();
+			const events = readFileSync(spawning, "utf8");
+			rmSync(spawning, { force: true });
 			if (child.error) throw new Error(`subagent of station ${info.station} did not start: ${child.error.message}`);
-			let text = child.stdout ?? "";
+			let text = events.trim().split("\n").at(-1) ?? "";
 			try {
 				const result = JSON.parse(text);
 				if (result.is_error) throw new Error(`subagent of station ${info.station} failed: ${String(result.result).slice(0, 300)}`);
@@ -569,7 +582,9 @@ export function createHost(input: HookInput, env: Env) {
 		const start = all.filter((r): r is StartRecord => r.t === "start").at(-1);
 		if (!start) return { kind: "none" };
 		const mine = all.filter((r) => r.journey === start.journey);
-		const steps = mine.filter((r): r is CallRecord => r.t === "call").map((r) => ({ seq: r.seq, kind: r.kind, station: r.station }));
+		const steps = mine
+			.filter((r): r is CallRecord => r.t === "call")
+			.map((r) => ({ seq: r.seq, kind: r.kind, station: r.station, ...(r.kind === "run" ? { ok: Boolean((r.value as { ok?: boolean } | null)?.ok) } : {}) }));
 		const base = { rail: start.rail, journey: start.journey, steps };
 		const ended = (end: EndRecord): View => ({ kind: "ended", ...base, outcome: end.outcome, ...(end.error ? { error: end.error } : {}) });
 		const end = mine.find((r): r is EndRecord => r.t === "end");
@@ -577,12 +592,35 @@ export function createHost(input: HookInput, env: Env) {
 		const state = await advance(false, false);
 		if (state.kind === "none") return { kind: "none" };
 		if (state.kind === "ended") return ended(state.end);
-		const at = { kind: state.kind, ...base, station: state.station, seq: state.seq };
+		const since = mine.reduce((latest, r) => ("at" in r && r.at > latest ? r.at : latest), start.at);
+		const at = { kind: state.kind, ...base, station: state.station, seq: state.seq, since };
+		if (state.kind === "spawn") {
+			const activity = spawnActivity();
+			return activity ? { ...at, activity } : at;
+		}
 		if (state.kind === "drive") return { ...at, shown: state.shown };
 		if (state.kind !== "ask") return at;
 		// The choices come from the rail's vm context; Array.from makes them plain arrays of this one.
 		const choices = Array.from(state.question.choices, (c) => (typeof c === "string" ? { label: c } : { label: c.label, ...(c.description ? { description: c.description } : {}) }));
 		return { ...at, shown: state.shown, title: state.title, question: { text: state.question.text ?? state.title, choices, comment: Boolean(state.question.comment) } };
+	}
+
+	/** What the running subagent has done, read from its event file; undefined when none runs. */
+	function spawnActivity(): ViewActivity | undefined {
+		if (!existsSync(spawning)) return undefined;
+		let calls = 0;
+		let tool: string | undefined;
+		for (const line of readFileSync(spawning, "utf8").split("\n")) {
+			let event: { type?: string; message?: { content?: { type?: string; name?: string }[] } };
+			try {
+				event = JSON.parse(line);
+			} catch {
+				continue;
+			}
+			if (event.type !== "assistant") continue;
+			for (const part of event.message?.content ?? []) if (part.type === "tool_use") (calls++, (tool = part.name));
+		}
+		return { calls, ...(tool ? { tool } : {}), at: statSync(spawning).mtime.toISOString() };
 	}
 
 	async function ask(): Promise<View> {

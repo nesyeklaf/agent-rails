@@ -4,57 +4,92 @@ import { expect, test, type TestBody } from 'claude-code/testing'
 
 import type { View } from '../src/claude/view.ts'
 
-const ASK: View = {
+type Running = Extract<View, { station: string }>
+
+const ASK: Running = {
   kind: 'ask',
   rail: 'be-ambitious',
   journey: 'j-1',
   station: 'decide',
   seq: 1,
   steps: [{ seq: 0, kind: 'drive', station: 'upgrade' }],
+  since: '2026-12-04T10:00:00.000Z',
   shown: true,
   title: 'Run the deeper prompt?',
   question: { text: 'Run it?', choices: [{ label: 'run' }, { label: 'stop' }], comment: true },
 }
 
-test('the status line names the rail and station after a stop, and clears once the journey ended', async ($, on) => {
-  let view: View = ASK
-  const argvs: string[][] = []
-  const shown: (string | undefined)[] = []
+const T0 = Date.parse('2026-12-04T10:00:00.000Z')
+const ABOVE = { plugin: 'rails', component: 'AbovePrompt', props: { hasSurvey: false, isCollapsed: false, isLoading: false }, surface: 'terminal' } as const
+
+/** Answers `hook.ts view` with whatever `views.now` holds, the clock with `clock.now`, and keeps the toasts. */
+function engine(on: On, views: { now: View | 'broken' }, clock = { now: T0 }) {
+  const seen = { toasts: [] as string[], every: 0 }
   on('process.hookEnv', () => ({ value: { CLAUDE_PLUGIN_ROOT: '/plugin', CLAUDE_CODE_SESSION_ID: 's1' } }))
-  on('process.run', (_, e) => {
-    argvs.push([...e.argv])
-    return { value: { exitCode: 0, stdout: JSON.stringify(view), stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
+  on('process.run', () => {
+    const broken = views.now === 'broken'
+    return { value: { exitCode: broken ? 1 : 0, stdout: broken ? '' : JSON.stringify(views.now), stderr: broken ? 'rails: no rail x' : '', isStdoutTruncated: false, isStderrTruncated: false } }
   })
-  on('ui.status', (_, e) => {
-    shown.push(e.text)
+  on('clock.now', () => ({ value: clock.now }))
+  on('clock.every', () => {
+    seen.every += 1
     return { value: undefined }
   })
-  on('classic.Stop', () => ({}))
-
-  await $.classic.Stop({ stop_hook_active: false })
-  view = { kind: 'ended', rail: 'be-ambitious', journey: 'j-1', steps: ASK.steps, outcome: 'done' }
-  await $.classic.Stop({ stop_hook_active: false })
-
-  expect(argvs[0]?.slice(-2)).toEqual(['/plugin/src/claude/hook.ts', 'view'])
-  expect(shown).toEqual(['be-ambitious › decide · waits for you', undefined])
-})
-
-test('a view that fails clears the status line and lets the stop go on', async ($, on) => {
-  const shown: (string | undefined)[] = []
-  on('process.hookEnv', () => ({ value: { CLAUDE_PLUGIN_ROOT: '/plugin', CLAUDE_CODE_SESSION_ID: 's1' } }))
-  on('process.run', () => ({ value: { exitCode: 1, stdout: '', stderr: 'rails: no rail x', isStdoutTruncated: false, isStderrTruncated: false } }))
+  on('ui.toast', (_, e) => {
+    seen.toasts.push(e.text ?? '')
+    return { value: undefined }
+  })
   on('ui.log', () => ({ value: undefined }))
-  on('ui.status', (_, e) => {
-    shown.push(e.text)
-    return { value: undefined }
-  })
   on('classic.Stop', () => ({}))
+  on('ui.render', ($, e) => {
+    const { Text } = $.ui.resolve(e)
+    return <Text>engine</Text>
+  })
+  return seen
+}
 
-  expect(await $.classic.Stop({ stop_hook_active: false })).toEqual({})
-  expect(shown).toEqual([undefined])
+async function bandText($: Parameters<TestBody>[0]): Promise<string> {
+  const ui = await $.ui.mount(ABOVE as never)
+  const texts = (await ui.findAll({ type: 'Text' })).map(t => t.text)
+  await ui.unmount()
+  return texts.join('\n')
+}
+
+test('the band names the rail, station and time a command has run, with the stations done; a toast says how it went', async ($, on) => {
+  const views: { now: View } = { now: { ...ASK, kind: 'run', station: 'test', seq: 2, steps: [...ASK.steps, { seq: 1, kind: 'drive', station: 'write' }] } }
+  const clock = { now: T0 + 75_000 }
+  const seen = engine(on, views, clock)
+
+  await $.classic.Stop({ stop_hook_active: false })
+  const text = await bandText($)
+  expect(text).toContain('be-ambitious')
+  expect(text).toContain('› test #2 · command runs · 1:15')
+  expect(text).toContain('upgrade ✓ · write ✓')
+  expect(seen.every).toBeGreaterThan(0)
+
+  views.now = { ...ASK, kind: 'spawn', station: 'judge', seq: 3, since: '2026-12-04T10:01:15.000Z', steps: [...ASK.steps, { seq: 2, kind: 'run', station: 'test', ok: false }], activity: { calls: 3, tool: 'Read', at: '2026-12-04T10:01:20.000Z' } }
+  clock.now = T0 + 90_000
+  await $.classic.Stop({ stop_hook_active: false })
+  expect(await bandText($)).toContain('subagent: 3 tool calls, last Read · last output 0:10 ago')
+  expect(seen.toasts).toEqual(['✗ test failed'])
+
+  views.now = { kind: 'ended', rail: 'be-ambitious', journey: 'j-1', steps: [...ASK.steps, { seq: 3, kind: 'spawn', station: 'judge' }], outcome: 'done' }
+  await $.classic.Stop({ stop_hook_active: false })
+  expect(seen.toasts).toEqual(['✗ test failed', '✓ judge: subagent done', 'be-ambitious done'])
+  expect(await bandText($)).toBe('engine')
 })
 
-const CHANGE: View = {
+test('a view that fails empties the band and lets the stop go on', async ($, on) => {
+  const views: { now: View | 'broken' } = { now: ASK }
+  engine(on, views)
+  await $.classic.Stop({ stop_hook_active: false })
+  expect(await bandText($)).toContain('waits for you')
+  views.now = 'broken'
+  expect(await $.classic.Stop({ stop_hook_active: false })).toEqual({})
+  expect(await bandText($)).toBe('engine')
+})
+
+const CHANGE: Running = {
   ...ASK,
   journey: 'j-2',
   question: { text: '**Field:** docs', choices: [{ label: 'run', description: 'now' }, { label: 'change' }, { label: 'stop' }], comment: true },
@@ -70,7 +105,8 @@ function scene(on: On, view: View, answers: (string | undefined)[]) {
     seen.commands.push(e.argv.at(-1) ?? '')
     return { value: { exitCode: 0, stdout: JSON.stringify(view), stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
   })
-  on('ui.status', () => ({ value: undefined }))
+  on('clock.now', () => ({ value: T0 }))
+  on('ui.notify', () => ({ value: { isSent: false, reason: 'no-channel' } }))
   on('ui.toast', (_, e) => {
     seen.toasts.push(e.text)
     return { value: undefined }
