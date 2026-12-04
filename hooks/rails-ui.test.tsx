@@ -169,3 +169,65 @@ test('without a person at the prompt nobody is asked', async ($, on) => {
   expect(seen.asked).toEqual([])
   expect(seen.cards).toEqual([])
 })
+
+const DRIVE: Running = { kind: 'drive', rail: 'move-37', journey: 'j-5', station: 'search', seq: 1, steps: [], since: '2026-12-04T10:00:00.000Z', shown: false }
+
+test('a brief the engine left goes in as a short prompt at the end of the turn, not after an Esc', async ($, on) => {
+  const seen = scene(on, DRIVE, [])
+  await $.session.start({ cwd: '/w', surface: 'terminal', isInteractive: true })
+  await $.turn.complete({ ...TURN, isAborted: true, reason: 'aborted' })
+  expect(seen.submitted).toEqual([])
+  await $.turn.complete(TURN)
+  await $.turn.complete(TURN)
+  expect(seen.submitted).toEqual(['Next station: move-37 › search'])
+})
+
+const ROW = { plugin: 'rails', component: 'ToolUse', surface: 'terminal' } as const
+const rowProps = (tool: string, input: unknown, more: object = {}) => ({
+  tool_use_id: 'toolu_1', tool, input, isRunning: false, isErrored: false, isInterrupted: false, isExpanded: false, output: 'Recorded.', ...more,
+})
+
+async function rowText($: Parameters<TestBody>[0], props: object): Promise<string> {
+  const ui = await $.ui.mount({ ...ROW, props } as never)
+  const texts = (await ui.findAll({ type: 'Text' })).map(t => t.text)
+  await ui.unmount()
+  return texts.join('\n')
+}
+
+test('a submitted value shows as a card under its station; a boarding names the rail; ctrl+o shows the call', async ($, on) => {
+  engine(on, { now: { ...DRIVE, shown: true } })
+  on('tool.call', () => ({ result: { text: 'Recorded.' } }))
+  await $.classic.Stop({ stop_hook_active: false })
+  const value = { moves: [{ kind: 'direct' }, { kind: 'upstream' }], pick: 'direct', why: 'x'.repeat(200) }
+  await $.tool.call({ tool: 'mcp__plugin_rails_rails__rail_submit', tool_use_id: 'toolu_1', value } as never)
+
+  const card = await rowText($, rowProps('mcp__plugin_rails_rails__rail_submit', { value }))
+  expect(card).toContain('move-37 › search #1 · value recorded')
+  expect(card).toContain('moves: 2 items · { kind }')
+  expect(card).toContain('pick: direct')
+  expect(card).toContain(`why: ${'x'.repeat(89)}…`)
+
+  expect(await rowText($, rowProps('mcp__plugin_rails_rails__rail_board', { rail: 'move-37', input: { task: 'rename photos' } }))).toBe('Boarded move-37\ntask: rename photos')
+  expect(await rowText($, rowProps('mcp__plugin_rails_rails__rail_submit', { value }, { isExpanded: true }))).toBe('engine')
+  expect(await rowText($, rowProps('Bash', { command: 'ls' }))).toBe('engine')
+})
+
+test('a folded run of calls draws a card for each rail call, under the line for the others', async ($, on) => {
+  engine(on, { now: { ...DRIVE, shown: true } })
+  on('tool.call', () => ({ result: { text: 'Recorded.' } }))
+  await $.classic.Stop({ stop_hook_active: false })
+  await $.tool.call({ tool: 'mcp__plugin_rails_rails__rail_submit', tool_use_id: 'toolu_1', value: { pick: 'direct' } } as never)
+  const submit = { tool_use_id: 'toolu_1', tool: 'mcp__plugin_rails_rails__rail_submit', input: { value: { pick: 'direct' } }, isRunning: false, isErrored: false, isInterrupted: false }
+  const read = { tool_use_id: 'toolu_0', tool: 'Read', input: { file_path: '/w/README.md' }, isRunning: false, isErrored: false, isInterrupted: false }
+  const group = (calls: object[], more: object = {}) => ({ plugin: 'rails', component: 'ToolGroup', surface: 'terminal', props: { calls, isActive: false, isExpanded: false, isCallsOnly: true, ...more } })
+  const textOf = async (element: object) => {
+    const ui = await $.ui.mount(element as never)
+    const texts = (await ui.findAll({ type: 'Text' })).map(t => t.text)
+    await ui.unmount()
+    return texts.join('\n')
+  }
+  expect(await textOf(group([submit]))).toBe('move-37 › search #1 · value recorded\npick: direct')
+  expect(await textOf(group([read, submit]))).toBe('engine\nmove-37 › search #1 · value recorded\npick: direct')
+  expect(await textOf(group([read]))).toBe('engine')
+  expect(await textOf(group([submit], { isActive: true }))).toBe('engine')
+})

@@ -22,6 +22,8 @@ declare module 'claude-code' {
       band: Band | null
       /** The time the band counts to, in ms; a timer moves it while a station works. */
       now: number
+      /** The station each rail_submit call answered, by tool_use_id, for its card in the transcript. */
+      submits: Record<string, { rail: string; station: string; seq: number }>
     }
   }
 }

@@ -198,8 +198,10 @@ test("with the rails-ui module attached, the stop leaves the question to it and 
 	assert.deepEqual(await view(input, env, "attach"), { kind: "none" }, "attach prints the view");
 	await tool(BOARD, { rail: "proto", input: { topic: "tea" } });
 	await hook("stop");
+	await hook("prompt", { prompt: "Next station: proto › plan" });
 	await tool(SUBMIT, { value: { steps: ["boil"] } });
 	await hook("stop");
+	await hook("prompt", { prompt: "Next station: proto › write" });
 	await tool(SUBMIT, { value: { path: "NOTES.md" } });
 	assert.equal(await hook("stop"), undefined, "no question in the chat: the module asks it");
 	const asking = await view(input, env);
@@ -209,6 +211,34 @@ test("with the rails-ui module attached, the stop leaves the question to it and 
 	assert.equal(await tool("AskUserQuestion", { questions: [] }), undefined, "the module's dialog goes through");
 	assert.match(reasonOf(await tool("AskUserQuestion", { questions: [] })), /waits for the owner's answer/, "once");
 	assert.match(reasonOf(await hook("prompt", { prompt: "redo: one more line" })), /answered the rail's question \(approve\): "redo"/);
+});
+
+test("with the rails-ui module attached, the next brief goes with the module's prompt instead of a blocked stop", async () => {
+	const { env, hook, tool, project } = setup();
+	const input = { session_id: "s1", cwd: project };
+	await view(input, env, "attach");
+	await tool(BOARD, { rail: "proto", input: { topic: "tea" } });
+	assert.equal(await hook("stop"), undefined, "the stop lets the turn end");
+	const waiting = await view(input, env);
+	assert.deepEqual(waiting.kind === "drive" && { station: waiting.station, shown: waiting.shown }, { station: "plan", shown: false });
+	assert.match(reasonOf(await hook("prompt", { prompt: "Next station: proto › plan" })), /^The rail continues with the next station:\n\n[^]*plan/);
+	assert.equal((await view(input, env) as { shown?: boolean }).shown, true);
+	assert.equal(await hook("prompt", { prompt: "and another thing" }), undefined, "a brief goes once");
+	await tool(SUBMIT, { value: { steps: ["boil"] } });
+	assert.equal(await hook("stop"), undefined, "the next brief waits for the module too");
+});
+
+test("with the rails-ui module attached, a question of more than four choices stays in the chat", async () => {
+	const { env, hook, tool, project } = setup();
+	mkdirSync(join(project, ".claude", "rails", "five"), { recursive: true });
+	writeFileSync(
+		join(project, ".claude", "rails", "five", "rail.js"),
+		`export default rail({ description: "Five.", modelInvocation: true, input: {}, stations: { pick: ask("Which?") }, async run(j) { return { picked: await j.ask("pick", { choices: ["a", "b", "c", "d", "e"] }) }; } });\n`,
+	);
+	await view({ session_id: "s1", cwd: project }, env, "attach");
+	await tool(BOARD, { rail: "five", input: {} });
+	const said = await hook("stop");
+	assert.match(said && "systemMessage" in said ? String(said.systemMessage) : "", /5\. e[^]*Answer with your next message/);
 });
 
 test("boarding and submitting are refused where pi refuses them", async () => {

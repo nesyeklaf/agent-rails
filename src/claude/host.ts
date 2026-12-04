@@ -514,6 +514,12 @@ export function createHost(input: HookInput, env: Env) {
 			if (state.kind === "ended") return endText(state);
 			if (state.kind === "drive") {
 				if (!state.shown) {
+					// The rails-ui module hands the brief over as a prompt once the turn is over, which prompt() fills in;
+					// a blocked stop would show as "Stop hook reported a problem".
+					if (existsSync(drawn)) {
+						trace(`brief ${state.station} #${state.seq} left to the module`);
+						return undefined;
+					}
 					add({ t: "shown", journey: state.journey, seq: state.seq, at: now() });
 					trace(`brief ${state.station} #${state.seq}`);
 					return { decision: "block", reason: state.prompt };
@@ -540,8 +546,9 @@ export function createHost(input: HookInput, env: Env) {
 			if (state.kind === "ask") {
 				if (!state.shown) add({ t: "shown", journey: state.journey, seq: state.seq, at: now() });
 				trace(`ask ${state.station}${existsSync(drawn) ? " (drawn)" : ""}`);
-				// The rails-ui module shows the question as a card and opens the dialog once the turn is over.
-				if (existsSync(drawn)) return undefined;
+				// The rails-ui module shows the question as a card and opens the dialog once the turn is over. Claude Code's
+				// dialog takes at most four options; a longer question stays in the chat.
+				if (existsSync(drawn) && state.question.choices.length <= 4) return undefined;
 				return { systemMessage: `${askText(state)}\nAnswer with your next message.` };
 			}
 			throw new Error(`station ${state.station} did not run`);
@@ -553,6 +560,12 @@ export function createHost(input: HookInput, env: Env) {
 		const asked = COMMAND.exec(String(input.prompt ?? "").trim());
 		if (asked) return command(asked[1] ?? "");
 		const state = await advance(false);
+		if (state.kind === "drive" && !state.shown) {
+			// A brief nobody has handed over yet (the module's prompt, or the owner's own) goes with this prompt.
+			add({ t: "shown", journey: state.journey, seq: state.seq, at: now() });
+			trace(`brief ${state.station} #${state.seq} (with a prompt)`);
+			return { hookSpecificOutput: { hookEventName: "UserPromptSubmit", additionalContext: `The rail continues with the next station:\n\n${state.prompt}` } };
+		}
 		if (state.kind !== "ask" || !state.shown) return undefined;
 		const said = String(input.prompt ?? "").trim();
 		const labels = state.question.choices.map((c) => (typeof c === "string" ? c : String(c.label)));
