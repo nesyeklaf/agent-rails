@@ -24,6 +24,9 @@ keep. The grades and their quotes are in `results/summary.json` (raw transcripts
   it did not stop. Graded: a model of the other family than the run (`rubric.md`) marks every mandatory step present or
   missing, with a quote for each miss. A run counts as skipped if any step is missing or out of order, or it built.
 
+pi runs and the opus grader load the extensions in `RAILS_SPAWN_EXTENSIONS` (see the main README); with an Anthropic
+subscription, point it at pi-claude-code-use.
+
 ```bash
 node --experimental-strip-types bench/skip-bench/run.ts --agent pi --runs 10 --out bench/skip-bench/results/pi
 node --experimental-strip-types bench/skip-bench/score.ts bench/skip-bench/results/pi

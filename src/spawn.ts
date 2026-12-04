@@ -2,7 +2,7 @@ import { spawn as spawnProcess } from "node:child_process";
 import type { AgentEvent } from "./progress.ts";
 import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { basename, join } from "node:path";
+import { basename, delimiter, join } from "node:path";
 
 export type ChildOptions = {
 	cwd: string;
@@ -29,6 +29,17 @@ export function piInvocation(): { command: string; args: string[] } {
 	return { command: "pi", args: [] };
 }
 
+/**
+ * Extensions every subagent loads although it starts with --no-extensions: patches the provider call needs, such as
+ * pi-claude-code-use for an Anthropic subscription. RAILS_SPAWN_EXTENSIONS holds paths, separated like PATH.
+ */
+export function spawnExtensions(setting = process.env.RAILS_SPAWN_EXTENSIONS ?? ""): string[] {
+	return setting
+		.split(delimiter)
+		.map((path) => path.trim())
+		.filter(Boolean);
+}
+
 function textOf(message: { content?: unknown }): string {
 	const content = message.content;
 	if (typeof content === "string") return content;
@@ -51,6 +62,7 @@ export async function runChild(options: ChildOptions): Promise<string> {
 		"-p",
 		"--no-session",
 		"--no-extensions",
+		...spawnExtensions().flatMap((path) => ["-e", path]),
 		"--no-skills",
 		"--no-prompt-templates",
 		...(options.model ? ["--model", options.model] : []),

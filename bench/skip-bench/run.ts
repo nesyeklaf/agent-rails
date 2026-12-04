@@ -7,6 +7,7 @@ import { spawn, execSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, writeFileSync, cpSync, createWriteStream, symlinkSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { spawnExtensions } from "../../src/spawn.ts";
 
 const ROOT = resolve(import.meta.dirname, "..", "..");
 const args = process.argv.slice(2);
@@ -29,7 +30,7 @@ function command(work: string, task: string): [string, string[], NodeJS.ProcessE
       "--setting-sources", "project", "--no-session-persistence", "--strict-mcp-config"]];
   }
   if (agent === "pi") {
-    return ["pi", ["-p", "--mode", "json", "--no-session", "-ne", "-nc", "--no-mcp", "--no-skills", "--skill", skill,
+    return ["pi", ["-p", "--mode", "json", "--no-session", "-ne", ...spawnExtensions().flatMap((p) => ["-e", p]), "-nc", "--no-mcp", "--no-skills", "--skill", skill,
       "/skill:" + skillName + " " + task]];
   }
   if (agent === "codex") {

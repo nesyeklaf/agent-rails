@@ -8,6 +8,7 @@ import { execSync, execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, readdirSync, writeFileSync, existsSync, symlinkSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { spawnExtensions } from "../../src/spawn.ts";
 
 const ROOT = resolve(import.meta.dirname, "..", "..");
 const RUBRIC = readFileSync(join(import.meta.dirname, "rubric.md"), "utf8");
@@ -53,7 +54,7 @@ function grade(agent: string, task: string, text: string): any {
   writeFileSync(file, prompt);
   let out: string;
   if (GRADER[agent] === "opus") {
-    out = execFileSync("pi", ["-p", "--no-session", "-ne", "-nc", "--no-skills", "--no-tools", "--no-mcp", "--model", "anthropic/claude-opus-5-5", "--thinking", "medium", "@" + file, "Grade the transcript."], { maxBuffer: 1 << 26, timeout: 600_000 }).toString();
+    out = execFileSync("pi", ["-p", "--no-session", "-ne", ...spawnExtensions().flatMap((p) => ["-e", p]), "-nc", "--no-skills", "--no-tools", "--no-mcp", "--model", "anthropic/claude-opus-5-5", "--thinking", "medium", "@" + file, "Grade the transcript."], { maxBuffer: 1 << 26, timeout: 600_000 }).toString();
   } else {
     const home = mkdtempSync(join(tmpdir(), "skip-bench-codex-"));
     mkdirSync(join(home, ".codex"));
