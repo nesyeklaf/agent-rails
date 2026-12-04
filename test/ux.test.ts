@@ -105,6 +105,14 @@ test("long descriptions shrink to one line each so every choice stays on screen"
 	for (const label of ["1. a", "2. b", "3. c", "4. d"]) assert.ok(lines.some((l) => l.includes(label)), label);
 });
 
+test("descriptions keep two lines each before they shrink to one", () => {
+	const long = "word ".repeat(60).trim();
+	const v: AskView = { rail: "r", title: "t", text: "Which?", choices: ["a", "b", "c"].map((label) => ({ label, description: long })), comment: false };
+	const lines = layout(v, pick, 61, 22);
+	assert.ok(lines.length <= 22, `${lines.length} rows`);
+	assert.equal(lines.filter((l) => l.includes("word")).length, 6);
+});
+
 test("RPC list entries are unique, so the pick maps back to the right choice", () => {
 	assert.deepEqual(selectLabels([{ label: "A", description: "B" }, { label: "A — B" }, { label: "c" }]), ["A — B", "A — B (2)", "c"]);
 });

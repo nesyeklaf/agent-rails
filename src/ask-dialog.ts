@@ -61,9 +61,12 @@ export function layout(view: AskView, state: AskState, width: number, height: nu
 
 	const chrome = 2 + 1 + 1 + 1 + 1; // rules, head, blank, blank before hint, hint
 	const noteRows = state.mode === "comment" ? 2 + state.comment.length : 0;
-	let options = optionRows(view, state, w, paint, false);
-	// Every choice stays on screen: when descriptions take the room, each keeps one line.
-	if (chrome + 2 + options.length + noteRows > height) options = optionRows(view, state, w, paint, true);
+	// Every choice stays on screen: when descriptions take the room, each keeps two lines, then one.
+	let options: string[] = [];
+	for (const most of [Number.POSITIVE_INFINITY, 2, 1]) {
+		options = optionRows(view, state, w, paint, most);
+		if (chrome + 2 + options.length + noteRows <= height) break;
+	}
 	const note: string[] = [];
 	if (state.mode === "comment") {
 		const chosen = view.choices[state.index]?.label ?? "";
@@ -78,9 +81,14 @@ export function layout(view: AskView, state: AskState, width: number, height: nu
 	return fit([rule, head, ...(text.length ? [...text, ""] : []), ...options, ...note, "", paint("dim", ` ${hint}`), rule]);
 }
 
-function optionRows(view: AskView, state: AskState, w: number, paint: Paint, short: boolean): string[] {
-	const wrap = (first: string, rest: string, text: string) =>
-		short ? [first + truncateToWidth(text, Math.max(8, w - visibleWidth(first)))] : wrapIndented(first, rest, text, w);
+function optionRows(view: AskView, state: AskState, w: number, paint: Paint, most: number): string[] {
+	const wrap = (first: string, rest: string, text: string) => {
+		const lines = wrapIndented(first, rest, text, w);
+		if (lines.length <= most) return lines;
+		const kept = lines.slice(0, most);
+		kept[most - 1] = truncateToWidth(`${kept[most - 1]} …`, w - 1, "…");
+		return kept.map((line, i) => (i < most - 1 ? line : truncateToWidth(line, w)));
+	};
 	const pad = Math.min(LABEL_COLUMN, Math.max(...view.choices.map((c) => visibleWidth(c.label)), 0));
 	const options: string[] = [];
 	for (const [i, choice] of view.choices.entries()) {
