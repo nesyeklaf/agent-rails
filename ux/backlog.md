@@ -34,7 +34,9 @@ The plan in round3b: Summary 60, Context 100, Goals 60, Design 400, Interfaces 1
 Alternatives 80, Risks 60, Implementation plan 220, Open questions 40. What grows it is the part count, not the
 score: Design is `(100 + 60 × parts) × depth` and Implementation plan `(100 + 30 × parts) × depth`
 (rails/design-doc/rail.js:16, :26), and three or more parts add Interfaces. With five parts, a score-0 doc is twice the
-620 words the calibration comment names for one part. Options, not decided:
+620 words the calibration comment names for one part.
+
+**Decided (owner, 2026-12-04): options 1 and 3**, not urgent. Options considered:
 
 - a ceiling per score (score 0: 700 words), sections shrink in proportion;
 - parts weigh less at low score (`60 × parts × min(1, score / 3)`), so small changes stay near 620;

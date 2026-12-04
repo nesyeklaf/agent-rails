@@ -89,6 +89,7 @@ export function inside(cwd: string, path: string): boolean {
 export function installSession(pi: Pi, isJourneyActive: () => boolean) {
 	let step: Step | undefined;
 	let lastText = "";
+	let lastError = "";
 	let waiters: ((aborted: boolean) => void)[] = [];
 
 	pi.registerTool({
@@ -122,10 +123,11 @@ export function installSession(pi: Pi, isJourneyActive: () => boolean) {
 		return undefined;
 	});
 
-	pi.on("message_end", (event: { message?: { role?: string; content?: unknown } }) => {
+	pi.on("message_end", (event: { message?: { role?: string; content?: unknown; stopReason?: string; errorMessage?: string } }) => {
 		if (event.message?.role === "assistant") {
 			const said = textOf(event.message);
 			if (said.trim()) lastText = said;
+			lastError = event.message.stopReason === "error" ? (event.message.errorMessage ?? "the model call failed") : "";
 		}
 	});
 
@@ -144,22 +146,24 @@ export function installSession(pi: Pi, isJourneyActive: () => boolean) {
 		if (!ctx.isIdle()) throw new Error("the session never became idle");
 	}
 
-	async function turn(ctx: Ctx, prompt: string): Promise<{ text: string; aborted: boolean }> {
+	/** One agent turn. A turn that was interrupted or whose model call failed pauses the journey: resuming runs the station again. */
+	async function turn(ctx: Ctx, station: string, prompt: string): Promise<string> {
 		await untilIdle(ctx);
 		lastText = "";
+		lastError = "";
 		const done = settled();
 		pi.sendUserMessage(prompt);
-		const aborted = await done;
-		return { text: lastText, aborted };
+		if (await done) throw new Paused(`station ${station} was interrupted; /rail resume runs it again`);
+		if (lastError) throw new Paused(`station ${station} stopped, the model call failed: ${lastError.slice(0, 300)}; /rail resume runs it again`);
+		return lastText;
 	}
 
 	async function drive(ctx: Ctx, station: string, prompt: string, tools: string[], schema?: JsonSchema): Promise<unknown> {
 		const current: Step = { allowed: new Set([...tools.map(baseName), ...(schema ? [SUBMIT] : [])]), schema, submitted: false, station };
 		step = current;
 		try {
-			let result = await turn(ctx, prompt);
-			if (result.aborted) throw new Paused(`station ${station} was interrupted; /rail resume runs it again`);
-			if (!schema) return { said: result.text };
+			let text = await turn(ctx, station, prompt);
+			if (!schema) return { said: text };
 			const accept = (text: string) => {
 				if (current.submitted) return;
 				const parsed = parseAnswer(text);
@@ -167,13 +171,12 @@ export function installSession(pi: Pi, isJourneyActive: () => boolean) {
 				const value = coerce(parsed, schema);
 				if (!check(value, schema)) Object.assign(current, { value, submitted: true });
 			};
-			accept(result.text);
+			accept(text);
 			if (!current.submitted) {
-				result = await turn(ctx, `You ended station ${station} without its value. Call ${SUBMIT} now with the value.`);
-				if (result.aborted) throw new Paused(`station ${station} was interrupted; /rail resume runs it again`);
-				accept(result.text);
+				text = await turn(ctx, station, `You ended station ${station} without its value. Call ${SUBMIT} now with the value.`);
+				accept(text);
 			}
-			if (!current.submitted) throw new Error(`station ${station} ended without a valid ${SUBMIT} (last text: ${result.text.slice(0, 300)})`);
+			if (!current.submitted) throw new Error(`station ${station} ended without a valid ${SUBMIT} (last text: ${text.slice(0, 300)})`);
 			return current.value;
 		} finally {
 			step = undefined;

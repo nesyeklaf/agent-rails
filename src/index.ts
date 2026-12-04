@@ -322,11 +322,11 @@ export default function rails(pi: Pi) {
 				{ customType: ENTRY, content: `[rail ${rail.name} · journey ${id}] ${summary}${full}`, display: true, details: outcome },
 				{ triggerTurn: current.boarded && outcome.outcome === "done" },
 			);
-			if (held.length) {
-				const text = held.join("\n\n");
-				held = [];
-				setTimeout(() => pi.sendUserMessage(text), 0);
-			}
+			// What the owner wrote and no station took goes to the session as a normal message.
+			const left = [note, ...held].filter(Boolean);
+			note = "";
+			held = [];
+			if (left.length) setTimeout(() => pi.sendUserMessage(left.join("\n\n")), 0);
 		}
 	}
 
