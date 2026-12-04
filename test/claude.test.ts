@@ -142,7 +142,7 @@ test("view says where the journey stands for the rails-ui module, and writes not
 	const before = readFileSync(book, "utf8");
 	const { journey, ...first } = (await look()) as { journey: string };
 	assert.match(journey, /^j-\w+$/);
-	assert.deepEqual(first, { kind: "drive", rail: "proto", station: "plan", seq: 0, steps: [], since: "2026-12-04T10:00:00.000Z", shown: false });
+	assert.deepEqual(first, { kind: "drive", rail: "proto", station: "plan", seq: 0, steps: [], since: "2026-12-04T10:00:00.000Z", place: { index: 1, total: 6 }, shown: false });
 	assert.equal(readFileSync(book, "utf8"), before, "reading the view leaves the logbook as it was");
 
 	await hook("stop");
@@ -226,6 +226,22 @@ test("with the rails-ui module attached, the next brief goes with the module's p
 	assert.equal(await hook("prompt", { prompt: "and another thing" }), undefined, "a brief goes once");
 	await tool(SUBMIT, { value: { steps: ["boil"] } });
 	assert.equal(await hook("stop"), undefined, "the next brief waits for the module too");
+});
+
+test("with the rails-ui module attached, the result goes with the module's prompt too", async () => {
+	const { env, hook, tool, project } = setup();
+	const input = { session_id: "s1", cwd: project };
+	await view(input, env, "attach");
+	await tool(BOARD, { rail: "one", input: {} });
+	await hook("stop");
+	await hook("prompt", { prompt: "Next station: one › give" });
+	await tool(SUBMIT, { value: { n: 7 } });
+	assert.equal(await hook("stop"), undefined, "the end does not block the stop");
+	assert.deepEqual(await view(input, env), { kind: "ended", rail: "one", journey: (await view(input, env) as { journey: string }).journey, steps: [{ seq: 0, kind: "drive", station: "give" }], outcome: "done", held: true });
+	assert.match(reasonOf(await hook("prompt", { prompt: "Rail one done" })), /^\[rail one · journey j-\w+\] done\. Result: \{"n":7\}[^]*Tell the owner the outcome/);
+	assert.equal((await view(input, env) as { held?: true }).held, undefined);
+	assert.equal(await hook("prompt", { prompt: "thanks" }), undefined, "the result goes once");
+	assert.equal(await hook("stop"), undefined);
 });
 
 test("with the rails-ui module attached, a question of more than four choices stays in the chat", async () => {

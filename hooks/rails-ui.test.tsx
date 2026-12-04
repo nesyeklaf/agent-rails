@@ -14,6 +14,7 @@ const ASK: Running = {
   seq: 1,
   steps: [{ seq: 0, kind: 'drive', station: 'upgrade' }],
   since: '2026-12-04T10:00:00.000Z',
+  place: { index: 2, total: 3 },
   shown: true,
   title: 'Run the deeper prompt?',
   question: { text: 'Run it?', choices: [{ label: 'run' }, { label: 'stop' }], comment: true },
@@ -41,6 +42,7 @@ function engine(on: On, views: { now: View | 'broken' }, clock = { now: T0 }) {
   })
   on('ui.log', () => ({ value: undefined }))
   on('classic.Stop', () => ({}))
+  on('prompt.submit', (_, e) => ({ text: e.text }))
   on('ui.render', ($, e) => {
     const { Text } = $.ui.resolve(e)
     return <Text>engine</Text>
@@ -63,7 +65,7 @@ test('the band names the rail, station and time a command has run, with the stat
   await $.classic.Stop({ stop_hook_active: false })
   const text = await bandText($)
   expect(text).toContain('be-ambitious')
-  expect(text).toContain('› test #2 · command runs · 1:15')
+  expect(text).toContain('› test 2/3 · command runs · 1:15')
   expect(text).toContain('upgrade ✓ · write ✓')
   expect(seen.every).toBeGreaterThan(0)
 
@@ -76,6 +78,9 @@ test('the band names the rail, station and time a command has run, with the stat
   views.now = { kind: 'ended', rail: 'be-ambitious', journey: 'j-1', steps: [...ASK.steps, { seq: 3, kind: 'spawn', station: 'judge' }], outcome: 'done' }
   await $.classic.Stop({ stop_hook_active: false })
   expect(seen.toasts).toEqual(['✗ test failed', '✓ judge: subagent done', 'be-ambitious done'])
+  // The ended journey keeps its band until the owner moves on with a prompt of their own.
+  expect(await bandText($)).toContain('be-ambitious done · 2 steps · /rails:rail log')
+  await $.prompt.submit({ text: 'thanks', wait: 'none', origin: { kind: 'composer' } } as never)
   expect(await bandText($)).toBe('engine')
 })
 
@@ -170,7 +175,7 @@ test('without a person at the prompt nobody is asked', async ($, on) => {
   expect(seen.cards).toEqual([])
 })
 
-const DRIVE: Running = { kind: 'drive', rail: 'move-37', journey: 'j-5', station: 'search', seq: 1, steps: [], since: '2026-12-04T10:00:00.000Z', shown: false }
+const DRIVE: Running = { kind: 'drive', rail: 'move-37', journey: 'j-5', station: 'search', seq: 1, steps: [], since: '2026-12-04T10:00:00.000Z', place: { index: 3, total: 6 }, shown: false }
 
 test('a brief the engine left goes in as a short prompt at the end of the turn, not after an Esc', async ($, on) => {
   const seen = scene(on, DRIVE, [])
@@ -180,6 +185,16 @@ test('a brief the engine left goes in as a short prompt at the end of the turn, 
   await $.turn.complete(TURN)
   await $.turn.complete(TURN)
   expect(seen.submitted).toEqual(['Next station: move-37 › search'])
+})
+
+test('a result the engine held goes in as a short prompt too, once, not after an Esc', async ($, on) => {
+  const seen = scene(on, { kind: 'ended', rail: 'move-37', journey: 'j-1', steps: [], outcome: 'done', held: true }, [])
+  await $.session.start({ cwd: '/w', surface: 'terminal', isInteractive: true })
+  await $.turn.complete({ ...TURN, isAborted: true, reason: 'aborted' })
+  expect(seen.submitted).toEqual([])
+  await $.turn.complete(TURN)
+  await $.turn.complete(TURN)
+  expect(seen.submitted).toEqual(['Rail move-37 done'])
 })
 
 const ROW = { plugin: 'rails', component: 'ToolUse', surface: 'terminal' } as const
@@ -339,7 +354,8 @@ test('starting, resuming and a session without a person go to the command as bef
 })
 
 test('log opens the logbook in a pane: a step unfolds to its value, abort closes the journey', async ($, on) => {
-  const asked = answers(on, { log: LOG, abort: { kind: 'said', text: 'Journey j-1 of rail move-37 closed.' } })
+  const book = structuredClone(LOG)
+  const asked = answers(on, { log: book, abort: { kind: 'said', text: 'Journey j-1 of rail move-37 closed.' } })
   const opened: string[] = []
   on('ui.open', (_, e) => {
     opened.push(e.title ?? '')
@@ -348,7 +364,7 @@ test('log opens the logbook in a pane: a step unfolds to its value, abort closes
   await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
 
   const log = await typed($, 'log', 'rails:rail')
-  expect(log.text).toBe('Logbook of move-37 (j-1) opened beside the chat.')
+  expect(log.text).toBe('Logbook of move-37 (j-1) opened in a pane; ctrl+x tab moves into it.')
   expect(opened).toEqual(['Logbook · move-37'])
 
   const ui = await $.ui.mount(PANE as never)
@@ -362,8 +378,8 @@ test('log opens the logbook in a pane: a step unfolds to its value, abort closes
   expect(await texts()).toContain('▾ #1 search')
   expect(await texts()).toContain('candidates: 3 items · 1')
 
-  LOG.log.isOpen = false
-  ;(LOG.log as { end?: unknown }).end = { outcome: 'aborted', at: '2026-12-04T10:03:00.000Z' }
+  book.log.isOpen = false
+  ;(book.log as { end?: unknown }).end = { outcome: 'aborted', at: '2026-12-04T10:03:00.000Z' }
   await ui.press({ key: 'abort' })
   expect(asked).toEqual(['log', 'abort', 'log j-1'])
   expect(await texts()).toContain('move-37 j-1 · aborted')
@@ -383,9 +399,9 @@ test('where no pane can be placed, log answers with the logbook as text', async 
     [
       'move-37 · j-1 · open: /rails:rail resume or abort',
       '  task: rename photos',
-      '#1 search  drive · +1:30',
+      '#1 search  drive · at 1:30',
       '    candidates: 3 items · 1',
-      '#2 test ✗  run · +2:00',
+      '#2 test ✗  run · at 2:00',
       '    ok: false',
       '    stdout: boom',
     ].join('\n'),
@@ -408,4 +424,30 @@ test('the open pane follows the journey: a step done or a new journey reads the 
   views.now = { ...test, journey: 'j-2' }
   await $.classic.Stop({ stop_hook_active: false })
   expect(asked).toEqual(['log', 'log j-1', 'log j-2'])
+})
+
+const SURFACES = ['terminal', 'desktop', 'vscode', 'mobile'] as const
+
+test('the band, a card and the logbook pane draw on every surface', async ($, on) => {
+  answers(on, { log: LOG }, { now: { ...ASK, kind: 'run', station: 'test', seq: 2 } })
+  on('ui.open', () => ({ value: { isPlaced: true } }))
+  on('tool.call', () => ({ result: { text: 'Recorded.' } }))
+  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+  await $.classic.Stop({ stop_hook_active: false })
+  await typed($, 'log')
+
+  const textsOf = async (element: object) => {
+    const ui = await $.ui.mount(element as never)
+    const texts = [...(await ui.findAll({ type: 'Button' })), ...(await ui.findAll({ type: 'Text' }))].map(t => t.text).join('\n')
+    await ui.unmount()
+    return texts
+  }
+  for (const surface of SURFACES) {
+    expect(await textsOf({ ...ABOVE, surface })).toContain('› test 2/3 · command runs')
+    const row = { tool_use_id: 'toolu_9', tool: 'mcp__plugin_rails_rails__rail_board', input: { rail: 'move-37', input: { task: 'rename photos' } }, isRunning: false, isErrored: false, isInterrupted: false, isExpanded: false }
+    expect(await textsOf({ plugin: 'rails', component: 'ToolUse', surface, props: row })).toContain('Boarded move-37')
+    const pane = await textsOf({ ...PANE, surface })
+    expect(pane).toContain('Resume')
+    expect(pane).toContain('#2 test ✗')
+  }
 })

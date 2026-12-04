@@ -28,13 +28,23 @@ Sleep 4s
 Show
 
 Type "/rails:rail be-ambitious make the README of this project clearer" Sleep 500ms Enter
-# The drive station: the agent answers the four questions and submits; the rail then asks run, change or stop in a dialog.
+# The drive station: the agent answers the four questions and submits; the band above the prompt shows the station and
+# its time. Then the rail shows the prompt as a card and asks run, change or stop in a dialog.
 Wait+Screen@180s /Enter to select/
 Sleep 12s
 
+# stop; it takes an optional note, and "No note" is the first option.
 Down Sleep 500ms Down Sleep 500ms Enter
-Sleep 14s
+Wait+Screen@30s /A note for/
+Sleep 2s
+Enter
+# The answer hands the result to the agent, which sums it up; the band keeps the outcome until the next message.
+Wait+Screen@120s /be-ambitious done ·/
+Sleep 12s
 
 Type "/rails:rail log" Sleep 500ms Enter
-Wait+Screen@60s /opened beside the chat/
+Wait+Screen@60s /opened in a pane/
+Sleep 3s
+# Into the pane, onto the first step, and unfold it.
+Ctrl+X Tab Sleep 1s Tab Sleep 1s Enter
 Sleep 12s

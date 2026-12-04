@@ -4,11 +4,17 @@
 /** The journey the band shows while it is at a station. */
 export type Band = {
   rail: string
+  journey: string
   station: string
   seq: number
   kind: 'drive' | 'ask' | 'run' | 'spawn'
   /** When the journey reached the station, in ms since the epoch. */
   since: number
+  /** The station's place among the rail's stations (1-based) and how many there are. */
+  index: number
+  total: number
+  /** Set once the journey is over: done, aborted, or failed with the reason. The band stays until the owner's next prompt. */
+  end?: string
   /** The stations done so far, latest last; a run says whether its command passed. */
   done: { station: string; ok?: boolean }[]
   /** spawn: the subagent's tool calls so far, the last one, and when it last wrote (ms). */

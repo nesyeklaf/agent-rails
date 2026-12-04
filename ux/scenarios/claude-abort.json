@@ -40,11 +40,19 @@
       ]
     },
     {
-      "watch": "Answer with your next message",
+      "watch": "Enter to select",
       "timeout": 400
     },
     {
       "sleep": 3
+    },
+    {
+      "keys": [
+        "Escape"
+      ]
+    },
+    {
+      "sleep": 2
     },
     {
       "type": "text",
@@ -78,7 +86,7 @@
       ]
     },
     {
-      "wait": "^● DONE",
+      "wait": "^\u25cf DONE",
       "timeout": 180
     },
     {

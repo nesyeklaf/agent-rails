@@ -24,6 +24,8 @@ const unfolded = atom({ plugin: 'rails', key: 'unfolded' } as const, [])
 const PANE = 'rails-log'
 /** Whether the logbook pane has been opened: then each new step redraws it. */
 const pane = { isOpen: false }
+/** A journey that ended while this session watched it: the band shows its end until the owner's next own prompt. */
+const finished: { journey?: string } = {}
 /** The view drawn last, to tell what changed: a station done, a journey ended. */
 const seen: { view?: View } = {}
 /** While a station works, a timer moves the band's clock each second, and looks again every third while a command or subagent runs (the stop holds every other event then). */
@@ -48,16 +50,26 @@ function look($: EngineInterface, command: 'view' | 'attach' | 'asking' = 'view'
   return engine<View>($, command)
 }
 
-/** What the band shows for a view: the journey at its station, or null. */
-function bandOf(view: View | undefined): Band | null {
+/** What the band shows for a view: the journey at its station, a journey just ended, or null. */
+function bandOf(view: View | undefined, last: Band | null): Band | null {
+  if (view?.kind === 'ended' && finished.journey === view.journey && last?.journey === view.journey) {
+    const end = view.outcome === 'failed' ? `failed${view.error ? `: ${view.error.slice(0, 120)}` : ''}` : view.outcome
+    return { ...last, done: doneOf(view.steps), end }
+  }
   if (!view || !('station' in view)) return null
-  const { rail, station, seq, kind, since, steps, activity } = view
+  const { rail, journey, station, seq, kind, since, steps, activity, place } = view
   return {
-    rail, station, seq, kind,
+    rail, journey, station, seq, kind,
     since: Date.parse(since),
-    done: steps.map(step => (step.ok === undefined ? { station: step.station } : { station: step.station, ok: step.ok })),
+    index: place.index,
+    total: place.total,
+    done: doneOf(steps),
     ...(activity ? { activity: { calls: activity.calls, ...(activity.tool ? { tool: activity.tool } : {}), at: Date.parse(activity.at) } } : {}),
   }
+}
+
+function doneOf(steps: { station: string; ok?: boolean }[]): Band['done'] {
+  return steps.map(step => (step.ok === undefined ? { station: step.station } : { station: step.station, ok: step.ok }))
 }
 
 /** Toasts for what happened between two views of one journey: a command or subagent done, the journey's end. */
@@ -78,13 +90,14 @@ async function refresh($: EngineInterface, command: 'view' | 'attach' = 'view'):
     const before = seen.view
     seen.view = view
     for (const text of newsOf(before, view)) $.ui.toast(text)
+    if (view?.kind === 'ended' && before && 'station' in before && before.journey === view.journey) finished.journey = view.journey
     // The pane follows the session's journey, a new one too.
     if (pane.isOpen && moved(before, view)) await reloadLog($, view && 'journey' in view ? view.journey : undefined)
-    const shown = bandOf(view)
+    const shown = bandOf(view, await read($, band))
     const now = await $.clock.now()
     await update($, band, () => shown)
     await update($, clock, () => now)
-    const working = shown !== null && shown.kind !== 'ask'
+    const working = shown !== null && shown.kind !== 'ask' && !shown.end
     if (working && !ticking.timer) ticking.timer = $.clock.every(1000, () => void tick($))
     if (!working && ticking.timer) {
       ticking.timer.cancel()
@@ -226,7 +239,7 @@ function pageOf(log: JourneyLog, view?: View): LogPage {
         kind: step.kind,
         station: step.station,
         mark: ok === undefined ? '' : ok ? ' ✓' : ' ✗',
-        after: `+${clockText(Date.parse(step.at) - start)}`,
+        after: `at ${clockText(Date.parse(step.at) - start)}`,
         lines: [...summaryOf(step.value, 12), ...(step.nudged ? ['(the agent was reminded to submit)'] : [])],
       }
     }),
@@ -324,7 +337,7 @@ async function askOwner($: EngineInterface, view: Asking): Promise<void> {
   const question = view.question
   if (!question) return
   const labels = question.choices.map(c => c.label)
-  await $.session.append({ message: { type: 'system', content: [{ type: 'text', text: cardOf(view) }], name: 'rails.ask' } })
+  await $.session.append({ message: { type: 'system', content: [{ type: 'text', text: cardOf(view) }], name: 'rails.ask', data: { journey: view.journey, seq: view.seq } } })
   $.ui.notify(`${view.rail} › ${view.station}: ${view.title ?? 'waits for you'}`).catch(() => undefined)
   const later = (why?: unknown) => {
     if (why) $.ui.log(`rails ask: ${why}`, { to: 'debug' })
@@ -378,6 +391,8 @@ export const register: Register = on => {
   }).catch(($, e, next) => next(e))
 
   on('prompt.submit', async ($, e, next) => {
+    // The owner's own prompt moves on from a finished journey: its band goes.
+    if (e.origin.kind !== 'plugin') finished.journey = undefined
     const entered = await next(e)
     await refresh($)
     return entered
@@ -399,6 +414,12 @@ export const register: Register = on => {
     const completed = await next(e)
     if (!session.attached || e.agentId) return completed
     const view = await refresh($)
+    // A finished journey's result goes to the agent the way a brief does, with a short prompt.
+    if (view?.kind === 'ended' && view.held && !e.isAborted && !asked.has(`${view.journey}:end`)) {
+      asked.add(`${view.journey}:end`)
+      await $.prompt.submit({ text: `Rail ${view.rail} done` })
+      return completed
+    }
     if (!view || !('station' in view)) return completed
     // Due: a brief nobody has handed over, or a question that has been put.
     const due = view.kind === 'drive' ? !view.shown : view.kind === 'ask' && view.shown
@@ -425,10 +446,19 @@ export const register: Register = on => {
     const done = shown.done.slice(-4).map(d => `${d.station}${d.ok === false ? ' ✗' : ' ✓'}`)
     const more = shown.done.length > 4 ? `${shown.done.length - 4} more · ` : ''
     const activity = shown.activity
+    if (shown.end) {
+      return (
+        <Box flexDirection="column">
+          <Text>
+            <Text bold>{shown.rail}</Text> {shown.end} <Text dimColor>· {shown.done.length} steps · /rails:rail log</Text>
+          </Text>
+        </Box>
+      )
+    }
     return (
       <Box flexDirection="column">
         <Text>
-          <Text bold>{shown.rail}</Text> › {shown.station} <Text dimColor>#{shown.seq}</Text> · {DOING[shown.kind]}
+          <Text bold>{shown.rail}</Text> › {shown.station} <Text dimColor>{`${shown.index}/${shown.total}`}</Text> · {DOING[shown.kind]}
           {shown.kind === 'ask' ? '' : ` · ${clockText(now - shown.since)}`}
         </Text>
         {shown.kind === 'spawn' ? (
@@ -477,7 +507,7 @@ export const register: Register = on => {
       if (said?.kind !== 'log') return { text: said?.kind === 'said' ? said.text : 'rails: the logbook could not be read.', isTextDisplayOnly: true }
       pane.isOpen = true
       const opened = await $.ui.open({ id: PANE, title: `Logbook · ${said.log.rail}` })
-      if (opened.isPlaced) return { text: `Logbook of ${said.log.rail} (${said.log.journey}) opened beside the chat.`, isTextDisplayOnly: true }
+      if (opened.isPlaced) return { text: `Logbook of ${said.log.rail} (${said.log.journey}) opened in a pane; ctrl+x tab moves into it.`, isTextDisplayOnly: true }
       return { text: logText(pageOf(said.log, seen.view)), isTextDisplayOnly: true }
     }
     const said = await engine<Answer>($, 'answer', e.args)
@@ -504,7 +534,7 @@ export const register: Register = on => {
             <Button key="abort" label="Abort" hotkey="a" onPress={() => abortJourney($)} />
           </Box>
         ) : null}
-        {page.steps.length ? null : <Text dimColor>No step finished yet.</Text>}
+        {page.steps.length ? <Text dimColor>{`Enter on a step shows its value${page.isOpen ? ' · r resume · a abort' : ''} · Esc leaves`}</Text> : <Text dimColor>No step finished yet.</Text>}
         {page.steps.map(step => (
           <Box key={`step:${step.seq}`} flexDirection="column">
             <Button key={`step:${step.seq}`} plain onPress={() => toggle(step.seq)}>
@@ -517,12 +547,17 @@ export const register: Register = on => {
     )
   })
 
-  on('ui.render', { plugin: 'rails', component: 'ask' }, ($, e) => {
+  on('ui.render', { plugin: 'rails', component: 'ask' }, async ($, e) => {
     const { Box, Markdown, Text } = $.ui.resolve(e)
+    const asked = (e.props.data ?? {}) as { journey?: string; seq?: number }
+    const shown = await read($, band)
+    const isOpen = !!shown && !shown.end && shown.kind === 'ask' && shown.journey === asked.journey && shown.seq === asked.seq
     return (
       <Box flexDirection="column" borderStyle="round" paddingX={1}>
         <Markdown text={String(e.props.text)} />
-        <Text dimColor>Esc in the dialog: answer with your next message instead.</Text>
+        <Text dimColor>
+          {isOpen ? 'Esc closes the dialog, and the rail still waits: answer with your next message, or /rails:rail abort.' : 'This question is closed.'}
+        </Text>
       </Box>
     )
   })
