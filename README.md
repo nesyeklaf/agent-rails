@@ -139,3 +139,7 @@ node --experimental-strip-types ux/screen.ts report /tmp/live.jsonl --out /tmp/r
 The smoke rails in `ux/rails/` exist only for these checks: `ux-ask` (the dialog, no model), `ux-progress` (a drive, a failing check and its fix, two rounds of parallel spawns, a receipt) and `ux-fail` (a failed journey, no model). A scenario's `rails` links them into a fresh temp folder as project rails, so they never show up in a real session. Use the design-doc scenario (about 20 minutes) only when the change concerns long journeys. `ux/smoke.ts move-37 be-delusional be-ambitious be-superintelligent be-superintelligent-log` runs the ported rails with a real model (about 3 minutes side by side).
 
 `ux/review.md` is the brief for a reviewer that reads a report as the owner would. Give it to a model of another family than the one that built the change.
+
+## License
+
+[MIT](LICENSE). The four rails ported from Dan McAteer's skills (`move-37`, `be-delusional`, `be-ambitious`, `be-superintelligent`) keep his MIT license; each folder's `NOTICE.md` has it.

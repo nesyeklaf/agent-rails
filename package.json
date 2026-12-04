@@ -1,7 +1,8 @@
 {
   "name": "agent-rails",
   "version": "0.1.0",
-  "description": "Rails for pi: skills whose course is a program. Code drives the session station by station; the agent works inside each station.",
+  "description": "Agent skills that run as a program, in pi and Claude Code. Code drives the session station by station; the agent works inside each station.",
+  "license": "MIT",
   "type": "module",
   "pi": {
     "extensions": [
