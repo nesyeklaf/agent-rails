@@ -15,6 +15,12 @@
       "timeout": 2700,
       "on": [
         {
+          "match": "No design doc needed",
+          "keys": [
+            "2"
+          ]
+        },
+        {
           "match": "◆ design-doc ·|\\[design-doc\\]",
           "keys": [
             "Enter"

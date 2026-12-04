@@ -129,7 +129,10 @@ export default rail({
         : "Plan: " + plan.total + " words (score " + weight.score + ": " + (weight.why.join(", ") || "nothing raises it") + ").\n" + budgetsOf(plan) + "\n\nWhat each section says:\n" + outlineOf(plan);
       const choices = (plan.none ? ["ok", "write one anyway"] : last ? ["ok", "stop"] : ["ok", "smaller", "bigger", "stop"]).map((label) => ({ label, description: PLAN_CHOICES[plan.none ? "none-" + label : label] }));
       const answer = await j.ask("confirm-plan", { text, choices });
-      if (answer === "stop" || (plan.none && answer === "ok")) return { path: "", plan: summaryOf(plan, weight), stopped: answer === "stop" };
+      if (answer === "stop" || (plan.none && answer === "ok")) {
+        const outcome = answer === "stop" ? "stopped at the plan, no doc written" : "no design doc needed: the plan goes into the issue or PR";
+        return { outcome, path: "", plan: summaryOf(plan, weight), stopped: answer === "stop" };
+      }
       if (answer === "write one anyway") {
         plan = { ...plan, none: "" };
         continue;
