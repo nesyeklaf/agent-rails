@@ -56,7 +56,7 @@ The smoke rails in `ux/rails/` exist only for these checks: `ux-ask` (the dialog
 `docs/demo.tape` records the README's first run (`be-ambitious` in Claude Code) with [VHS](https://github.com/charmbracelet/vhs). It needs `vhs`, a logged-in `claude` and the plugin installed:
 
 ```bash
-vhs docs/demo.tape   # writes docs/demo.gif
+env -i HOME=$HOME PATH=$PATH TERM=xterm-256color LANG=C.UTF-8 vhs docs/demo.tape   # writes docs/demo.gif, about 40 s at double speed
 ```
 
-The run uses a real model, so the text differs from take to take; check the GIF before you commit it.
+`env -i` keeps the variables of a Claude Code session you run it from out of the recording. Point `HOME` at a home where only the rails plugin is installed, or your own rails show up. The run uses a real model, so the text differs from take to take; check the GIF before you commit it. The welcome screen shows the logged-in account's plan.
