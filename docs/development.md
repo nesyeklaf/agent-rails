@@ -46,6 +46,8 @@ At an `ask`, the module draws the question:
 2. At `turn.complete` it appends the question as a `rails.ask` card and opens `$.ui.ask` with the choices. With `comment`, every choice but the first asks a second time, for an optional note.
 3. The answer goes in through `$.prompt.submit` as the owner's prompt, `change: <note>`. The UserPromptSubmit hook reads it the way it reads a typed answer.
 
+The band above the prompt (`ui.render` on `AbovePrompt`) draws from two `$.state` values that `hooks/state.d.ts` declares: the journey at its station, and the time. While a station works, a `$.clock.every` timer moves the time each second. While a command or subagent runs, it also runs `hook.ts view` every three seconds, since the Stop hook holds the turn and no other event comes then. A subagent writes its `stream-json` events to a file next to the logbook, and `view` counts its tool calls from that file. Toasts come from the difference between two views of one journey.
+
 The dialog is an AskUserQuestion call, which the PreToolUse guard refuses at an `ask`. So the module runs `hook.ts asking` just before the dialog, and the guard lets the next AskUserQuestion through once. When the dialog is dismissed, or the question has more than four choices, the owner answers with a message. In `claude -p` the question stays in the chat.
 
 ```bash

@@ -102,7 +102,7 @@ test("a journey with every station kind runs to its end through the hooks", asyn
 	const asked = await hook("stop");
 	assert.ok(asked && "systemMessage" in asked, "the question goes to the owner, the turn ends");
 	assert.match(reasonOf(asked), /Review: three lines\n1\. ship\n2\. redo/);
-	assert.equal(readFileSync(join(base, "child-args"), "utf8").trim(), "-p --output-format json --no-session-persistence --setting-sources  --strict-mcp-config --tools Read --allowedTools Read");
+	assert.equal(readFileSync(join(base, "child-args"), "utf8").trim(), "-p --output-format stream-json --verbose --no-session-persistence --setting-sources  --strict-mcp-config --tools Read --allowedTools Read");
 	assert.match(readFileSync(join(base, "child-prompt"), "utf8"), /Review NOTES\.md\./);
 	assert.deepEqual(await hook("stop"), asked, "a second stop while the owner thinks repeats the question");
 
@@ -142,7 +142,7 @@ test("view says where the journey stands for the rails-ui module, and writes not
 	const before = readFileSync(book, "utf8");
 	const { journey, ...first } = (await look()) as { journey: string };
 	assert.match(journey, /^j-\w+$/);
-	assert.deepEqual(first, { kind: "drive", rail: "proto", station: "plan", seq: 0, steps: [], shown: false });
+	assert.deepEqual(first, { kind: "drive", rail: "proto", station: "plan", seq: 0, steps: [], since: "2026-12-04T10:00:00.000Z", shown: false });
 	assert.equal(readFileSync(book, "utf8"), before, "reading the view leaves the logbook as it was");
 
 	await hook("stop");
@@ -165,6 +165,31 @@ test("view says where the journey stands for the rails-ui module, and writes not
 	await hook("stop", { last_assistant_message: "Done." });
 	const ended = await look();
 	assert.deepEqual(ended.kind === "ended" && { outcome: ended.outcome, last: ended.steps.at(-1)?.station }, { outcome: "done", last: "wrap" });
+});
+
+test("while a subagent runs, the view counts its tool calls, and the run step says it passed", async () => {
+	const { base, env, hook, tool, project } = setup();
+	// This claude reports one Read, asks the real hook.ts for the view meanwhile, then answers.
+	const hookTs = fileURLToPath(new URL("../src/claude/hook.ts", import.meta.url));
+	const event = JSON.stringify({ type: "assistant", message: { content: [{ type: "tool_use", name: "Read" }] } });
+	writeFileSync(
+		env.claude,
+		`#!/bin/sh\ncat > /dev/null\nprintf '%s\\n' '${event}'\n` +
+			`echo '{"session_id":"s1","cwd":"${project}"}' | env -u RAILS_CLAUDE_CHILD CLAUDE_PLUGIN_DATA="${env.dataDir}" CLAUDE_PROJECT_DIR="${project}" node --experimental-strip-types --no-warnings "${hookTs}" view > "${base}/child-view"\n` +
+			`printf '%s\\n' '{"type":"result","is_error":false,"result":"{\\"ok\\": true, \\"why\\": \\"fine\\"}"}'\n`,
+	);
+	await tool(BOARD, { rail: "proto", input: { topic: "tea" } });
+	await hook("stop");
+	await tool(SUBMIT, { value: { steps: ["boil"] } });
+	await hook("stop");
+	await tool(SUBMIT, { value: { path: "NOTES.md" } });
+	await hook("stop");
+	const during = JSON.parse(readFileSync(join(base, "child-view"), "utf8"));
+	assert.deepEqual({ kind: during.kind, station: during.station, calls: during.activity?.calls, tool: during.activity?.tool }, { kind: "spawn", station: "review", calls: 1, tool: "Read" });
+	assert.deepEqual(during.steps.find((s: { station: string }) => s.station === "verify"), { seq: 2, kind: "run", station: "verify", ok: true });
+	const after = await view({ session_id: "s1", cwd: project }, env);
+	assert.equal(after.kind, "ask");
+	assert.equal("activity" in after, false, "the event file is gone once the subagent is done");
 });
 
 test("with the rails-ui module attached, the stop leaves the question to it and the answer goes in as before", async () => {

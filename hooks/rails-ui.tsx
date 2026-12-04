@@ -2,9 +2,11 @@
 // (src/claude/hook.ts); this module only reads where the journey stands, through `hook.ts view`, draws it, and
 // asks the owner the rail's questions in Claude Code's own dialog. Without it (a Claude Code without hooks
 // modules), rails work as before, in plain text.
+import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register } from 'claude-code'
 
 import type { View } from '../src/claude/view.ts'
+import type { Band } from './state'
 
 /** A journey at a station; at an ask, the view carries the question. */
 type Asking = Extract<View, { station: string }>
@@ -13,6 +15,13 @@ type Asking = Extract<View, { station: string }>
 const asked = new Set<string>()
 /** Whether this session has a person to ask: then the engine leaves the questions to this module. */
 const session = { attached: false }
+
+const band = atom({ plugin: 'rails', key: 'band' } as const, null)
+const clock = atom({ plugin: 'rails', key: 'now' } as const, 0)
+/** The view drawn last, to tell what changed: a station done, a journey ended. */
+const seen: { view?: View } = {}
+/** While a station works, a timer moves the band's clock each second, and looks again every third while a command or subagent runs (the stop holds every other event then). */
+const ticking: { timer?: { cancel(): void }; ticks: number; busy: boolean } = { ticks: 0, busy: false }
 
 /** Runs `hook.ts view` (or `attach`, `asking`); undefined when the engine cannot say (the reason goes to the debug log). */
 async function look($: EngineInterface, command: 'view' | 'attach' | 'asking' = 'view'): Promise<View | undefined> {
@@ -28,23 +37,74 @@ async function look($: EngineInterface, command: 'view' | 'attach' | 'asking' = 
   return JSON.parse(ran.stdout)
 }
 
-/** The status line, under the plugin's name: the rail and its station while a journey runs, nothing otherwise. */
-function statusOf(view: View | undefined): string | undefined {
-  if (!view || view.kind === 'none' || view.kind === 'ended') return undefined
-  const doing = view.kind === 'ask' ? 'waits for you' : view.kind === 'drive' ? 'agent works' : `${view.kind}s`
-  return `${view.rail} › ${view.station} · ${doing}`
+/** What the band shows for a view: the journey at its station, or null. */
+function bandOf(view: View | undefined): Band | null {
+  if (!view || !('station' in view)) return null
+  const { rail, station, seq, kind, since, steps, activity } = view
+  return {
+    rail, station, seq, kind,
+    since: Date.parse(since),
+    done: steps.map(step => (step.ok === undefined ? { station: step.station } : { station: step.station, ok: step.ok })),
+    ...(activity ? { activity: { calls: activity.calls, ...(activity.tool ? { tool: activity.tool } : {}), at: Date.parse(activity.at) } } : {}),
+  }
+}
+
+/** Toasts for what happened between two views of one journey: a command or subagent done, the journey's end. */
+function newsOf(before: View | undefined, after: View | undefined): string[] {
+  if (!before || !after || !('journey' in before) || !('journey' in after) || before.journey !== after.journey) return []
+  const news = after.steps
+    .filter(step => !before.steps.some(old => old.seq === step.seq))
+    .flatMap(step => (step.kind === 'run' ? [step.ok ? `✓ ${step.station} passed` : `✗ ${step.station} failed`] : step.kind === 'spawn' ? [`✓ ${step.station}: subagent done`] : []))
+  if (after.kind === 'ended' && before.kind !== 'ended') {
+    news.push(after.outcome === 'done' ? `${after.rail} done` : after.outcome === 'aborted' ? `${after.rail} aborted` : `${after.rail} failed${after.error ? `: ${after.error.slice(0, 120)}` : ''}`)
+  }
+  return news
 }
 
 async function refresh($: EngineInterface, command: 'view' | 'attach' = 'view'): Promise<View | undefined> {
   try {
     const view = await look($, command)
-    $.ui.status(statusOf(view))
+    const before = seen.view
+    seen.view = view
+    for (const text of newsOf(before, view)) $.ui.toast(text)
+    const shown = bandOf(view)
+    const now = await $.clock.now()
+    await update($, band, () => shown)
+    await update($, clock, () => now)
+    const working = shown !== null && shown.kind !== 'ask'
+    if (working && !ticking.timer) ticking.timer = $.clock.every(1000, () => void tick($))
+    if (!working && ticking.timer) {
+      ticking.timer.cancel()
+      ticking.timer = undefined
+    }
     return view
   } catch (error) {
-    $.ui.log(`rails status: ${error}`, { to: 'debug' })
+    $.ui.log(`rails band: ${error}`, { to: 'debug' })
     return undefined
   }
 }
+
+async function tick($: EngineInterface): Promise<void> {
+  ticking.ticks += 1
+  const now = await $.clock.now()
+  await update($, clock, () => now)
+  const kind = seen.view?.kind
+  if (ticking.ticks % 3 !== 0 || ticking.busy || (kind !== 'spawn' && kind !== 'run')) return
+  ticking.busy = true
+  try {
+    await refresh($)
+  } finally {
+    ticking.busy = false
+  }
+}
+
+/** 75 s as 1:15. */
+function clockText(ms: number): string {
+  const seconds = Math.max(0, Math.floor(ms / 1000))
+  return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`
+}
+
+const DOING = { drive: 'agent works', ask: 'waits for you', run: 'command runs', spawn: 'subagent works' } as const
 
 /** The question as a card in the transcript: where it comes from, the rail's text, and what each choice does. */
 function cardOf(view: Asking): string {
@@ -76,6 +136,7 @@ async function askOwner($: EngineInterface, view: Asking): Promise<void> {
   if (!question) return
   const labels = question.choices.map(c => c.label)
   await $.session.append({ message: { type: 'system', content: [{ type: 'text', text: cardOf(view) }], name: 'rails.ask' } })
+  $.ui.notify(`${view.rail} › ${view.station}: ${view.title ?? 'waits for you'}`).catch(() => undefined)
   const later = (why?: unknown) => {
     if (why) $.ui.log(`rails ask: ${why}`, { to: 'debug' })
     $.ui.toast('Answer the rail with your next message: a choice or its number, then a note.')
@@ -151,6 +212,32 @@ export const register: Register = on => {
     await askOwner($, view)
     return completed
   }).catch(($, e, next) => next(e))
+
+  on('ui.render', { component: 'AbovePrompt' }, async ($, e, next) => {
+    const shown = await read($, band)
+    if (e.props.hasSurvey || !shown) return next(e)
+    const now = await read($, clock)
+    const { Box, Text } = $.ui.resolve(e)
+    const done = shown.done.slice(-4).map(d => `${d.station}${d.ok === false ? ' ✗' : ' ✓'}`)
+    const more = shown.done.length > 4 ? `${shown.done.length - 4} more · ` : ''
+    const activity = shown.activity
+    return (
+      <Box flexDirection="column">
+        <Text>
+          <Text bold>{shown.rail}</Text> › {shown.station} <Text dimColor>#{shown.seq}</Text> · {DOING[shown.kind]}
+          {shown.kind === 'ask' ? '' : ` · ${clockText(now - shown.since)}`}
+        </Text>
+        {shown.kind === 'spawn' ? (
+          <Text dimColor>
+            {activity
+              ? `  subagent: ${activity.calls ? `${activity.calls} tool call${activity.calls === 1 ? '' : 's'}, last ${activity.tool}` : 'thinking'} · last output ${clockText(now - activity.at)} ago`
+              : '  subagent starting'}
+          </Text>
+        ) : null}
+        {done.length ? <Text dimColor>{`  ${more}${done.join(' · ')}`}</Text> : null}
+      </Box>
+    )
+  })
 
   on('ui.render', { plugin: 'rails', component: 'ask' }, ($, e) => {
     const { Box, Markdown, Text } = $.ui.resolve(e)
