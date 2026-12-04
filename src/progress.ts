@@ -30,7 +30,13 @@ export function brief(result: unknown): string {
 	if (typeof result !== "object") return String(result);
 	// What a person checks first: plain values and the flags that are set. Nested objects and unset flags are noise here;
 	// the whole result stays in the journal and in the message's details.
+	// A flat object such as an answer with a comment reads as "note: change — shorter".
+	const flat = (v: unknown) =>
+		v && typeof v === "object" && !Array.isArray(v) && Object.values(v).every((x) => typeof x !== "object" || x === null)
+			? Object.values(v).filter((x) => x !== "" && x !== undefined && x !== null && x !== false).join(" — ")
+			: undefined;
 	return Object.entries(result as Record<string, unknown>)
+		.map(([k, v]): [string, unknown] => [k, typeof v === "object" ? flat(v) : v])
 		.filter(([, v]) => v !== "" && v !== undefined && v !== null && v !== false && typeof v !== "object")
 		.map(([k, v]) => (v === true ? k : `${k}: ${v}`))
 		.join(" · ");
@@ -130,8 +136,9 @@ export class Progress {
 			this.group.clear();
 			this.groupDone = 0;
 		}
+		// Four lens spawns side by side are one round of lens, not four.
+		if (![...this.group.values()].includes(info.station)) this.visits.set(info.station, (this.visits.get(info.station) ?? 0) + 1);
 		this.group.set(info.seq, info.station);
-		this.visits.set(info.station, (this.visits.get(info.station) ?? 0) + 1);
 		const doing = info.kind === "ask" ? "waiting for your answer" : info.kind === "spawn" ? "starting" : info.kind === "run" ? "running" : "working";
 		this.running.set(info.seq, { seq: info.seq, station: info.station, kind: info.kind, since: now, doing, doingSince: now, heard: now, calls: 0 });
 	}

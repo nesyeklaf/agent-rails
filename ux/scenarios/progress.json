@@ -1,0 +1,28 @@
+{
+  "rails": [
+    "ux/rails/ux-progress"
+  ],
+  "steps": [
+    {
+      "type": "text",
+      "text": "/rail:ux-progress"
+    },
+    {
+      "keys": [
+        "Enter"
+      ]
+    },
+    {
+      "watch": "ux-progress (done|failed|paused|aborted)",
+      "timeout": 600,
+      "on": [
+        {
+          "match": "^ ?◆ ux-progress · ",
+          "keys": [
+            "Enter"
+          ]
+        }
+      ]
+    }
+  ]
+}

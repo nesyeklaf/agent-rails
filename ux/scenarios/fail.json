@@ -1,0 +1,42 @@
+{
+  "rails": [
+    "ux/rails/ux-fail"
+  ],
+  "steps": [
+    {
+      "type": "text",
+      "text": "/rail:ux-fail"
+    },
+    {
+      "keys": [
+        "Enter"
+      ]
+    },
+    {
+      "wait": "^ ?◆ ux-fail · ",
+      "timeout": 30
+    },
+    {
+      "sleep": 2
+    },
+    {
+      "keys": [
+        "Enter"
+      ]
+    },
+    {
+      "wait": "ux-fail (done|failed)",
+      "timeout": 30
+    },
+    {
+      "sleep": 3
+    },
+    {
+      "type": "text",
+      "text": "hi"
+    },
+    {
+      "sleep": 2
+    }
+  ]
+}

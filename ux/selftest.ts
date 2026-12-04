@@ -1,7 +1,9 @@
 // Self-test: start pi in a detached tmux pane at the owner's phone size, drive it by a scenario, record every screen.
 //   node ux/selftest.ts ux/scenarios/design-doc.json [--model anthropic/claude-haiku-5-5] [--thinking high] [--out DIR] [-- PI_ARGS...]
 // Arguments after -- go to pi, e.g. -- --no-extensions -e ../pi-rails-ux/src/index.ts to test a work tree.
-// A scenario is JSON: { "cwd"?: "...", "steps": Step[] }. Steps:
+// A scenario is JSON: { "cwd"?: "...", "rails"?: ["ux/rails/<name>"], "steps": Step[] }. Without cwd it runs in a
+// fresh temp folder. "rails" (paths relative to the repo) are linked into <cwd>/.pi/rails and pi gets --approve.
+// Steps:
 //   { "type": "text", "text": "..." }            types literal text
 //   { "keys": ["Enter"] }                          sends tmux key names
 //   { "wait": "regex", "timeout"?: 60 }            waits until the screen matches
@@ -9,9 +11,9 @@
 //   { "watch": "regex", "timeout"?: 1800, "on": [{ "match": "regex", "keys": [...] , "text"?: "..." }] }
 //       waits for the end pattern; whenever a screen matches an "on" rule, answers it once per appearance.
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { basename, join, resolve } from "node:path";
 import { Recorder, readFrames, report } from "./screen.ts";
 
 type Rule = { match: string; keys?: string[]; text?: string };
@@ -34,7 +36,7 @@ if (!file) {
 	console.error("usage: selftest.ts SCENARIO.json [--model M] [--thinking T] [--cols 61] [--rows 31] [--out DIR]");
 	process.exit(2);
 }
-const scenario = JSON.parse(readFileSync(file, "utf8")) as { cwd?: string; steps: Step[] };
+const scenario = JSON.parse(readFileSync(file, "utf8")) as { cwd?: string; rails?: string[]; steps: Step[] };
 const name = file.replace(/^.*\//, "").replace(/\.json$/, "");
 const out = resolve(flag("out", join("/tmp", `ux-${name}-${new Date().toISOString().replace(/[:.]/g, "-")}`)));
 mkdirSync(out, { recursive: true });
@@ -42,10 +44,20 @@ const cwd = scenario.cwd ? resolve(scenario.cwd) : mkdtempSync(join(tmpdir(), "u
 const socket = "pi-rails-ux";
 const target = `ux-${process.pid}`;
 const tmux = (...a: string[]) => execFileSync("tmux", ["-L", socket, ...a], { encoding: "utf8" });
-const pi = ["pi", "--model", flag("model", "anthropic/claude-haiku-5-5"), "--thinking", flag("thinking", "high"), "--session-dir", join(out, "sessions"), ...piArgs];
+for (const rail of scenario.rails ?? []) {
+	mkdirSync(join(cwd, ".pi", "rails"), { recursive: true });
+	symlinkSync(resolve(import.meta.dirname, "..", rail), join(cwd, ".pi", "rails", basename(rail)));
+}
+const approve = scenario.rails?.length ? ["--approve"] : [];
+const pi = ["pi", "--model", flag("model", "anthropic/claude-haiku-5-5"), "--thinking", flag("thinking", "high"), "--session-dir", join(out, "sessions"), ...approve, ...piArgs];
 
 tmux("new-session", "-d", "-s", target, "-x", flag("cols", "61"), "-y", flag("rows", "31"), "-c", cwd, pi.map((p) => `'${p}'`).join(" "));
 tmux("set-option", "-t", target, "remain-on-exit", "on");
+try {
+	// pi warns about Shift+Enter without these, and the warning takes screen rows the owner would not see
+	tmux("set-option", "-s", "extended-keys", "on");
+	tmux("set-option", "-s", "extended-keys-format", "csi-u");
+} catch {}
 const rec = new Recorder({ kind: "tmux", socket, target }, join(out, "frames.jsonl"), { every: 250 }).start();
 const log: string[] = [];
 const say = (line: string) => {

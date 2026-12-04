@@ -108,6 +108,20 @@ test("progress marks a journey that waits for the owner, and shows the answer th
 	assert.match(p.lines(61, 4000).at(-1) ?? "", /✓ you chose ok/);
 });
 
+test("spawns of one station side by side are one round, the next group is round 2", () => {
+	const p = new Progress("ux-progress", 0);
+	for (const seq of [1, 2, 3, 4]) p.start({ seq, station: "lens", kind: "spawn" }, 0);
+	assert.match(p.lines(61, 1000)[0], /lens ×4 subagents · 0 done ·/);
+	assert.doesNotMatch(p.lines(61, 1000)[0], /round/);
+	for (const seq of [1, 2, 3, 4]) p.done(seq, {}, 2000);
+	for (const seq of [5, 6]) p.start({ seq, station: "lens", kind: "spawn" }, 2000);
+	assert.match(p.lines(61, 3000)[0], /lens ×2 subagents · 0 done · round 2 ·/);
+});
+
+test("the receipt shows an answer with its comment", () => {
+	assert.equal(brief({ pick: "roomy", note: { choice: "change", comment: "shorter please" }, plan: { sections: [1] } }), "pick: roomy · note: change — shorter please");
+});
+
 test("a finished journey leaves a receipt: outcome, time and the result's plain fields", () => {
 	const p = new Progress("design-doc", 0);
 	p.start({ seq: 1, station: "frame", kind: "drive" }, 0);

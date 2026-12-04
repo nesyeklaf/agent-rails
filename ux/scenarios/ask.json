@@ -1,0 +1,119 @@
+{
+  "rails": [
+    "ux/rails/ux-ask"
+  ],
+  "steps": [
+    {
+      "type": "text",
+      "text": "/rail:ux-ask"
+    },
+    {
+      "keys": [
+        "Enter"
+      ]
+    },
+    {
+      "wait": "^ ?◆ ux-ask · ",
+      "timeout": 30
+    },
+    {
+      "sleep": 2
+    },
+    {
+      "keys": [
+        "Down"
+      ]
+    },
+    {
+      "sleep": 1
+    },
+    {
+      "keys": [
+        "Enter"
+      ]
+    },
+    {
+      "wait": "Pick one of many",
+      "timeout": 15
+    },
+    {
+      "sleep": 2
+    },
+    {
+      "keys": [
+        "d"
+      ]
+    },
+    {
+      "sleep": 2
+    },
+    {
+      "keys": [
+        "Down",
+        "Down",
+        "Down"
+      ]
+    },
+    {
+      "sleep": 1
+    },
+    {
+      "keys": [
+        "d"
+      ]
+    },
+    {
+      "sleep": 1
+    },
+    {
+      "keys": [
+        "Down",
+        "Down"
+      ]
+    },
+    {
+      "sleep": 1
+    },
+    {
+      "keys": [
+        "Enter"
+      ]
+    },
+    {
+      "wait": "Confirm with a note",
+      "timeout": 15
+    },
+    {
+      "sleep": 2
+    },
+    {
+      "keys": [
+        "Down"
+      ]
+    },
+    {
+      "keys": [
+        "Enter"
+      ]
+    },
+    {
+      "sleep": 1.5
+    },
+    {
+      "type": "text",
+      "text": "shorter please"
+    },
+    {
+      "sleep": 1
+    },
+    {
+      "keys": [
+        "Enter"
+      ]
+    },
+    {
+      "wait": "ux-ask (done|failed)",
+      "timeout": 15
+    }
+  ]
+}
