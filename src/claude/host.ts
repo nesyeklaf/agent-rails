@@ -5,6 +5,7 @@
 //   stop    Stop: runs run and spawn stations, then blocks the stop with the next drive brief, or lets the turn end.
 //   prompt  UserPromptSubmit: the owner's message answers an open ask station; /rails:rail lists, checks and starts rails.
 //   session SessionStart: tells the agent which rails it may start.
+//   view    not a hook: prints where the session's latest journey stands, as JSON, for the rails-ui hooks module.
 import { spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync } from "node:fs";
@@ -17,6 +18,7 @@ import { type SkillRef, stationPrompt, SUBMIT } from "../prompt.ts";
 import { findRail, listRails, type RailRoot } from "../registry.ts";
 import { check, coerce, type JsonSchema, parseAnswer } from "../schema.ts";
 import { baseName, inside } from "../session.ts";
+import type { View } from "./view.ts";
 
 export type HookEvent = "pre" | "stop" | "prompt" | "session";
 
@@ -163,8 +165,11 @@ export function createHost(input: HookInput, env: Env) {
 		return { start, mine: all.filter((r) => r.journey === start.journey) };
 	}
 
-	/** Replays the open journey up to where it waits. With execute false, run and spawn stations wait instead of running. */
-	async function advance(execute: boolean): Promise<State> {
+	/**
+	 * Replays the open journey up to where it waits. With execute false, run and spawn stations wait instead of running.
+	 * With write false, nothing goes into the logbook, not even the end the replay reaches.
+	 */
+	async function advance(execute: boolean, write = true): Promise<State> {
 		const current = open();
 		if (!current) return { kind: "none" };
 		const { start, mine } = current;
@@ -214,7 +219,7 @@ export function createHost(input: HookInput, env: Env) {
 			executors,
 			record: (r) => {
 				if (r.t === "pause") return;
-				add(r);
+				if (write) add(r);
 				if (r.t === "end") end = r;
 			},
 		});
@@ -543,7 +548,28 @@ export function createHost(input: HookInput, env: Env) {
 		return { hookSpecificOutput: { hookEventName: "UserPromptSubmit", additionalContext: context } };
 	}
 
-	return { pre, stop, prompt, session, book };
+	async function view(): Promise<View> {
+		const all = read();
+		const start = all.filter((r): r is StartRecord => r.t === "start").at(-1);
+		if (!start) return { kind: "none" };
+		const mine = all.filter((r) => r.journey === start.journey);
+		const steps = mine.filter((r): r is CallRecord => r.t === "call").map((r) => ({ seq: r.seq, kind: r.kind, station: r.station }));
+		const base = { rail: start.rail, journey: start.journey, steps };
+		const ended = (end: EndRecord): View => ({ kind: "ended", ...base, outcome: end.outcome, ...(end.error ? { error: end.error } : {}) });
+		const end = mine.find((r): r is EndRecord => r.t === "end");
+		if (end) return ended(end);
+		const state = await advance(false, false);
+		if (state.kind === "none") return { kind: "none" };
+		if (state.kind === "ended") return ended(state.end);
+		const at = { kind: state.kind, ...base, station: state.station, seq: state.seq };
+		if (state.kind === "drive") return { ...at, shown: state.shown };
+		if (state.kind !== "ask") return at;
+		// The choices come from the rail's vm context; Array.from makes them plain arrays of this one.
+		const choices = Array.from(state.question.choices, (c) => (typeof c === "string" ? { label: c } : { label: c.label, ...(c.description ? { description: c.description } : {}) }));
+		return { ...at, shown: state.shown, question: { text: state.question.text ?? state.title, choices, comment: Boolean(state.question.comment) } };
+	}
+
+	return { pre, stop, prompt, session, view, book };
 }
 
 function askText(state: Extract<Waiting, { kind: "ask" }>): string {
@@ -554,4 +580,10 @@ function askText(state: Extract<Waiting, { kind: "ask" }>): string {
 export async function handle(event: HookEvent, input: HookInput, env: Env): Promise<HookOutput> {
 	const host = createHost(input, env);
 	return host[event]();
+}
+
+export type { View } from "./view.ts";
+
+export async function view(input: HookInput, env: Env): Promise<View> {
+	return createHost(input, env).view();
 }

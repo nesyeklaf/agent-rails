@@ -1,5 +1,8 @@
 {
   "description": "Rails: drive the session station by station",
+  "modules": [
+    "./rails-ui.tsx"
+  ],
   "hooks": {
     "SessionStart": [
       {

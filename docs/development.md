@@ -36,6 +36,25 @@ pnpm is the default and `pnpm-lock.yaml` pins the versions. `npm install` and `b
 
 A release that Claude Code users should get with `/plugin update` raises `version` in `.claude-plugin/plugin.json`, `package.json` and `src/claude/mcp.ts`.
 
+## The hooks module in Claude Code
+
+The engine runs in the command hooks (`src/claude/hook.ts`). What Claude Code draws for a journey comes from a hooks module, `hooks/rails-ui.tsx`, which `hooks/hooks.json` names under `modules` next to the command hooks. The module holds no journey state: it runs `hook.ts view`, which prints where the session's latest journey stands as JSON (`src/claude/view.ts` has the type) and writes nothing, and draws that. A Claude Code without hooks modules runs the command hooks alone, as before.
+
+```bash
+pnpm test:ui        # the module's tests in Claude Code's test kit (claude plugin test), on a copy of the plugin
+pnpm typecheck:ui   # needs .claude-plugin/types, which Claude Code lays when it loads the plugin from here:
+claude --plugin-dir . --settings '{"enabledPlugins":{"rails@agent-rails":false}}'   # this checkout, the installed copy off
+```
+
+What Claude Code 2.1.336 does, found with a probe module (December 2026):
+
+- `$.ui.ask` opens Claude Code's own question dialog from a hook; text typed under "Type something" comes back as the answer.
+- A row appended with `$.session.append({ message: { type: "system", name: "rails.<kind>", ... } })` is drawn by a `ui.render` hook on `{ plugin, component: "<kind>" }`, Markdown included. The terminal refuses Markdown right above the question dialog.
+- `$.prompt.submit` from `turn.complete` starts a turn and reaches the command hooks' UserPromptSubmit; from a `command.run` hook it is refused. A `prompt.submit` hook can attach `context` the model reads and the owner does not see.
+- The "Stop hook reported a problem" label has no `ui.render` component, so no hook redraws it.
+- The order at the end of a turn is `classic.Stop`, then `turn.complete`. `classic.Stop`'s `next(e)` answers the command hooks' block as `{ block }`.
+- Under Code Mode (`CLAUDE_CODE_EXPERIMENTAL_CODE_MODE`), PreToolUse fires for `REPL` and again for each call inside it under its own name; `tool.call` hears only the inner calls.
+
 ## UX checks
 
 Tests prove the code; they do not show what the owner sees. `ux/` records the screen instead:
