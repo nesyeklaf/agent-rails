@@ -21,7 +21,7 @@ const ROOT = fileURLToPath(new URL("..", import.meta.url)).replace(/\/$/, "");
 const DOCS = fileURLToPath(new URL("../docs/authoring.md", import.meta.url));
 const TYPES = join(ROOT, "types", "rails.d.ts");
 const DOCS_SECTION = [
-	"pi-rails documentation (read when the user asks about rails or /rail, and before writing or changing a rail):",
+	"agent-rails documentation (read when the user asks about rails or /rail, and before writing or changing a rail):",
 	`- Guide to building rails: ${DOCS}`,
 	`- Domain model (the words rails use): ${ROOT}/docs/domain-model.md`,
 	`- Example rail: ${ROOT}/rails/rfc`,
@@ -67,7 +67,7 @@ export function railCompletions(prefix: string, rails: AgentRail[], journeyIds: 
 	const items = names.filter((item) => item.label.startsWith(word)).map((item) => ({ value: `${command} ${item.label}`, label: item.label, description: item.description }));
 	return items.length ? items : null;
 }
-const DOCS_URL = "https://github.com/nesyeklaf/pi-rails/blob/main/docs/authoring.md";
+const DOCS_URL = "https://github.com/nesyeklaf/agent-rails/blob/main/docs/authoring.md";
 const PASS = "Pass it to the next station";
 const PAUSE = "Pause the journey and send it normally";
 const STOP = "Abort the journey";
@@ -520,7 +520,7 @@ export default function rails(pi: Pi) {
 
 function docsNote(): string {
 	return [
-		"How to build a rail (pi-rails):",
+		"How to build a rail (agent-rails):",
 		`- guide: ${DOCS}${existsSync(DOCS) ? "" : " (not found locally)"}`,
 		`- online: ${DOCS_URL}`,
 		"Read the guide before writing or changing a rail. Check a rail with /rail check <name> before running it.",

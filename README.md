@@ -1,4 +1,4 @@
-# pi-rails
+# agent-rails
 
 **Agent skills that run as a program.** A skill is a page of instructions the model is asked to follow. A rail is a short `rail.js` that runs the session instead: your code decides the next step, the agent does the work inside it, and what the agent may touch changes from step to step.
 
@@ -42,7 +42,7 @@ Rails run in [pi](https://pi.dev), a terminal coding agent.
 ## Install
 
 ```bash
-pi install git:github.com/nesyeklaf/pi-rails
+pi install git:github.com/nesyeklaf/agent-rails
 mkdir -p ~/.pi/agent/rails && ln -s <checkout>/rails/rfc ~/.pi/agent/rails/rfc
 ```
 
@@ -70,7 +70,7 @@ Rails are found in `<project>/.pi/rails/<name>/rail.js` (only in projects pi tru
 
 ## Cache safety
 
-Using rails never breaks the prompt cache. Everything pi-rails adds to the prefix is fixed when pi starts:
+Using rails never breaks the prompt cache. Everything agent-rails adds to the prefix is fixed when pi starts:
 
 - the tools `rail_submit` (a station's answer) and `rail_board` (the agent starts a rail),
 - their lines in the system prompt,

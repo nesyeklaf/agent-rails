@@ -1,5 +1,5 @@
 // What the owner meets when they use rails: starting a journey, writing while it runs, its stations failing or being
-// stopped, its end, and the /rail commands around it. Each test drives pi-rails through test/harness.ts the way pi
+// stopped, its end, and the /rail commands around it. Each test drives agent-rails through test/harness.ts the way pi
 // would and checks what the person sees or what lands in the session. CASES.md maps each case to its test.
 import assert from "node:assert/strict";
 import { writeFileSync } from "node:fs";

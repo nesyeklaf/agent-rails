@@ -1,6 +1,6 @@
-// A stand-in for pi that runs pi-rails the way the owner meets it: commands, typed messages, the agent's turns,
+// A stand-in for pi that runs agent-rails the way the owner meets it: commands, typed messages, the agent's turns,
 // tool calls through the station guard, questions in the TUI or over RPC, commands, subagent processes, the session's
-// journal. Tests script the agent and the person; everything pi-rails does in return is recorded.
+// journal. Tests script the agent and the person; everything agent-rails does in return is recorded.
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { chmodSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
@@ -238,7 +238,7 @@ export async function harness(options: Options = {}) {
 			assert.ok(command, `no command /${name}`);
 			await command.handler(args, ctx);
 		},
-		/** The owner writes a normal message. Returns pi-rails' verdict: handled (held) or continue. */
+		/** The owner writes a normal message. Returns agent-rails' verdict: handled (held) or continue. */
 		write: (text: string) => emit("input", { text, source: "interactive" }) as { action: string } | undefined,
 		/** The agent's own turn that calls rail_board; the turn then ends. */
 		async board(rail: string, input?: unknown) {

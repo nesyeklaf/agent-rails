@@ -1,5 +1,5 @@
 {
-  "name": "pi-rails",
+  "name": "agent-rails",
   "version": "0.1.0",
   "description": "Rails for pi: skills whose course is a program. Code drives the session station by station; the agent works inside each station.",
   "type": "module",

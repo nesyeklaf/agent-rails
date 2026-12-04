@@ -22,7 +22,7 @@ Minor:
    `structure check failed · agent fixing it`, then `structure check passed`. Screens #6–7, #23–25, #32–35, #43–45.
 5. The chat numbers the options ("option 2"), the dialog has its own order. Briefs say: name options, don't number them. Screens #17–19.
 6. Raw payloads wrap mid-word in the chat: tool calls show as `✓ write {"path":"notes.md","content":…}`. Seen in every
-   run; this rendering most likely comes from codemode's nested tool calls, not from pi-rails; check before changing.
+   run; this rendering most likely comes from codemode's nested tool calls, not from agent-rails; check before changing.
    The footer's model label is clipped at 61 columns (pi's footer). Screens #3, #5–7, #10, #20, #24, #32, #34, #42–44.
 7. The design-doc agent leaves a `.scratch/` folder of its own experiments in the project (round3b clone). Briefs
    could name a scratch place under `/tmp`, or the publish step could list untracked files before committing.

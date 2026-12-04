@@ -1,5 +1,5 @@
 // Types for rail.js. Put "// @ts-check" and a reference to this file at the top of rail.js,
-// and your editor checks the rail without changing how pi runs it. Copied by /rail new from pi-rails.
+// and your editor checks the rail without changing how pi runs it. Copied by /rail new from agent-rails.
 
 /** An input or output shape: "text", "number", "boolean", "a | b" (choices), "text?" (optional), "text[]", [shape], { key: shape }. */
 type RailShape = string | RailShape[] | { [key: string]: RailShape };

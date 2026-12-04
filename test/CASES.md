@@ -1,6 +1,6 @@
 # What the owner meets, and the test that pins it
 
-Every user-facing or user-affecting case, with the test that checks it. `flows` is test/flows.test.ts (pi-rails driven
+Every user-facing or user-affecting case, with the test that checks it. `flows` is test/flows.test.ts (agent-rails driven
 through test/harness.ts like pi would), `ux`, `units`, `journey`, `design-doc` are the other files in test/, `e2e` is
 e2e/run.ts on a real pi with a real model. A new behavior gets a line here and a test; a case without a test is listed
 under Not tested, with the reason.

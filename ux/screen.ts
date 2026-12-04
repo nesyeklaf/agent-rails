@@ -1,4 +1,4 @@
-// Screen recorder for pi-rails UX checks: grabs what a terminal shows, frame by frame.
+// Screen recorder for agent-rails UX checks: grabs what a terminal shows, frame by frame.
 // Sources: a herdr pane (the owner's live screen) or a tmux pane (a self-test).
 import { execFileSync } from "node:child_process";
 import { appendFileSync, readFileSync, writeFileSync } from "node:fs";
