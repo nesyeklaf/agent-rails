@@ -35,7 +35,7 @@ export default rail({
         text: [`Field: ${up.field}`, `Check: ${up.check.what} · pass: ${up.check.pass} · fail: ${up.check.fail}`, "", up.prompt].join("\n"),
         choices: [
           { label: "run", description: "hand this prompt to the agent now" },
-          { label: "change", description: "write it again with your note (n)" },
+          { label: "change", description: "write it again with your note" },
           { label: "stop", description: "end here; the prompt stays in the result" },
         ],
         comment: true,

@@ -15,7 +15,9 @@ export type View =
 			steps: ViewStep[];
 			/** drive: the station's brief has been handed to the agent. ask: the question has been put to the owner. */
 			shown?: boolean;
-			/** ask: the question as the owner should see it. */
+			/** ask: the station's title, a short question. */
+			title?: string;
+			/** ask: the question as the owner should see it. With comment, every choice but the first takes an optional note. */
 			question?: { text: string; choices: { label: string; description?: string }[]; comment: boolean };
 	  }
 	| { kind: "ended"; rail: string; journey: string; steps: ViewStep[]; outcome: "done" | "failed" | "aborted"; error?: string };

@@ -40,6 +40,14 @@ A release that Claude Code users should get with `/plugin update` raises `versio
 
 The engine runs in the command hooks (`src/claude/hook.ts`). What Claude Code draws for a journey comes from a hooks module, `hooks/rails-ui.tsx`, which `hooks/hooks.json` names under `modules` next to the command hooks. The module holds no journey state: it runs `hook.ts view`, which prints where the session's latest journey stands as JSON (`src/claude/view.ts` has the type) and writes nothing, and draws that. A Claude Code without hooks modules runs the command hooks alone, as before.
 
+At an `ask`, the module draws the question:
+
+1. At `session.start`, in a session with a person at the prompt (`isInteractive`), it runs `hook.ts attach`. That leaves a marker next to the logbook, and from then on the Stop hook no longer prints the question into the chat.
+2. At `turn.complete` it appends the question as a `rails.ask` card and opens `$.ui.ask` with the choices. With `comment`, every choice but the first asks a second time, for an optional note.
+3. The answer goes in through `$.prompt.submit` as the owner's prompt, `change: <note>`. The UserPromptSubmit hook reads it the way it reads a typed answer.
+
+The dialog is an AskUserQuestion call, which the PreToolUse guard refuses at an `ask`. So the module runs `hook.ts asking` just before the dialog, and the guard lets the next AskUserQuestion through once. When the dialog is dismissed, or the question has more than four choices, the owner answers with a message. In `claude -p` the question stays in the chat.
+
 ```bash
 pnpm test:ui        # the module's tests in Claude Code's test kit (claude plugin test), on a copy of the plugin
 pnpm typecheck:ui   # needs .claude-plugin/types, which Claude Code lays when it loads the plugin from here:
@@ -48,7 +56,7 @@ claude --plugin-dir . --settings '{"enabledPlugins":{"rails@agent-rails":false}}
 
 What Claude Code 2.1.336 does, found with a probe module (December 2026):
 
-- `$.ui.ask` opens Claude Code's own question dialog from a hook; text typed under "Type something" comes back as the answer.
+- `$.ui.ask` opens Claude Code's own question dialog from a hook; text typed under "Type something" comes back as the answer. It is an AskUserQuestion tool call, so command PreToolUse hooks see it and can refuse it. The options show labels only.
 - A row appended with `$.session.append({ message: { type: "system", name: "rails.<kind>", ... } })` is drawn by a `ui.render` hook on `{ plugin, component: "<kind>" }`, Markdown included. The terminal refuses Markdown right above the question dialog.
 - `$.prompt.submit` from `turn.complete` starts a turn and reaches the command hooks' UserPromptSubmit; from a `command.run` hook it is refused. A `prompt.submit` hook can attach `context` the model reads and the owner does not see.
 - The "Stop hook reported a problem" label has no `ui.render` component, so no hook redraws it.
