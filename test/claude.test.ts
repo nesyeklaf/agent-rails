@@ -7,10 +7,12 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { answer, type Env, type HookEvent, type HookInput, type HookOutput, handle, view } from "../src/claude/host.ts";
+import { agents, answer, type Env, type HookEvent, type HookInput, type HookOutput, handle, view } from "../src/claude/host.ts";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 process.env.RAILS_SANDBOX = "off";
+// Inside a rail's subagent (claude -p) this is set and would silence every hook.ts these tests spawn.
+delete process.env.RAILS_CLAUDE_CHILD;
 
 const PROTO = `export default rail({
   description: "Test rail with every station kind.",
@@ -106,7 +108,8 @@ test("a journey with every station kind runs to its end through the hooks", asyn
 	assert.match(readFileSync(join(base, "child-prompt"), "utf8"), /Review NOTES\.md\./);
 	assert.deepEqual(await hook("stop"), asked, "a second stop while the owner thinks repeats the question");
 
-	assert.match(reasonOf(await hook("prompt", { prompt: "maybe" })), /Start your answer with one of the choices/);
+	assert.match(reasonOf(await hook("prompt", { prompt: "maybe" })), /The owner wrote this themselves[^]*Do not answer the rail's question for them/, "a message that is no choice goes to the agent");
+	assert.match(reasonOf(await hook("stop")), /Review: three lines\n1\. ship\n2\. redo/, "after it the question is put again");
 	const answered = await hook("prompt", { prompt: "1: looks good" });
 	assert.match(reasonOf(answered), /answered the rail's question \(approve\): "ship"\. The rail continues[\s\S]*Wrap up: ship\./);
 
@@ -130,6 +133,168 @@ test("a drive station takes its value from the text, nudges once, then fails", a
 	const failed = await hook("stop", { last_assistant_message: "still seven" });
 	assert.ok(failed && "systemMessage" in failed, "a failed journey does not start another turn");
 	assert.match(reasonOf(failed), /failed: station give ended without a valid rail_submit \(last text: still seven\)/);
+});
+
+test("a station whose tool limit blocks the agent pauses instead of failing, and abort closes it", async () => {
+	const { env, hook, tool, project } = setup();
+	await tool(BOARD, { rail: "one" });
+	await hook("stop");
+	// Like Code Mode before 0.2.0: the agent's only tool is a wrapper the gate does not know.
+	for (let i = 1; i <= 3; i++) {
+		const denied = reasonOf(await tool("Wrapper", { code: "rail_submit({n: 7})" }));
+		assert.match(denied, /does not allow Wrapper/);
+		assert.equal(/This station has blocked/.test(denied), i === 3, "the third block tells the agent to end its turn");
+	}
+	const paused = await hook("stop", { last_assistant_message: "The gate blocks every call I can make." });
+	assert.ok(paused && "systemMessage" in paused, "the turn ends; no nudge, no failure");
+	assert.match(reasonOf(paused), /\[rail one · journey j-\w+\] paused at station give: 3 calls denied \(Wrapper ×3\)\. .*\/rails:rail resume .*\/rails:rail abort/);
+	assert.equal(await hook("stop"), undefined, "a paused journey lets every turn end");
+	assert.equal(await tool("Bash"), undefined, "its tool limits are off, so the agent can help fix the cause");
+	assert.match(reasonOf(await tool(SUBMIT, { value: { n: 7 } })), /paused .*\/rails:rail resume/);
+	const looked = await view({ session_id: "s1", cwd: project }, env);
+	assert.equal(looked.kind === "drive" && looked.paused, "station give: 3 calls denied (Wrapper ×3)");
+	assert.match(reasonOf(await hook("prompt", { prompt: "/rails:rail log" })), /#0 paused: station give/);
+	assert.match(reasonOf(await hook("prompt", { prompt: "/rails:rail abort" })), /Journey j-\w+ of rail one closed/);
+});
+
+test("a resumed station gets its brief again, its limits back and a fresh count", async () => {
+	const { hook, tool } = setup();
+	await tool(BOARD, { rail: "one" });
+	await hook("stop");
+	for (let i = 0; i < 3; i++) await tool("Wrapper");
+	await hook("stop", { last_assistant_message: "blocked" });
+	assert.match(reasonOf(await hook("prompt", { prompt: "/rails:rail resume" })), /resumed rail one: journey j-\w+ is at station give; the agent works on it\. Work on it now:[\s\S]*Give n = 7/);
+	const again = reasonOf(await tool("Wrapper"));
+	assert.match(again, /does not allow Wrapper/);
+	assert.doesNotMatch(again, /has blocked/, "denials count from the resume");
+	assert.equal(decision(await tool(SUBMIT, { value: { n: 7 } })), "allow");
+	assert.match(reasonOf(await hook("stop")), /done\. Result: \{"n":7\}/);
+});
+
+test("rejected values and a few blocked calls do not pause a station", async () => {
+	const { hook, tool } = setup();
+	await tool(BOARD, { rail: "one" });
+	await hook("stop");
+	await tool("Wrapper");
+	await tool("Wrapper");
+	assert.match(reasonOf(await tool(SUBMIT, { value: { n: "seven" } })), /Rejected/);
+	assert.match(reasonOf(await tool(SUBMIT, { value: { n: "seven" } })), /Rejected/);
+	assert.equal(decision(await tool(SUBMIT, { value: { n: 7 } })), "allow");
+	assert.match(reasonOf(await hook("stop")), /done\. Result: \{"n":7\}/);
+
+	await tool(BOARD, { rail: "one" });
+	await hook("stop");
+	await tool("Wrapper");
+	await tool("Wrapper");
+	assert.match(reasonOf(await hook("stop", { last_assistant_message: "seven" })), /without its value\. Call rail_submit now/, "below the threshold the nudge comes as before");
+});
+
+test("with native subagents, the stop leaves a spawn station to the module, which starts, retries and finishes it", async () => {
+	const { base, env, hook, tool, project } = setup();
+	const input = { session_id: "s1", cwd: project };
+	const call = (command: "spawns" | "spawned" | "spawn-done" | "native", args: unknown = {}) => agents({ ...input, args: JSON.stringify(args) }, env, command);
+	await view(input, env, "attach");
+	await call("native", { on: true });
+	await tool(BOARD, { rail: "proto", input: { topic: "tea" } });
+	await hook("stop");
+	await hook("prompt", { prompt: "Next station: proto › plan" });
+	await tool(SUBMIT, { value: { steps: ["boil"] } });
+	await hook("stop");
+	await hook("prompt", { prompt: "Next station: proto › write" });
+	await tool(SUBMIT, { value: { path: "NOTES.md" } });
+	assert.equal(await hook("stop"), undefined, "the command runs, then the turn ends while the subagent is the module's");
+	assert.throws(() => readFileSync(join(base, "child-args")), "no claude -p");
+	const waiting = await view(input, env);
+	assert.deepEqual(waiting.kind === "spawn" && { station: waiting.station, background: waiting.background }, { station: "review", background: 1 });
+
+	const [brief] = (await call("spawns")) as { seq: number; prompt: string; tools: string[]; attempt: number; agent?: string }[];
+	assert.deepEqual({ seq: brief?.seq, tools: brief?.tools, attempt: brief?.attempt, agent: brief?.agent }, { seq: 3, tools: ["Read"], attempt: 1, agent: undefined });
+	assert.match(brief?.prompt ?? "", /Review NOTES\.md\./);
+	await call("spawned", { seq: 3, agent: "a1", attempt: 1 });
+	assert.equal(((await call("spawns")) as { agent?: string }[])[0]?.agent, "a1");
+
+	const sub = (name: string, args: Record<string, unknown> = {}) => hook("pre", { tool_name: name, tool_input: args, agent_id: "a1" });
+	assert.equal(await sub("Read", { file_path: join(project, "NOTES.md") }), undefined, "the subagent's own calls pass the main station's gate");
+	assert.match(reasonOf(await sub("Bash", { command: "ls" })), /does not allow Bash\. Allowed: Read/);
+	assert.equal(await sub("REPL", { code: "1" }), undefined);
+	assert.match(reasonOf(await hook("pre", { tool_name: "Read", tool_input: {}, agent_id: "other" })), /continues when your turn ends/, "an agent the rail did not start is not the station's");
+
+	assert.deepEqual(await call("spawn-done", { agent: "zz", answer: "{}" }), { kind: "ignored" });
+	assert.deepEqual(await call("spawn-done", { agent: "a1", answer: "Looks fine." }), { kind: "retry", problem: "it held no JSON value" });
+	const [again] = (await call("spawns")) as { attempt: number; prompt: string; agent?: string }[];
+	assert.deepEqual({ attempt: again?.attempt, agent: again?.agent }, { attempt: 2, agent: undefined });
+	assert.match(again?.prompt ?? "", /Your last answer was rejected: it held no JSON value\. Answer again\./);
+	await call("spawned", { seq: 3, agent: "a2", attempt: 2 });
+	assert.deepEqual(await call("spawn-done", { agent: "a1", answer: '{"ok": true, "why": "late"}' }), { kind: "ignored" }, "the first attempt's late answer does not count");
+	assert.deepEqual(await call("spawn-done", { agent: "a2", answer: 'Fine.\n{"ok": true, "why": "three lines"}' }), { kind: "done" });
+
+	assert.equal((await view(input, env)).kind, "ask");
+	assert.match(reasonOf(await hook("prompt", { prompt: "Next station: proto › approve" })), /End your turn now/);
+	assert.equal(await hook("stop"), undefined, "the module asks the question");
+	assert.match(reasonOf(await hook("prompt", { prompt: "/rails:rail log" })), /#3 spawn review → \{"ok":true,"why":"three lines"\}/);
+});
+
+test("with native subagents, resume starts a station's subagent again, and the old one's answer no longer counts", async () => {
+	const { env, hook, tool, project } = setup();
+	const input = { session_id: "s1", cwd: project };
+	const call = (command: "spawns" | "spawned" | "spawn-done" | "native", args: unknown = {}) => agents({ ...input, args: JSON.stringify(args) }, env, command);
+	await view(input, env, "attach");
+	await call("native", { on: true });
+	await tool(BOARD, { rail: "proto", input: { topic: "tea" } });
+	await hook("stop");
+	await hook("prompt", { prompt: "Next station: proto › plan" });
+	await tool(SUBMIT, { value: { steps: ["boil"] } });
+	await hook("stop");
+	await hook("prompt", { prompt: "Next station: proto › write" });
+	await tool(SUBMIT, { value: { path: "NOTES.md" } });
+	await hook("stop");
+	await call("spawned", { seq: 3, agent: "a1", attempt: 1 });
+	assert.match(reasonOf(await hook("prompt", { prompt: "/rails:rail resume" })), /End your turn now/);
+	assert.equal(((await call("spawns")) as { agent?: string }[])[0]?.agent, undefined);
+	assert.deepEqual(await call("spawn-done", { agent: "a1", answer: '{"ok": true, "why": "old"}' }), { kind: "ignored" });
+	await call("spawned", { seq: 3, agent: "b1", attempt: 1 });
+	assert.deepEqual(await call("spawn-done", { agent: "b1", answer: '{"ok": true, "why": "new"}' }), { kind: "done" });
+});
+
+test("with native subagents, parallel spawns start together, and a second bad answer fails the station", async () => {
+	const { env, hook, tool, project } = setup();
+	const input = { session_id: "s1", cwd: project };
+	const call = (command: "spawns" | "spawned" | "spawn-done" | "native", args: unknown = {}) => agents({ ...input, args: JSON.stringify(args) }, env, command);
+	mkdirSync(join(project, ".claude", "rails", "pair"), { recursive: true });
+	writeFileSync(
+		join(project, ".claude", "rails", "pair", "rail.js"),
+		`export default rail({ description: "Two lenses.", modelInvocation: true, input: {}, stations: { a: spawn("a", { tools: ["read"], output: { ok: "bool" } }), b: spawn("b", { tools: ["read", "grep"] }) }, async run(j) { const [a, b] = await Promise.all([j.spawn("a"), j.spawn("b")]); return { a, b }; } });\n`,
+	);
+	writeFileSync(join(project, ".claude", "rails", "pair", "briefs.md"), "## a\n\nLens a.\n\n## b\n\nLens b.\n");
+	await view(input, env, "attach");
+	await call("native", { on: true });
+	await tool(BOARD, { rail: "pair", input: {} });
+	assert.equal(await hook("stop"), undefined);
+	const briefs = (await call("spawns")) as { seq: number; station: string; tools: string[] }[];
+	assert.deepEqual(briefs.map((b) => [b.seq, b.station, b.tools]), [[0, "a", ["Read"]], [1, "b", ["Read", "Grep"]]]);
+	await call("spawned", { seq: 0, agent: "x", attempt: 1 });
+	await call("spawned", { seq: 1, agent: "y", attempt: 1 });
+	assert.deepEqual(await call("spawn-done", { agent: "y", answer: "b says hi" }), { kind: "done" });
+	assert.deepEqual(((await call("spawns")) as { station: string }[]).map((b) => b.station), ["a"], "b is done, a still runs");
+	assert.equal((await call("spawn-done", { agent: "x", answer: "no" }) as { kind: string }).kind, "retry");
+	await call("spawned", { seq: 0, agent: "x2", attempt: 2 });
+	assert.deepEqual(await call("spawn-done", { agent: "x2", answer: "still no", failed: false }), { kind: "failed", problem: "it held no JSON value" });
+	const ended = await view(input, env);
+	assert.deepEqual(ended.kind === "ended" && { outcome: ended.outcome, error: ended.error }, { outcome: "failed", error: "subagent of station a gave no valid value: it held no JSON value" });
+});
+
+test("with native subagents off again, the stop runs the subagent itself", async () => {
+	const { base, env, hook, tool, project } = setup();
+	const input = { session_id: "s1", cwd: project };
+	await agents({ ...input, args: JSON.stringify({ on: true }) }, env, "native");
+	await agents({ ...input, args: JSON.stringify({ on: false }) }, env, "native");
+	await tool(BOARD, { rail: "proto", input: { topic: "tea" } });
+	await hook("stop");
+	await tool(SUBMIT, { value: { steps: ["boil"] } });
+	await hook("stop");
+	await tool(SUBMIT, { value: { path: "NOTES.md" } });
+	assert.match(reasonOf(await hook("stop")), /Review: three lines/);
+	assert.match(readFileSync(join(base, "child-args"), "utf8"), /--tools Read/);
 });
 
 test("view says where the journey stands for the rails-ui module, and writes nothing", async () => {
@@ -223,7 +388,7 @@ test("with the rails-ui module attached, the next brief goes with the module's p
 	assert.deepEqual(waiting.kind === "drive" && { station: waiting.station, shown: waiting.shown }, { station: "plan", shown: false });
 	assert.match(reasonOf(await hook("prompt", { prompt: "Next station: proto › plan" })), /^The rail continues with the next station:\n\n[^]*plan/);
 	assert.equal((await view(input, env) as { shown?: boolean }).shown, true);
-	assert.equal(await hook("prompt", { prompt: "and another thing" }), undefined, "a brief goes once");
+	assert.doesNotMatch(reasonOf(await hook("prompt", { prompt: "and another thing" })), /continues with the next station/, "a brief goes once");
 	await tool(SUBMIT, { value: { steps: ["boil"] } });
 	assert.equal(await hook("stop"), undefined, "the next brief waits for the module too");
 });
@@ -244,7 +409,7 @@ test("with the rails-ui module attached, the result goes with the module's promp
 	assert.equal(await hook("stop"), undefined);
 });
 
-test("with the rails-ui module attached, a question of more than four choices stays in the chat", async () => {
+test("with the rails-ui module attached, the module asks a question of any number of choices", async () => {
 	const { env, hook, tool, project } = setup();
 	mkdirSync(join(project, ".claude", "rails", "five"), { recursive: true });
 	writeFileSync(
@@ -253,8 +418,50 @@ test("with the rails-ui module attached, a question of more than four choices st
 	);
 	await view({ session_id: "s1", cwd: project }, env, "attach");
 	await tool(BOARD, { rail: "five", input: {} });
-	const said = await hook("stop");
-	assert.match(said && "systemMessage" in said ? String(said.systemMessage) : "", /5\. e[^]*Answer with your next message/);
+	assert.equal(await hook("stop"), undefined, "no plain-text question in the chat");
+	const asking = await view({ session_id: "s1", cwd: project }, env);
+	assert.deepEqual(asking.kind === "ask" && asking.question?.choices.map((c) => c.label), ["a", "b", "c", "d", "e"]);
+});
+
+test("the owner's own message at a station is an aside: skills and tools work, nothing fails, resume goes on", async () => {
+	const { hook, tool } = setup();
+	await tool(BOARD, { rail: "proto", input: { topic: "tea" } });
+	await hook("stop");
+	assert.match(reasonOf(await tool("Skill", { skill: "bro" })), /does not allow Skill/, "the rail's own turn keeps its limits");
+	assert.match(reasonOf(await hook("prompt", { prompt: "/bro" })), /The owner wrote this themselves while rail proto is at station plan[^]*skills and any tool work[^]*\/rails:rail resume/);
+	assert.equal(await tool("Skill", { skill: "bro" }), undefined, "a skill runs in the owner's turn");
+	assert.equal(await tool("Write", { file_path: "SCRATCH.md" }), undefined);
+	const waits = await hook("stop", { last_assistant_message: "Plain words: the rail plans tea." });
+	assert.match(reasonOf(waits), /\[rail proto · journey j-\w+\] waits at station plan\. \/rails:rail resume continues it/, "no nudge");
+	assert.match(reasonOf(await hook("stop", { last_assistant_message: "still talking" })), /waits at station plan/, "and no failure");
+	assert.match(reasonOf(await hook("prompt", { prompt: "/rails:rail log" })), /#0 the owner wrote in between/);
+	assert.match(reasonOf(await hook("prompt", { prompt: "/rails:rail resume" })), /is at station plan; the agent works on it\. Work on it now:[^]*Plan tea\./);
+	assert.match(reasonOf(await tool("Write", { file_path: "PLAN.txt" })), /does not allow Write/, "after resume the limits are back");
+	assert.equal(decision(await tool(SUBMIT, { value: { steps: ["boil"] } })), "allow");
+	assert.match(reasonOf(await hook("stop")), /station write/);
+});
+
+test("an aside about the station's work may still finish it", async () => {
+	const { hook, tool } = setup();
+	await tool(BOARD, { rail: "proto", input: { topic: "tea" } });
+	await hook("stop");
+	await hook("prompt", { prompt: "plan green tea, not black" });
+	assert.equal(decision(await tool(SUBMIT, { value: { steps: ["green"] } })), "allow");
+	assert.match(reasonOf(await hook("stop")), /station write[\s\S]*Write NOTES\.md/, "the rail goes on as usual");
+	assert.match(reasonOf(await tool("Bash")), /does not allow Bash/, "the next station has its limits");
+});
+
+test("an aside while a command waits lets the agent answer, then the rail goes on", async () => {
+	const { hook, tool, project } = setup();
+	await tool(BOARD, { rail: "proto", input: { topic: "tea" } });
+	await hook("stop");
+	await tool(SUBMIT, { value: { steps: ["boil"] } });
+	await hook("stop");
+	await tool(SUBMIT, { value: { path: "NOTES.md" } });
+	assert.match(reasonOf(await tool("Read")), /continues when your turn ends/);
+	assert.match(reasonOf(await hook("prompt", { prompt: "what is in NOTES.md?" })), /runs its command when your turn ends/);
+	assert.equal(await tool("Read", { file_path: join(project, "NOTES.md") }), undefined);
+	assert.match(reasonOf(await hook("stop")), /Review: three lines/, "the stop runs the command and the subagent as before");
 });
 
 test("list, check, log and abort come as data for the rails-ui module", async () => {

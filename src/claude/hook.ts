@@ -1,13 +1,13 @@
 // Entry point of every Claude Code hook of the rails plugin: reads the hook input, answers on stdout.
-// Usage: node --experimental-strip-types src/claude/hook.ts pre|stop|prompt|session|view|attach|asking|answer
+// Usage: node --experimental-strip-types src/claude/hook.ts pre|stop|prompt|session|view|attach|asking|answer|spawns|spawned|spawn-done|native
 import { appendFileSync, mkdirSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { answer, type Env, handle, view } from "./host.ts";
+import { agents, answer, type Env, handle, view } from "./host.ts";
 
 // Checked before stdin is read: a mistyped command gets a usage line, not a confusing message from deep inside.
-const commands = ["pre", "stop", "prompt", "session", "view", "attach", "asking", "answer"] as const;
+const commands = ["pre", "stop", "prompt", "session", "view", "attach", "asking", "answer", "spawns", "spawned", "spawn-done", "native"] as const;
 if (!(commands as readonly string[]).includes(process.argv[2] ?? "")) {
 	process.stderr.write(`rails: unknown command ${JSON.stringify(process.argv[2] ?? "")}; usage: hook.ts ${commands.join("|")}\n`);
 	process.exit(2);
@@ -35,7 +35,14 @@ const env: Env = {
 	trace,
 };
 
-if (event === "view" || event === "attach" || event === "asking" || event === "answer") {
+if (event === "spawns" || event === "spawned" || event === "spawn-done" || event === "native") {
+	try {
+		process.stdout.write(JSON.stringify(await agents(input, env, event)));
+	} catch (error) {
+		process.stderr.write(`rails: ${(error as Error).message}`);
+		process.exitCode = 1;
+	}
+} else if (event === "view" || event === "attach" || event === "asking" || event === "answer") {
 	// The rails-ui module reads this; a failure is its to show, so it goes to stderr with a non-zero exit.
 	try {
 		process.stdout.write(JSON.stringify(event === "answer" ? answer(input, env) : await view(input, env, event)));

@@ -23,6 +23,14 @@ export type View =
 			activity?: ViewActivity;
 			/** drive: the station's brief has been handed to the agent. ask: the question has been put to the owner. */
 			shown?: boolean;
+			/** drive: the station stalled on its tool limit and waits for the owner's /rails:rail resume or abort. */
+			paused?: string;
+			/** The owner wrote in between this many times at this step; the module puts a question again after each. */
+			asides?: number;
+			/** spawn: subagents that run natively in the background for this step. */
+			background?: number;
+			/** The owner's own turns hold this step: no tool limits, and a drive station waits for /rails:rail resume. */
+			aside?: true;
 			/** ask: the station's title, a short question. */
 			title?: string;
 			/** ask: the question as the owner should see it. With comment, every choice but the first takes an optional note. */
@@ -60,6 +68,22 @@ export type JourneyLog = {
 	/** The journey has not ended: it can be resumed or aborted. */
 	isOpen: boolean;
 };
+/** A spawn station that waits for a native subagent: what the rails-ui module starts it with (`hook.ts spawns`). */
+export type SpawnBrief = {
+	seq: number;
+	rail: string;
+	station: string;
+	/** The subagent's task: the station's brief, with the reason when its last answer was rejected. */
+	prompt: string;
+	/** The Claude Code tools the subagent may call. */
+	tools: string[];
+	/** 1, or 2 after a rejected answer. */
+	attempt: number;
+	/** The subagent running this attempt, once the module started it. */
+	agent?: string;
+};
+/** What `hook.ts spawn-done` makes of a subagent's answer. */
+export type SpawnDone = { kind: "done" | "ignored" } | { kind: "retry" | "failed"; problem: string };
 /** What `hook.ts answer` prints for `/rails:rail list|check|log|abort`: the data the rails-ui module draws, or what to say. */
 export type Answer =
 	| { kind: "list"; rails: ListedRail[]; home: string }

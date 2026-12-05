@@ -111,6 +111,7 @@ function scene(on: On, view: View, answers: (string | undefined)[]) {
     return { value: { exitCode: 0, stdout: JSON.stringify(view), stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
   })
   on('clock.now', () => ({ value: T0 }))
+  on('ui.log', () => ({ value: undefined }))
   on('ui.notify', () => ({ value: { isSent: false, reason: 'no-channel' } }))
   on('ui.toast', (_, e) => {
     seen.toasts.push(e.text)
@@ -145,7 +146,7 @@ test('at the end of the turn the question shows as a card and the pick goes in a
   await $.turn.complete(TURN)
   expect(seen.asked).toEqual([['Run the deeper prompt?', 'run', 'stop']])
   expect(seen.submitted).toEqual(['run'])
-  expect(seen.commands).toEqual(['attach', 'view', 'asking', 'view', 'view'])
+  expect(seen.commands).toEqual(['attach', 'native', 'view', 'asking', 'view', 'view'])
   expect(seen.cards).toHaveLength(1)
   expect(seen.cards[0]).toContain('rails.ask')
   expect(seen.cards[0]).toContain('**be-ambitious › decide**')
@@ -165,6 +166,45 @@ test('a dismissed dialog leaves the answer to the next message', async ($, on) =
   await $.turn.complete(TURN)
   expect(seen.submitted).toEqual([])
   expect(seen.toasts[0]).toContain('next message')
+})
+
+test('more than four choices go in pages of three with More…, and the pick goes in as the answer', async ($, on) => {
+  const five: Running = { ...ASK, journey: 'j-5', question: { text: 'Which move?', choices: ['direct', 'upstream', 'move37', 'hybrid', 'stop'].map(label => ({ label })), comment: false } }
+  const seen = scene(on, five, ['More…', 'More…', 'More…', 'hybrid'])
+  await $.session.start({ cwd: '/w', surface: 'terminal', isInteractive: true })
+  await $.turn.complete(TURN)
+  expect(seen.asked).toEqual([
+    ['Run the deeper prompt? (1/2)', 'direct', 'upstream', 'move37', 'More…'],
+    ['Run the deeper prompt? (2/2)', 'hybrid', 'stop', 'More…'],
+    ['Run the deeper prompt? (1/2)', 'direct', 'upstream', 'move37', 'More…'],
+    ['Run the deeper prompt? (2/2)', 'hybrid', 'stop', 'More…'],
+  ])
+  expect(seen.submitted).toEqual(['hybrid'])
+  expect(seen.cards[0]).toContain('- **stop**')
+})
+
+test('after an aside of the owner the open question is put again', async ($, on) => {
+  const view: Running = { ...ASK, journey: 'j-6' }
+  const seen = scene(on, view, [undefined, 'run'])
+  await $.session.start({ cwd: '/w', surface: 'terminal', isInteractive: true })
+  await $.turn.complete(TURN)
+  await $.turn.complete(TURN)
+  expect(seen.asked).toHaveLength(1)
+  Object.assign(view, { asides: 1, aside: true })
+  await $.turn.complete(TURN)
+  expect(seen.asked).toHaveLength(2)
+  expect(seen.submitted).toEqual(['run'])
+})
+
+test('a station that waits for the owner says so in the band, with resume, and no clock runs', async ($, on) => {
+  const views: { now: View } = { now: { ...ASK, kind: 'drive', station: 'plan', seq: 1, shown: true, aside: true, asides: 1 } }
+  const seen = engine(on, views)
+  await $.classic.Stop({ stop_hook_active: false })
+  expect(seen.every).toBe(0)
+  expect(await bandText($)).toContain('› plan 2/3 · waits while you talk · /rails:rail resume')
+  views.now = { ...ASK, kind: 'drive', station: 'plan', seq: 1, shown: true, paused: 'station plan: 3 calls denied (REPL ×3)' }
+  await $.classic.Stop({ stop_hook_active: false })
+  expect(await bandText($)).toContain('paused: station plan: 3 calls denied (REPL ×3) · /rails:rail resume')
 })
 
 test('without a person at the prompt nobody is asked', async ($, on) => {
@@ -195,6 +235,79 @@ test('a result the engine held goes in as a short prompt too, once, not after an
   await $.turn.complete(TURN)
   await $.turn.complete(TURN)
   expect(seen.submitted).toEqual(['Rail move-37 done'])
+})
+
+/** A session with background agents: the engine's spawn commands are faked, the rest answers `state.view`. */
+function nativeScene(on: On, view: View) {
+  const state = { view }
+  const seen = { calls: [] as string[], spawned: [] as unknown[], submitted: [] as string[], registered: [] as string[] }
+  on('process.hookEnv', () => ({ value: { CLAUDE_PLUGIN_ROOT: '/plugin', CLAUDE_CODE_SESSION_ID: 's1' } }))
+  on('process.run', (_, e) => {
+    const command = e.argv.at(-1) ?? ''
+    const args = JSON.parse(e.init?.stdin ?? '{}').args
+    if (command !== 'view' && command !== 'attach') seen.calls.push(`${command} ${args ?? ''}`.trim())
+    const reply =
+      command === 'spawns' ? [{ seq: 2, rail: 'move-37', station: 'judge', prompt: 'Judge it.', tools: ['Read'], attempt: 1 }]
+      : command === 'spawn-done' ? ((state.view = { ...DRIVE, station: 'write', seq: 3 }), { kind: 'done' })
+      : command === 'native' || command === 'spawned' ? {}
+      : state.view
+    return { value: { exitCode: 0, stdout: JSON.stringify(reply), stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
+  })
+  on('clock.now', () => ({ value: T0 }))
+  on('clock.every', () => ({ value: undefined }))
+  on('ui.toast', () => ({ value: undefined }))
+  on('ui.log', () => ({ value: undefined }))
+  on('agent.limits', () => ({ value: { concurrent: 20, depth: 2, isBackgroundEnabled: true } }))
+  on('agent.register', (_, e) => {
+    seen.registered.push(e.name)
+    return { value: { agent: `rails:${e.name}` } }
+  })
+  // Core alone sets agentId: a hook's answer starts no agent, which the module takes as a refusal.
+  on('agent.spawn', (_, e) => {
+    seen.spawned.push({ prompt: e.prompt, description: e.description })
+    return { model: 'opus' }
+  })
+  on('session.start', (_, e) => ({ cwd: e.cwd }))
+  on('turn.complete', () => ({ text: '' }))
+  on('prompt.submit', (_, e) => {
+    seen.submitted.push(e.text)
+    return { text: e.text }
+  })
+  return { seen, state }
+}
+
+const BACKGROUND: Running = { ...DRIVE, kind: 'spawn', station: 'judge', seq: 2, background: 1 }
+
+test('with background agents, a spawn station starts as a native subagent; one refused goes back to the stop', async ($, on) => {
+  const { seen } = nativeScene(on, BACKGROUND)
+  await $.session.start({ cwd: '/w', surface: 'terminal', isInteractive: true })
+  expect(seen.registered).toEqual(['station'])
+  expect(seen.calls).toEqual(['native {"on":true}'])
+  expect(await bandText($)).toContain('1 subagent in the background')
+  await $.turn.complete(TURN)
+  expect(seen.spawned).toEqual([{ prompt: 'Judge it.', description: 'move-37 › judge' }])
+  expect(seen.calls.slice(1)).toEqual(['spawns', 'native {"on":false}'])
+  expect(seen.submitted).toEqual(['Next station: move-37 › judge'])
+})
+
+test("a native subagent's answer goes to the engine, then the rail moves on; a main turn starts nothing twice", async ($, on) => {
+  const { seen } = nativeScene(on, BACKGROUND)
+  await $.session.start({ cwd: '/w', surface: 'terminal', isInteractive: true })
+  await $.turn.complete({ ...TURN, agentId: 'a1', answer: '{"ok":true}' })
+  expect(seen.calls.at(-1)).toBe('spawn-done {"agent":"a1","answer":"{\\"ok\\":true}","failed":false}')
+  expect(seen.submitted).toEqual(['Next station: move-37 › write'])
+  await $.turn.complete({ ...TURN, agentId: 'a2', answer: 'late' })
+  expect(seen.calls.filter(c => c.startsWith('spawn-done')).length).toBe(1)
+})
+
+test('without background agents the engine runs spawn stations itself', async ($, on) => {
+  const seen = scene(on, { ...DRIVE, kind: 'spawn', station: 'judge' }, [])
+  on('agent.limits', () => ({ value: { concurrent: 20, depth: 2, isBackgroundEnabled: false } }))
+  await $.session.start({ cwd: '/w', surface: 'terminal', isInteractive: true })
+  await $.turn.complete(TURN)
+  expect(seen.commands).toEqual(['attach', 'native', 'view'])
+  expect(seen.toasts).toEqual([])
+  expect(seen.submitted).toEqual([])
 })
 
 const ROW = { plugin: 'rails', component: 'ToolUse', surface: 'terminal' } as const

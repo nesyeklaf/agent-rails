@@ -17,6 +17,10 @@ export type Band = {
   end?: string
   /** The stations done so far, latest last; a run says whether its command passed. */
   done: { station: string; ok?: boolean }[]
+  /** drive: the station waits for the owner instead of working: paused on its tool limit, or after the owner's own turn. */
+  held?: string
+  /** Spawn subagents that run in the background. */
+  background?: number
   /** spawn: the subagent's tool calls so far, the last one, and when it last wrote (ms). */
   activity?: { calls: number; tool?: string; at: number }
 }
