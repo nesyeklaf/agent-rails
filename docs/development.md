@@ -156,6 +156,59 @@ codemode                   active  model-only  builtin:codemode
 - **Argument and answer mapping: works with a limit.** MCP and most extension tools have full JSON Schemas, pi validates arguments before the call, and `ctx.executeTool` keeps the guards. pi-subagents' schema is opaque, so its arguments cannot be checked from the catalog. The answers differ in place and shape (`details.results[0].finalOutput`, `content[0].text`, JSONL), and pi-subagents' first call returns a guide. A subagent binding needs adapter code, not only a field map.
 - **Precedence, rail over repository over user: works with a limit.** pi and pi-subagents both put project over user and drop project config in an untrusted project. The rail level is pi-rails' own. pi's merged settings hide where a value came from, so pi-rails has to read the map files itself.
 - **What the catalog can show: works.** It can show the name, description, parameter schema, whether the tool is active, its exposure, and its package or MCP server. Reading changes neither the prompt nor the tool list. The limits: MCP tools exist only once their server is connected; a schema can be opaque; a `mcp__` name can be a proxy; and "inactive" does not mean "uncallable", because `deferred` and `codemode` tools still run through `ctx.executeTool`.
+## Autopilot in Claude Code: what the probes found
+
+A throwaway plugin ran in Claude Code 2.1.337 (built 2026-12-04) with `--model haiku` (`claude-haiku-5-5`), December 2026, with the installed rails plugin off. It had one hooks module (`probe.tsx`, whose `/probe <name>` command writes each result as JSON) and a stand-in PreToolUse guard that logs every call and denies inputs naming `BLOCKME`. A local stdio MCP server `probemcp` served one tool, `echo`. [Story](2-plan/backlog/story-claude-probes.md).
+
+```bash
+# in tmux, from a scratch project; criterion 2 swaps base.json for deny.json
+claude --plugin-dir <probe plugin> --mcp-config mcp.json --settings base.json --model haiku
+#   then: /probe read mcp bash blocked ask uiask, /probe complete, /probe fork, /probe tools, /probe spawn, ...
+claude -p --plugin-dir <probe plugin> --mcp-config mcp.json --settings base.json --model haiku '/probe read mcp ask'
+```
+
+**1. `$.tool.call` with Read, an MCP tool and AskUserQuestion: works with a limit.**
+- Read and Bash run and resolve to `{ result, text }`, e.g. `{"result":{"stdout":"…","stderr":"","interrupted":false,…},"text":"…"}`, in 140–150 ms.
+- The MCP tool runs under its model name: `$.tool.call({ tool: "mcp__probemcp__echo", text: "hi", n: 2 })` → `{"result":[{"type":"text","text":"echo: hihi"}],"text":"echo: hihi"}`, 83 ms. `$.mcp.call("probemcp", "echo", { text: "yo" })` → `{"content":[{"type":"text","text":"echo: yo"}],"isError":false}`, 84 ms.
+- The plugin's PreToolUse guard sees every call, `$.mcp.call` included, with `tool_use_id: "toolu_plugin_…"`, no `agent_id` and `permission_mode: "auto"`. A guard's deny comes back as a value, not a throw: `{"deny":"PreToolUse:Read hook error: probe guard: BLOCKME"}`.
+- The calls are not in the conversation. The session jsonl has no `tool_use` or `tool_result` for them, only metadata: `tools-used: ["Read","mcp__probemcp__echo","Bash"]`, and a `data-flow-records` entry per `toolu_plugin_*` id with `no_message: true`. The model never reads them.
+- AskUserQuestion is refused: `HooksError: probe: tool.call: runs the AskUserQuestion tool: that is $.ui.ask (host check)`, in 18 ms. `$.ui.ask("Which bird?", { options, header })` opens the native dialog and resolves to the chosen label, `"Osprey"`; inside, it is an AskUserQuestion call the PreToolUse guard sees.
+
+**2. A deny rule, then `$.tool.check` and `$.tool.call`: works with a limit.** The settings went in with `--settings deny.json`: `{"permissions":{"deny":["Read(//tmp/cc-probe/proj/secret.txt)","mcp__probemcp__echo","Bash(rm:*)"]}}`. A Read rule takes an absolute path as `//…`; the first try without it checked `allow`.
+- `$.tool.check({ tool: "Read", input: { file_path } })` → `{"decision":"deny","reason":"Permission to read /tmp/cc-probe/proj/secret.txt has been denied.","rule":"Read(//tmp/cc-probe/proj/secret.txt)"}`. The MCP rule and `Bash(rm:*)` deny the same way; an allowed input answers `{"decision":"allow"}`.
+- `$.tool.check` does not ask the plugin's PreToolUse hook: a Read naming `BLOCKME` checks `allow`, and its `$.tool.call` is then denied by the guard.
+- `$.tool.call` ignores the deny rules and runs the tool: the denied Read returned `"secret: OSPREY"`, the denied MCP tool `"echo: x"`. The guard saw both. So a station runs `$.tool.check` first and refuses a `deny` itself, as the epic says.
+- Not probed: a rule that makes `check` answer `ask`.
+
+**3. `$.model.complete` with a schema, `$.model.fork` after a few turns: works with a limit.**
+- `$.model.complete({ model: "haiku", prompt, schema, effort: "low" })` → `isSchemaApplied: true` and `{"label": "bug", "confidence": 0.95, "why": "…"}`, which fits the schema; usage input 305, output 84, cache read 0; 2.4 s. Without a schema: input 13, no `isSchemaApplied` key. A schema whose object lacks `additionalProperties: false` fails the call: `{"isAnswered":false,"reason":"api-error","status":400}` (the docs say the API wants it).
+- `complete` shares no cache with the session. Its own `system: [{ text, cache: true }]` caches: the first call wrote 25462 tokens, the second read 25462.
+- `$.model.fork({ prompt })` from `/probe` after two main-loop turns answered `"HERON"`, a word only the conversation held: input 36, output 5, cache read 30508, cache write 0, effort `medium`, 0.9 s. A JSON prompt got `{"word": "HERON"}`, but `fork` takes no schema (`{ prompt, effort? }`), so the station checks the text with `schema.ts`.
+- In the main loop's `turn.complete` hook, the fork read 29929 from the cache and wrote 9. With no turn before it (a fresh `claude -p '/probe fork'`) it answers `{"isAnswered":false,"reason":"nothing-to-fork"}`.
+- For comparison, the main loop's own turns read 30–41k from the cache.
+
+**4. `claude -p`: works.** The module loads and its hooks run; `session.start` gets `isInteractive: false`.
+- `$.tool.call` ran Read in 143 ms and the MCP tool in 83 ms; `$.mcp.call` took 84 ms. `$.agent.spawn` works, and the agent's `turn.complete` arrives before `-p` exits.
+- A `-p` session has no AskUserQuestion: `HooksError: probe: $.tool.call: no tool named "AskUserQuestion" in this session`. `$.ui.ask` rejects in `-p`, by its docs.
+- `-p` warns that Code Mode is off unless `CLAUDE_CODE_EXPERIMENTAL_CODE_MODE` is in the `env` of `--settings`; the module runs either way.
+
+**5. The session's tools with their parameter schemas: works with a limit (names and descriptions, no schemas).**
+- `$.tool.list()` gives 82 tools in the TUI and 35 in `-p`, MCP tools included: `{"name":"mcp__probemcp__echo","description":"Echoes text back, n times.","mcp":true}`. The only keys on any entry are `name`, `description` and `mcp`; none has `inputSchema`.
+- A `tool.list` hook's `next(e)` and `$.prompt.compose()` show the same entries. The `tool.describe` hook gets `tool`, `description`, `provider` and `mcpServer`. `ToolSearch` through `$.tool.call` with `select:mcp__probemcp__echo,Read` returned `matches: []`.
+- The schemas exist only statically: `.claude-plugin/types/claude-code-tools/index.d.ts` types the input of each built-in tool and of the MCP tools it knows. A tool map built from code has names and descriptions; arguments are checked by the tool when it runs.
+
+**`$.agent.spawn` and the native Agent tool.**
+- `$.agent.limits()` → `{"concurrent":20,"depth":3,"isBackgroundEnabled":true}`, in the TUI and in `-p`.
+- `$.agent.spawn({ prompt, description, model: "haiku" })` → `{"model":"claude-haiku-5-5","agentId":"a75d1e122d9a44962"}` in 140 ms; with `model: "sonnet"` → `"claude-sonnet-5-5"`, so a spawn picks its model. The `agent.spawn` hook sees `{ tool_use_id, prompt, description, subagentType, provider, parentModel, permissionMode: "auto", background: true, fork: false }`, and the PreToolUse guard sees an `Agent` call.
+- The answer is the agent's `turn.complete`, told apart by `agentId`: `{"agentId":"a75d1e…","reason":"answer","answer":"PONG","durationMs":994,"usage":{"input_tokens":2,"output_tokens":5,"cache_read_input_tokens":20415,…,"model":"claude-haiku-5-5"}}`. Usage and model are there for the logbook.
+- An agent type from `$.agent.register({ name: "runner", prompt, tools: ["Read"], model: "haiku" })` (→ `{"agent":"probe:runner"}`) gets exactly its tools: told to run Bash first, it answered `{"bash": false, "word": "HERON"}`. Its calls reach the guard with `agent_id` and `agent_type: "probe:runner"`.
+- In the TUI that agent ended with a `SubagentHandback` tool call, `{ message: "<its answer>" }`, which the guard sees under the agent's `agent_id`. The hand-back then started a main-loop turn in which the model read the report (1.7–7 s, 27–31k cache read). When the guard denied `SubagentHandback`, the agent tried three times, then ended with prose around the JSON ("I have stopped retrying. Three SubagentHandback calls were each blocked…"), and no main-loop turn followed. The tool-less `PONG` agent, and the same agent in `-p`, called no `SubagentHandback`.
+- `$.tool.call({ tool: "Agent", … })` is refused: `HooksError: probe: tool.call: runs the Agent tool: that is $.agent.spawn (host check)`.
+- The model's own Agent call takes `{ description, prompt, subagent_type?, model?: "sonnet"|"opus"|"haiku"|"fable", effort?, name? }` and no tool list; the tools come with the agent type. It answers at once with `{"isAsync":true,"status":"async_launched","agentId":"a7098b…","resolvedModel":"claude-haiku-5-5","outputFile":"…/tasks/a7098b….output","canContinueAgent":true}`; the report comes later, as a notification to the model and as the agent's `turn.complete`.
+
+**Where `index.d.ts` and Claude Code disagree.**
+- `$.tool.call`'s docs name no refused tools; it refuses AskUserQuestion (route: `$.ui.ask`) and Agent (route: `$.agent.spawn`) with a "host check" error.
+- `SubagentHandback` has no input type in `claude-code-tools`; only internal fields of the Agent result name it. A guard that holds an agent to a list of tools denies it unless the list lets it through.
 
 ## UX checks
 
