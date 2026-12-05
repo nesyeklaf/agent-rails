@@ -34,7 +34,7 @@ PI_CLI=node_modules/@earendil-works/pi-coding-agent/dist/cli.js pnpm run e2e   #
 
 pnpm is the default and `pnpm-lock.yaml` pins the versions. `npm install` and `bun install` work too (`npm test`, `bun run test`); their lockfiles stay out of git, because Claude Code installs dependencies into every plugin copy whose root has `package-lock.json` or `bun.lock`, and the plugin needs none at runtime.
 
-A release that Claude Code users should get with `/plugin update` raises `version` in `.claude-plugin/plugin.json`, `package.json` and `src/claude/mcp.ts`.
+A release that Claude Code users should get with `/plugin update` raises the version with `node --experimental-strip-types scripts/version.ts <x.y.z>`, which sets `package.json` and `.claude-plugin/plugin.json`; the MCP server reads it from `plugin.json`, and `test/version.test.ts` fails when they disagree. CI (`.github/workflows/ci.yml`) runs `pnpm test` and `pnpm typecheck` on every push to `main` and every pull request.
 
 ## The hooks module in Claude Code
 

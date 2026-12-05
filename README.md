@@ -130,6 +130,8 @@ Using rails never breaks the prompt cache. Everything agent-rails adds to the pr
 
 ## Development
 
+Where the project stands and where it goes, per host: [docs/roadmap](docs/roadmap/README.md).
+
 `pnpm install && pnpm test` runs the unit and hook tests. How a journey runs inside, the end-to-end cache check, the UX recordings and the demo recording are in [docs/development.md](docs/development.md).
 
 ## License
