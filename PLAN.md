@@ -62,26 +62,34 @@ run: async (j) => {
 ## Steps
 
 **0. Clean the floor (~1 h)**
-- [ ] Commit the roadmap, with the pi row "native subagents" changed from "not planned" to "via the active subagent plugin".
-- [ ] Add CI for `pnpm test` and `typecheck`.
-- [ ] One script for the version number.
-- [ ] Done when CI is green.
+- [x] Commit the roadmap, with the pi row "native subagents" changed from "not planned" to "via the active subagent plugin".
+- [x] Add CI for `pnpm test` and `typecheck`.
+- [x] One script for the version number.
+- [ ] Done when CI is green. (Waits for the first push of `autopilot`; pushing needs the owner's OK.)
 
 **1. Prototype to learn (½ day, throwaway, outside the repo)**
-- [ ] `think`: port the `streamSimple` plus forced-tool call from `fix.ts` to pi 1.8.0. Record tokens and whether the schema holds.
-- [ ] `tool`: a carrier calls `read`, an MCP tool, and a tool our guard blocks via `executeTool`. Check that our guard sees `parentToolCallId`. Measure how reliably the model calls the carrier and what that turn costs.
-- [ ] `spawn`:
-  - [ ] register a runtime agent at start with a tool list;
-  - [ ] send a delegation request from our journey with a schema;
-  - [ ] read the result, the usage and a cancel;
-  - [ ] check whether skills can travel with the agent or must go into the task text;
-  - [ ] check that the prompt cache holds with these agents registered;
-  - [ ] check what we see when pi-subagents isn't loaded.
-- [ ] Done when the results are in `docs/development.md`.
+- [x] `think`: port the `streamSimple` plus forced-tool call from `fix.ts` to pi 1.8.0. Record tokens and whether the schema holds.
+- [x] `tool`: a carrier calls `read`, an MCP tool, and a tool our guard blocks via `executeTool`. Check that our guard sees `parentToolCallId`. Measure how reliably the model calls the carrier and what that turn costs.
+- [x] `spawn`:
+  - [x] register a runtime agent at start with a tool list;
+  - [x] send a delegation request from our journey with a schema;
+  - [x] read the result, the usage and a cancel;
+  - [x] check whether skills can travel with the agent or must go into the task text;
+  - [x] check that the prompt cache holds with these agents registered;
+  - [x] check what we see when pi-subagents isn't loaded.
+- [x] Done when the results are in `docs/development.md`.
 
 **2. Decide (½ page)**
-- [ ] **Carrier for `tool`:** A first (`rail_step`, one path for every way a journey starts). B only if the bench says the extra turn matters (`rail_submit` and `rail_board` also carry). C in parallel: propose an upstream `pi.executeTool` outside tool calls.
-- [ ] **Spawn port:** pi-subagents adapter first. Spawn stations that need MCP tools go through pi-subagents' async RPC, because foreground children don't load MCP tools.
+- [x] **Carrier for `tool`:** A first (`rail_step`, one path for every way a journey starts). B only if the bench says the extra turn matters (`rail_submit` and `rail_board` also carry). C in parallel: propose an upstream `pi.executeTool` outside tool calls.
+- [x] **Spawn port:** pi-subagents adapter first. Spawn stations that need MCP tools go through pi-subagents' async RPC, because foreground children don't load MCP tools.
+
+Decided after the probes ([docs/development.md](docs/development.md#autopilot-in-pi-what-the-probes-found)):
+
+- **Only `tool` needs a carrier.** `think` and `spawn` run from wherever the journey runs, command handler included.
+- **The carrier is a lease.** When the journey reaches a `tool` step without a tool context, it asks the model to call `rail_step` once. While `rail_step` runs, the journey keeps going inside it through every step that needs no model turn (`tool`, `think`, `run`, `ask`, `spawn`). The lease ends at the next `drive` or at the end, and `rail_step` returns with `terminate: true`. A rail with ten tool steps in a row costs one carrier turn, not ten.
+- **The executor returns what the tool returned.** `j.tool` gives the rail `{ ok, text, details }`. A blocked or unknown tool is `ok: false` with the reason; the rail decides, the engine never retries a tool.
+- **Spawn picks its adapter once, at session start.** If the runtime-agent register comes back `ok`, spawn delegates; otherwise it runs the child pi as today. One runtime agent per spawn station, named `rail-<rail>-<station>`, carries the station's tools. `ownerRunId` is the journey id, `nodeId` is `<station>#<seq>`.
+- **C is a draft only.** Proposing `pi.executeTool` upstream is posting externally, so it waits for the owner.
 
 **3. Tracer bullet in pi (1–2 days)**
 - [ ] The rail above, end to end, including logbook, progress widget, `/rail check` and FleetView.

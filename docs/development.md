@@ -78,6 +78,30 @@ What Claude Code 2.1.336 does, found with a probe module (December 2026):
 - The order at the end of a turn is `classic.Stop`, then `turn.complete`. `classic.Stop`'s `next(e)` answers the command hooks' block as `{ block }`.
 - Under Code Mode (`CLAUDE_CODE_EXPERIMENTAL_CODE_MODE`), PreToolUse fires for `REPL` and again for each call inside it under its own name; `tool.call` hears only the inner calls.
 
+## Autopilot in pi: what the probes found
+
+A throwaway extension, run in real pi 1.8.0 with `anthropic/claude-haiku-5-5` (December 2026), tried the three ways a rail's code can act without a drive step. [PLAN.md](../PLAN.md) step 1.
+
+**`think`: one model call from code.** `ctx.modelRegistry.streamSimple(model, { systemPrompt, tools: [submit], messages }, { reasoning, onPayload })` works from a command handler, so it needs no tool context. `await stream.result()` gives the message; the answer is the `submit` call's arguments.
+- With thinking off, Anthropic models can be forced to call `submit`: `onPayload` returns the payload with `tool_choice: { type: "tool", name: "submit" }`.
+- With thinking on, Anthropic refuses a forced tool. The model still called `submit` in every run, so the step checks the value with `schema.ts` and asks once more when it is missing or wrong.
+- One classification took about 840 tokens and 1–2 s. Nothing of it enters the session, so the session's prompt cache is untouched.
+
+**`tool`: a tool call from code.** `ctx.executeTool(name, args, { signal })` exists only inside a tool's `execute()`, so a carrier tool runs it.
+- It never throws. It resolves to `{ toolCall, result: { content, details, structuredContent? }, isError, durationMs }`.
+- The nested call passes every `tool_call` handler. Its id is `<carrier id>/<n>`, and the event carries `parentToolCallId`. A handler that blocks it yields `isError: true` with the reason; an unknown tool yields `isError: true`, "Tool x not found".
+- An MCP tool registered with `pi.registerMcpServer` is callable the same way, with its arguments validated.
+- The model called the carrier when told to in 8 of 8 runs. With Code Mode on (`codemode.mode: "only"`), it calls it through `codemode`, which adds one model turn. A carrier turn wrote about 80 tokens on a cached prefix of about 18k.
+
+**`spawn`: one subagent through pi-subagents.** Its structured delegation (`prompt-template:subagent:request` → `…:started` → `…:response`, events from `pi-subagents/delegation`) works from a command handler, so it needs no carrier either.
+- An agent registered at `session_start` with `pi-subagents:runtime-agent-register:v1` runs with exactly its `tools`: a task that asked for `bash` got none.
+- A `result: { kind: "structured", schema }` comes back as `result.value`, checked. `usage` holds `input`, `output`, `cacheRead`, `cacheWrite`, `cost`, `turns`, `toolCalls`, `durationMs`.
+- A second request with the same `ownerRunId` and `nodeId` is refused with `duplicate_node`. A `…:cancel` after `…:started` ends the run with `status: "cancelled"`.
+- Skills travel in the request's `skill` field.
+- With the agent registered, the session's system prompt and tool list hash the same as without it.
+- Without pi-subagents, the register request comes back without `result`: nobody owns the event, and the child pi stays the fallback.
+- Foreground children load no ambient extensions. They get MCP servers only from Pi's `mcp.json` or from required child extensions; a station that needs another extension's MCP server has to run as a background child.
+
 ## UX checks
 
 Tests prove the code; they do not show what the owner sees. `ux/` records the screen instead:
