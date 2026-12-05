@@ -1,0 +1,27 @@
+{
+  "host": "pi",
+  "task": "review",
+  "rail": "review",
+  "model": "anthropic/claude-opus-5-5",
+  "piVersion": "1.8.0",
+  "startedAt": "2026-12-05T11:05:27.340Z",
+  "seconds": 10.056,
+  "outcome": "done",
+  "usage": {
+    "input": 8,
+    "output": 734,
+    "cacheRead": 10193,
+    "cacheWrite": 3133
+  },
+  "subagentUsage": {
+    "input": 0,
+    "output": 0,
+    "cacheRead": 0,
+    "cacheWrite": 0
+  },
+  "answers": [],
+  "check": {
+    "exitCode": 0,
+    "output": "review: ok"
+  }
+}

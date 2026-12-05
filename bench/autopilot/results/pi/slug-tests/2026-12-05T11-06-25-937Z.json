@@ -1,0 +1,27 @@
+{
+  "host": "pi",
+  "task": "slug-tests",
+  "rail": "slug-tests",
+  "model": "anthropic/claude-opus-5-5",
+  "piVersion": "1.8.0",
+  "startedAt": "2026-12-05T11:06:25.937Z",
+  "seconds": 26.833,
+  "outcome": "done",
+  "usage": {
+    "input": 12,
+    "output": 2540,
+    "cacheRead": 21621,
+    "cacheWrite": 5134
+  },
+  "subagentUsage": {
+    "input": 0,
+    "output": 0,
+    "cacheRead": 0,
+    "cacheWrite": 0
+  },
+  "answers": [],
+  "check": {
+    "exitCode": 0,
+    "output": "slug-tests: ok"
+  }
+}

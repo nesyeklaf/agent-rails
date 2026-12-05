@@ -1,0 +1,27 @@
+{
+  "host": "pi",
+  "task": "rfc-discovery",
+  "rail": "rfc-discovery",
+  "model": "anthropic/claude-opus-5-5",
+  "piVersion": "1.8.0",
+  "startedAt": "2026-12-05T11:05:05.758Z",
+  "seconds": 23.604,
+  "outcome": "done",
+  "usage": {
+    "input": 10,
+    "output": 2296,
+    "cacheRead": 15453,
+    "cacheWrite": 3432
+  },
+  "subagentUsage": {
+    "input": 0,
+    "output": 0,
+    "cacheRead": 0,
+    "cacheWrite": 0
+  },
+  "answers": [],
+  "check": {
+    "exitCode": 0,
+    "output": "rfc-discovery: ok"
+  }
+}

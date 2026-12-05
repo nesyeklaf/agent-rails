@@ -59,3 +59,19 @@ and fail; `test/bench.test.ts` holds it to that.
 `timeout-ms` and `slug-tests` are the holdouts. They are fixed before any autopilot rail exists. When the tracer rails
 are written, the holdouts' rail and check stay unchanged: they measure whether a gain on the three routine tasks
 carries to tasks nobody tuned for.
+
+## Baseline in pi
+
+The M8 baseline: the five tasks, three runs each, in pi 1.8.0 with the owner's default model `anthropic/claude-opus-5-5`
+(thinking `high`, from the owner's pi settings), on 2026-12-05. Every run ended `done` and passed its check, so the
+table covers all 15 runs. The result files are in [results/pi/](results/pi/). Each median is over the passing runs;
+tokens are summed over the session and its subagents.
+
+
+| task | rail | model | passed | input | output | cache read | cache write | time |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| review | review | anthropic/claude-opus-5-5 | 3/3 | 8 | 745 | 10084 | 3022 | 10s |
+| rfc-discovery | rfc-discovery | anthropic/claude-opus-5-5 | 3/3 | 8 | 2296 | 10347 | 3432 | 24s |
+| slug-tests | slug-tests | anthropic/claude-opus-5-5 | 3/3 | 10 | 2540 | 15803 | 5134 | 26s |
+| timeout-ms | timeout-ms | anthropic/claude-opus-5-5 | 3/3 | 10 | 854 | 14498 | 3204 | 10s |
+| todo-fix | todo-fix | anthropic/claude-opus-5-5 | 3/3 | 16 | 1179 | 23991 | 3809 | 15s |
