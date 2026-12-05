@@ -49,8 +49,8 @@ export type View =
 
 /** A rail as `/rails:rail list` shows it. `mayStart`: the agent may board it (modelInvocation, and it can run). */
 export type ListedRail = { name: string; scope: string; dir: string; description: string; loads: boolean; mayStart: boolean; problems: string[] };
-/** A station's skill as `/rails:rail check` shows it: SkillStatus in define.ts. differs: the folder of an installed namesake whose files are not the bundled copy's. */
-export type CheckedSkill = { name: string; status: "bundled" | "installed" | "missing"; differs?: string };
+/** A station's skill as `/rails:rail check` shows it: SkillStatus in define.ts. differs: the folder of an installed namesake whose files are not the bundled copy's; reason: why the two could not be compared. */
+export type CheckedSkill = { name: string; status: "bundled" | "installed" | "missing" | "not known yet"; differs?: string; reason?: string };
 /** A station as `/rails:rail check` shows it; a skill says where it comes from. */
 export type CheckedStation =
 	| { id: string; kind: "drive" | "spawn"; tools: string[]; skills: CheckedSkill[]; output: boolean }

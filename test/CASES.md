@@ -16,6 +16,9 @@ under Not tested, with the reason.
 | A second journey while one runs: warned; the agent cannot board one either | flows: a second journey does not start… |
 | Missing tool or skill: does not start, names what is missing | flows: a rail whose tool or skill is missing… |
 | A skill the rail carries in `skills/`: starts the rail, wins over an installed one, `/rail check` says bundled, installed or missing | flows: a rail brings the skills its stations name… · units: /rail check marks each station skill… |
+| pi's empty skill list is known: a later station's missing skill keeps the rail from starting; before pi lists its skills, check says not known yet | flows: pi's empty skill list is a known list… |
+| A bundle is plain files with a valid folder name, else the rail does not load; a file named `skills` is an ordinary file | units: a bundle must be plain files… · units: a regular file named skills… |
+| A station gets the skill text the start hash covers; Claude Code pauses before the next brief when the rail changed | flows: a station gets the bundled skill text… · claude: a rail that changes mid-journey… |
 | Tool present but not active: named, station goes without it | flows: a tool that exists but is not active… |
 | Untrusted project: its rails stay closed, user rails run | flows: an untrusted project's rails stay closed… |
 | A rail that does not load stays listed with its error | flows: a rail that does not load… |

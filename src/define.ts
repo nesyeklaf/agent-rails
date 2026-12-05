@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { existsSync, lstatSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join, relative } from "node:path";
 import vm from "node:vm";
 import { sections, splitRef } from "./brief.ts";
@@ -74,27 +74,44 @@ function evaluate(code: string, filename: string): Raw {
 	return value;
 }
 
-function hashDir(dir: string): string {
+/** A hash of the files under dir. Dotfiles count only with all, and in a rail's skills/ folder: a rail without one keeps the hash it had before bundles. */
+function hashDir(dir: string, all = false): string {
 	const hash = createHash("sha256");
-	const walk = (path: string) => {
+	const walk = (path: string, all: boolean) => {
 		for (const name of readdirSync(path).sort()) {
-			if (name.startsWith(".")) continue;
+			if (name.startsWith(".") && !all) continue;
 			const full = join(path, name);
-			if (statSync(full).isDirectory()) walk(full);
+			if (statSync(full).isDirectory()) walk(full, all || (path === dir && name === "skills"));
 			else hash.update(relative(dir, full)).update("\0").update(readFileSync(full)).update("\0");
 		}
 	};
-	walk(dir);
+	walk(dir, all);
 	return hash.digest("hex").slice(0, 16);
 }
 
+const SKILL_FOLDER = /^[A-Za-z0-9_][A-Za-z0-9_.-]*$/;
+
+/** The rail's skills/<name>/SKILL.md bundles, their text read now like the briefs. A bundle is plain files: no links, a regular SKILL.md. */
 function bundledSkills(dir: string): Map<string, SkillRef> {
 	const root = join(dir, "skills");
 	const found = new Map<string, SkillRef>();
-	if (!existsSync(root)) return found;
+	if (!existsSync(root) || !lstatSync(root).isDirectory()) return found;
+	const noLinks = (path: string) => {
+		for (const name of readdirSync(path)) {
+			const full = join(path, name);
+			const stat = lstatSync(full);
+			if (stat.isSymbolicLink()) throw new Error(`a bundled skill is plain files: ${full} is a link`);
+			if (stat.isDirectory()) noLinks(full);
+		}
+	};
+	noLinks(root);
 	for (const name of readdirSync(root).sort()) {
+		if (name.startsWith(".") || !lstatSync(join(root, name)).isDirectory()) continue;
+		if (!SKILL_FOLDER.test(name)) throw new Error(`skill folder ${name}: a name is letters, digits, _ . and -, not starting with . or -`);
 		const filePath = join(root, name, "SKILL.md");
-		if (existsSync(filePath)) found.set(name, { name, filePath, baseDir: join(root, name) });
+		if (!existsSync(filePath)) continue;
+		if (!lstatSync(filePath).isFile()) throw new Error(`a bundled skill is plain files: ${filePath} is not a regular file`);
+		found.set(name, { name, filePath, baseDir: join(root, name), text: readFileSync(filePath, "utf8") });
 	}
 	return found;
 }
@@ -104,14 +121,22 @@ export function railSkills(rail: Rail, installed: Map<string, SkillRef>): Map<st
 	return new Map([...installed, ...rail.bundledSkills]);
 }
 
-/** Where a station's skill comes from, as /rail check shows it. differs: the folder of an installed namesake whose files are not the bundled copy's. */
-export type SkillStatus = { name: string; status: "bundled" | "installed" | "missing"; differs?: string };
+/**
+ * Where a station's skill comes from, as /rail check shows it; "not known yet" before the host has said which skills it has.
+ * differs: the folder of an installed namesake whose files are not the bundled copy's; reason: why the two could not be compared.
+ */
+export type SkillStatus = { name: string; status: "bundled" | "installed" | "missing" | "not known yet"; differs?: string; reason?: string };
 
-export function skillStatus(rail: Rail, name: string, installed: Map<string, SkillRef>): SkillStatus {
+export function skillStatus(rail: Rail, name: string, installed: Map<string, SkillRef> | undefined): SkillStatus {
 	const bundled = rail.bundledSkills.get(name);
-	const other = installed.get(name);
-	if (!bundled) return { name, status: other ? "installed" : "missing" };
-	return other && hashDir(other.baseDir) !== hashDir(bundled.baseDir) ? { name, status: "bundled", differs: other.baseDir } : { name, status: "bundled" };
+	const other = installed?.get(name);
+	if (!bundled) return { name, status: !installed ? "not known yet" : other ? "installed" : "missing" };
+	if (!other) return { name, status: "bundled" };
+	try {
+		return hashDir(other.baseDir, true) !== hashDir(bundled.baseDir, true) ? { name, status: "bundled", differs: other.baseDir } : { name, status: "bundled" };
+	} catch (error) {
+		return { name, status: "bundled", differs: other.baseDir, reason: `could not compare: ${(error as Error).message}` };
+	}
 }
 
 function shapeSchema(shape: unknown, where: string): JsonSchema | undefined {
@@ -176,6 +201,7 @@ export function loadRail(dir: string, name: string): Rail {
 		}
 	}
 	const principlesPath = join(dir, "principles.md");
+	const bundled = bundledSkills(dir);
 	return {
 		name,
 		dir,
@@ -186,7 +212,7 @@ export function loadRail(dir: string, name: string): Rail {
 		stations,
 		principles: existsSync(principlesPath) ? readFileSync(principlesPath, "utf8").trim() : "",
 		briefs: new Map([...briefs.entries()]),
-		bundledSkills: bundledSkills(dir),
+		bundledSkills: bundled,
 		run: raw.run as Rail["run"],
 	};
 }
@@ -237,11 +263,11 @@ export function checkListsProblems(rail: Rail): boolean {
 	return Object.values(rail.stations).some((station) => station.kind === "tool" || station.kind === "think");
 }
 
-function skillText({ name, status, differs }: SkillStatus): string {
-	return `${name} (${status}${differs ? `; differs from ${differs}` : ""})`;
+function skillText({ name, status, differs, reason }: SkillStatus): string {
+	return `${name} (${status}${differs ? `; differs from ${differs}${reason ? `: ${reason}` : ""}` : ""})`;
 }
 
-/** One line per station: what /rail check shows before a rail runs. Given the installed skills, each skill says where it comes from. */
+/** One line per station: what /rail check shows before a rail runs. Each skill says where it comes from; installed is undefined while the host has not said which skills it has. */
 export function describeRail(rail: Rail, installed?: Map<string, SkillRef>): string {
 	const lines = [`${rail.name} (${rail.hash}): ${rail.description}`];
 	// Output shapes show only for rails with tool or think stations: every other rail's /rail check text stays as it was.
@@ -254,7 +280,7 @@ export function describeRail(rail: Rail, installed?: Map<string, SkillRef>): str
 		else if (station.kind === "think") lines.push(`  ${id}: think${output(station.output)}`);
 		else
 			lines.push(
-				`  ${id}: ${station.kind} tools=${station.tools.join(",") || "none"}${station.skills.length ? ` skills=${station.skills.map((skill) => (installed ? skillText(skillStatus(rail, skill, installed)) : skill)).join(",")}` : ""}${station.output ? output(station.output) : ""}`,
+				`  ${id}: ${station.kind} tools=${station.tools.join(",") || "none"}${station.skills.length ? ` skills=${station.skills.map((skill) => skillText(skillStatus(rail, skill, installed))).join(",")}` : ""}${station.output ? output(station.output) : ""}`,
 			);
 	}
 	return lines.join("\n");

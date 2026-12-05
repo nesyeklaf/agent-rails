@@ -22,7 +22,7 @@ Claude Code looks in `.claude/rails/<name>/` and `~/.claude/rails/<name>/` first
 
 ### Skills the rail carries
 
-A rail can bring the skills its stations name: copy the skill's whole folder to `skills/<skill>/` in the rail's folder. A station then gets that copy, in pi and in Claude Code, also when the session has the skill switched off or a different version installed: the rail's copy wins over an installed skill of the same name. Its references are relative to `skills/<skill>/` in the rail. Neither host loads a rail's `skills/` as session skills, and every file in it counts toward the rail's hash, so a changed copy is a changed rail.
+A rail can bring the skills its stations name: copy the skill's whole folder to `skills/<skill>/` in the rail's folder. A station then gets that copy, in pi and in Claude Code, also when the session has the skill switched off or a different version installed: the rail's copy wins over an installed skill of the same name. Its references are relative to `skills/<skill>/` in the rail. A bundle is plain files: a link anywhere under `skills/` keeps the rail from loading. Neither host loads a rail's `skills/` as session skills, and every file in it counts toward the rail's hash, so a changed copy is a changed rail.
 
 `/rail check <name>` (`/rails:rail check <name>` in Claude Code) shows each skill as bundled, installed or missing, and for a bundled skill whose installed namesake has other files, that installed copy's folder. Nothing updates the copy; you do that by hand.
 

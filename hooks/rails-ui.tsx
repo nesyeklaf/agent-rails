@@ -200,7 +200,8 @@ function foldProblems(problems: string[]): string[] {
 function skillText(skill: CheckedSkill): string {
   if (skill.status === 'missing') return `${skill.name} ✗ missing`
   if (skill.status === 'installed') return `${skill.name} ✓`
-  return `${skill.name} ✓ bundled${skill.differs ? ` (differs from ${skill.differs})` : ''}`
+  if (skill.status === 'not known yet') return `${skill.name} ? not known yet`
+  return `${skill.name} ✓ bundled${skill.differs ? ` (differs from ${skill.differs}${skill.reason ? `: ${skill.reason}` : ''})` : ''}`
 }
 
 /** `/rails:rail check <name>`: the rail's input and its stations as a tree, each skill marked bundled, installed or missing. */

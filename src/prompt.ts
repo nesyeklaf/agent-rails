@@ -3,7 +3,8 @@ import { render } from "./brief.ts";
 import { briefText, type DriveStation, type Rail, type SpawnStation, type ThinkStation } from "./define.ts";
 import type { StationInfo } from "./journey.ts";
 
-export type SkillRef = { name: string; filePath: string; baseDir: string };
+/** text: a bundled skill's SKILL.md as the rail loaded it, so a station gets what the rail's hash covers; else it is read when the prompt is built. */
+export type SkillRef = { name: string; filePath: string; baseDir: string; text?: string };
 
 export const SUBMIT = "rail_submit";
 
@@ -12,7 +13,7 @@ export function header(info: StationInfo): string {
 }
 
 function skillBlock(skill: SkillRef): string {
-	const body = readFileSync(skill.filePath, "utf8")
+	const body = (skill.text ?? readFileSync(skill.filePath, "utf8"))
 		.replace(/^---\n[\s\S]*?\n---\n/, "")
 		.trim();
 	return `<skill name="${skill.name}" location="${skill.filePath}">\nReferences are relative to ${skill.baseDir}.\n\n${body}\n</skill>`;

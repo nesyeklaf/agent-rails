@@ -168,6 +168,54 @@ test("a rail brings the skills its stations name: a bundled skill starts the rai
 	}
 });
 
+test("pi's empty skill list is a known list: a rail whose later station names a skill neither bundled nor installed does not start", async () => {
+	const rails = all({
+		later: {
+			rail: 'export default rail({ description: "Later skill.", stations: { a: drive("a", { skills: ["tea"] }), b: drive("b", { skills: ["milk"] }) }, async run(j) { await j.drive("a"); await j.drive("b"); return {}; } });',
+			briefs: "# later\n\n## a\n\nA.\n\n## b\n\nB.\n",
+			files: { "skills/tea/SKILL.md": "Tea.\n" },
+		},
+	});
+	const h = await harness({ rails, skills: [] });
+	try {
+		await h.type("/rail later");
+		assert.match(h.notices.at(-1)!.text, /cannot start[\s\S]*station b: skill milk is not installed/);
+		assert.equal(h.journal().length, 0);
+		assert.equal(h.prompts.length, 0);
+	} finally {
+		h.restore();
+	}
+	const unknown = await harness({ rails, skills: null });
+	try {
+		await unknown.type("/rail check later");
+		assert.deepEqual(unknown.notices.at(-1)!.text.split("\n").slice(1), ["  a: drive tools=none skills=tea (bundled)", "  b: drive tools=none skills=milk (not known yet)"]);
+	} finally {
+		unknown.restore();
+	}
+});
+
+test("a station gets the bundled skill text the journey's start hash covers, also when SKILL.md changes while the journey runs", async () => {
+	const rails = all({
+		steep: {
+			rail: 'export default rail({ description: "Ask, then brew.", stations: { pick: ask("Pick"), brew: drive("brew", { skills: ["tea"] }) }, async run(j) { await j.ask("pick", { text: "Go?", choices: ["go"] }); return await j.drive("brew"); } });',
+			briefs: "# steep\n\n## brew\n\nBrew.\n",
+			files: { "skills/tea/SKILL.md": "OLD tea.\n" },
+		},
+	});
+	const h = await harness({ rails, skills: [], agent: (turn) => turn.say("done") });
+	try {
+		await h.type("/rail steep");
+		await h.until(() => h.dialogs.length === 1, "the dialog");
+		writeFileSync(join(h.root, "agent", "rails", "steep", "skills", "tea", "SKILL.md"), "NEW tea.\n");
+		h.dialogs[0].answer("go");
+		await h.ended();
+		assert.match(h.prompts[0], /OLD tea\./);
+		assert.doesNotMatch(h.prompts[0], /NEW tea/);
+	} finally {
+		h.restore();
+	}
+});
+
 test("a tool that exists but is not active is named, and its station goes without it", async () => {
 	const h = await harness({ rails: all(), activeTools: ["read", "rail_submit", "rail_board"], agent: submit("ok") });
 	try {

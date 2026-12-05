@@ -776,6 +776,30 @@ test("a rail brings its skills in Claude Code: a bundled skill starts the rail a
 	assert.match(started, /Local milk\.[\s\S]*Bundled sugar\./);
 });
 
+test("a rail that changes mid-journey (bundled SKILL.md or briefs.md) pauses before its next station is handed over; resume goes on with the new version", async () => {
+	const { hook, project } = setup();
+	const rail = join(project, ".claude", "rails", "steep");
+	mkdirSync(rail, { recursive: true });
+	writeFileSync(join(rail, "rail.js"), `export default rail({ description: "Ask, then brew.", input: {}, stations: { pick: ask("Pick"), brew: drive("brew", { skills: ["tea"] }), pour: drive("pour") }, async run(j) { await j.ask("pick", { text: "Go?", choices: ["go"] }); await j.drive("brew"); return await j.drive("pour"); } });\n`);
+	writeFileSync(join(rail, "briefs.md"), "## brew\n\nBrew.\n\n## pour\n\nPour.\n");
+	skillAt(join(rail, "skills"), "tea", "OLD tea.");
+	await hook("prompt", { prompt: "/rails:rail steep" });
+	assert.match(reasonOf(await hook("stop")), /Go\?/);
+	writeFileSync(join(rail, "skills", "tea", "SKILL.md"), "NEW tea.\n");
+	const answered = reasonOf(await hook("prompt", { prompt: "1" }));
+	assert.doesNotMatch(answered, /tea\./, "no skill text the start hash does not cover");
+	assert.match(answered, /paused before station brew: rail steep changed since this journey started \(\w+ → \w+\)/);
+	assert.match(reasonOf(await hook("stop")), /paused before station brew/);
+	const resumed = reasonOf(await hook("prompt", { prompt: "/rails:rail resume" }));
+	assert.match(resumed, /The rail changed since the journey started[\s\S]*NEW tea\./);
+	writeFileSync(join(rail, "briefs.md"), "## brew\n\nBrew.\n\n## pour\n\nPour NEW.\n");
+	const next = reasonOf(await hook("stop", { last_assistant_message: "brewed" }));
+	assert.doesNotMatch(next, /Pour NEW/, "a briefs.md edit is held back the same way");
+	assert.match(next, /paused before station pour/);
+	assert.match(reasonOf(await hook("prompt", { prompt: "/rails:rail resume" })), /Pour NEW\./);
+	assert.match(reasonOf(await hook("stop", { last_assistant_message: "poured" })), /done\. Result:/);
+});
+
 test("Claude Code's skill list never includes a rail's skills/, whether the rail is in the project, the user's folder or shipped with the plugin", () => {
 	const { env, project, base } = setup();
 	const plugin = join(base, "cache", "rails");

@@ -133,7 +133,8 @@ type GiveUpRecord = { t: "giveup"; journey: string; seq: number; error: string; 
  */
 type DeniedRecord = { t: "denied"; journey: string; seq: number; tool: string; at: string };
 type StallRecord = { t: "stall"; journey: string; seq: number; reason: string; at: string };
-type ResumeRecord = { t: "resume"; journey: string; seq: number; at: string };
+/** hash: the rail's version the owner resumed on, when it had changed. */
+type ResumeRecord = { t: "resume"; journey: string; seq: number; hash?: string; at: string };
 /**
  * The owner wrote something of their own while the journey waited at this step (not an answer, not the module's
  * prompt, not /rails:rail): until the step goes on, the turns are the owner's, so no tool limit, nudge or failure.
@@ -167,6 +168,11 @@ type StopOutput = { decision: "block"; reason: string } | { systemMessage: strin
 type PromptOutput = { decision: "block"; reason: string } | { hookSpecificOutput: { hookEventName: "UserPromptSubmit"; additionalContext: string } };
 type SessionOutput = { hookSpecificOutput: { hookEventName: "SessionStart"; additionalContext: string } };
 export type HookOutput = PreOutput | StopOutput | PromptOutput | SessionOutput | undefined;
+
+/** The rail version the journey goes on with: the one it started on, or the latest the owner resumed on. */
+function acceptedHash(start: StartRecord, mine: LogRecord[]): string {
+	return mine.findLast((r): r is ResumeRecord => r.t === "resume" && Boolean(r.hash))?.hash ?? start.hash;
+}
 
 /** The owner's /rails:rail command; Claude Code shows plugin commands namespaced, typed short when unambiguous. */
 const COMMAND = /^\/(?:rails:)?rail(?:\s+([\s\S]*))?$/;
@@ -242,6 +248,9 @@ export function createHost(input: HookInput, env: Env) {
 			throw new Paused(`station ${w.station} waits`);
 		};
 		const skills = railSkills(rail, installed());
+		// The rail's briefs and skills are read on every hook: a station not yet handed over waits while they differ from the version the owner started or resumed on.
+		const accepted = acceptedHash(start, mine);
+		const changed = rail.hash === accepted ? undefined : `rail ${rail.name} changed since this journey started (${accepted} → ${rail.hash})`;
 		const spawns: SpawnBrief[] = [];
 		/** What the module needs to start the station's subagent, the attempt it is at, and its agent once started. */
 		const spawnBrief = (rail: Rail, station: SpawnStation, info: StationInfo, vars: Record<string, unknown>, skills: Map<string, SkillRef>): SpawnBrief => {
@@ -261,7 +270,7 @@ export function createHost(input: HookInput, env: Env) {
 				const prompt = stationPrompt(rail, station, info, vars, { skills, answerBy: "tool", cwd: env.project });
 				const recent = live(info.seq);
 				const denied = recent.filter((r): r is DeniedRecord => r.t === "denied").map((r) => r.tool);
-				const stalled = recent.findLast((r): r is StallRecord => r.t === "stall")?.reason;
+				const stalled = recent.findLast((r): r is StallRecord => r.t === "stall")?.reason ?? (has("shown", info.seq) ? undefined : changed);
 				return wait({ kind: "drive", journey: info.journey, station: info.station, seq: info.seq, prompt, tools: station.tools, output: station.output, shown: has("shown", info.seq), nudged: has("nudge", info.seq), denied, ...(stalled ? { stalled } : {}), ...asideOf(info.seq) });
 			},
 			async spawn(station: SpawnStation, info, vars) {
@@ -589,14 +598,16 @@ export function createHost(input: HookInput, env: Env) {
 			if (word === "resume") {
 				const state = await advance(false);
 				if (state.kind === "none" || state.kind === "ended") return show("No unfinished journey to resume.");
-				const rail = findRail(env.project, open()?.start.rail ?? "", true, roots);
-				const changed = rail.hash !== open()?.start.hash ? ` The rail changed since the journey started (${open()?.start.hash} → ${rail.hash}); it resumes on the new version.` : "";
+				const current = open();
+				const rail = findRail(env.project, current?.start.rail ?? "", true, roots);
+				const accepted = current ? acceptedHash(current.start, current.mine) : rail.hash;
+				const changed = rail.hash !== accepted ? ` The rail changed since the journey started (${accepted} → ${rail.hash}); it resumes on the new version.` : "";
 				// A paused station goes on as an ordinary one: the resume record below lifts the pause.
 				const going = state.kind === "drive" && (state.stalled || state.aside) ? { ...state, stalled: undefined, aside: false } : state;
 				const resumed = `The owner resumed rail ${rail.name}: ${whereText(going)}.${changed}`;
 				if (state.kind === "drive") {
 					if (!state.shown) add({ t: "shown", journey: state.journey, seq: state.seq, at: now() });
-					if (state.stalled || state.aside) add({ t: "resume", journey: state.journey, seq: state.seq, at: now() });
+					if (state.stalled || state.aside || changed) add({ t: "resume", journey: state.journey, seq: state.seq, ...(changed ? { hash: rail.hash } : {}), at: now() });
 					trace(`brief ${state.station} #${state.seq} (resume)`);
 					return context(`${resumed} Work on it now:\n\n${state.prompt}`);
 				}
@@ -722,6 +733,7 @@ export function createHost(input: HookInput, env: Env) {
 				return told;
 			}
 			if (state.kind === "drive") {
+				if (!state.shown && state.stalled) return { systemMessage: pausedText(state) };
 				if (!state.shown) {
 					// The rails-ui module hands the brief over as a prompt once the turn is over, which prompt() fills in;
 					// a blocked stop would show as "Stop hook reported a problem".
@@ -777,6 +789,11 @@ export function createHost(input: HookInput, env: Env) {
 		return { systemMessage: "rails: the journey took more than 200 steps in one stop" };
 	}
 
+	/** A station held back before its brief went out, because the rail changed under the journey. */
+	function pausedText(state: Extract<Waiting, { kind: "drive" }>): string {
+		return `[rail ${open()?.start.rail} · journey ${state.journey}] paused before station ${state.station}: ${state.stalled}. /rails:rail resume continues on the new version, /rails:rail abort ends the journey.`;
+	}
+
 	async function prompt(): Promise<HookOutput> {
 		const asked = COMMAND.exec(String(input.prompt ?? "").trim());
 		if (asked) return command(asked[1] ?? "");
@@ -787,7 +804,7 @@ export function createHost(input: HookInput, env: Env) {
 			return { hookSpecificOutput: { hookEventName: "UserPromptSubmit", additionalContext: "reason" in told ? told.reason : told.systemMessage } };
 		}
 		const state = await advance(false);
-		if (state.kind === "drive" && !state.shown) {
+		if (state.kind === "drive" && !state.shown && !state.stalled) {
 			// A brief nobody has handed over yet (the module's prompt, or the owner's own) goes with this prompt.
 			add({ t: "shown", journey: state.journey, seq: state.seq, at: now() });
 			trace(`brief ${state.station} #${state.seq} (with a prompt)`);
@@ -812,7 +829,8 @@ export function createHost(input: HookInput, env: Env) {
 		const next = await advance(false);
 		const answered = `The owner answered the rail's question (${state.station}): "${choice}".`;
 		let context = `${answered} End your turn now; the rail continues.`;
-		if (next.kind === "drive" && !next.shown) {
+		if (next.kind === "drive" && !next.shown && next.stalled) context = `${answered} ${pausedText(next)}`;
+		else if (next.kind === "drive" && !next.shown) {
 			add({ t: "shown", journey: next.journey, seq: next.seq, at: now() });
 			trace(`brief ${next.station} #${next.seq} (after answer)`);
 			context = `${answered} The rail continues with the next station:\n\n${next.prompt}`;

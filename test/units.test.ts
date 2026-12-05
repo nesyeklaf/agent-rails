@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { existsSync, mkdtempSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -352,7 +352,7 @@ test("a rail's skills/<name>/SKILL.md loads as a bundled skill, and a change to 
 	writeFileSync(join(dir, "skills", "grill", "SKILL.md"), "---\nname: grill\n---\nGrill hard.\n");
 	writeFileSync(join(dir, "skills", "grill", "references", "deep", "notes.md"), "one\n");
 	const rail = loadRail(dir, "x");
-	assert.deepEqual([...rail.bundledSkills.values()], [{ name: "grill", filePath: join(dir, "skills", "grill", "SKILL.md"), baseDir: join(dir, "skills", "grill") }]);
+	assert.deepEqual([...rail.bundledSkills.values()], [{ name: "grill", filePath: join(dir, "skills", "grill", "SKILL.md"), baseDir: join(dir, "skills", "grill"), text: "---\nname: grill\n---\nGrill hard.\n" }]);
 	assert.notEqual(rail.hash, before, "adding skills/ changes the hash");
 	writeFileSync(join(dir, "skills", "grill", "references", "deep", "notes.md"), "two\n");
 	assert.notEqual(loadRail(dir, "x").hash, rail.hash, "a change deep under skills/ changes the hash");
@@ -396,6 +396,82 @@ test("/rail check marks each station skill bundled, installed or missing, and na
 	]);
 	assert.deepEqual(railSkills(rail, installed).get("grill"), rail.bundledSkills.get("grill"), "the bundled copy wins over the installed one");
 	assert.equal(railSkills(rail, installed).get("tea")?.filePath, join(home, "tea", "SKILL.md"));
+});
+
+test("a rail without a skills/ folder keeps the hash it had before bundled skills, dotfiles still left out", () => {
+	const dir = railDir('export default rail({ description: "x", stations: { a: drive("a", { skills: ["tea"] }) }, async run() {} });');
+	writeFileSync(join(dir, ".hidden"), "h\n");
+	mkdirSync(join(dir, "sub"));
+	writeFileSync(join(dir, "sub", "b.txt"), "b\n");
+	assert.equal(loadRail(dir, "x").hash, "eb57a6240c6e40bf");
+});
+
+test("a regular file named skills is an ordinary rail file: the rail loads, bundles nothing, and its hash is as before", () => {
+	const dir = railDir('export default rail({ description: "x", stations: { a: drive("a", { skills: ["tea"] }) }, async run() {} });');
+	writeFileSync(join(dir, ".hidden"), "h\n");
+	mkdirSync(join(dir, "sub"));
+	writeFileSync(join(dir, "sub", "b.txt"), "b\n");
+	writeFileSync(join(dir, "skills"), "not a folder\n");
+	const rail = loadRail(dir, "x");
+	assert.equal(rail.hash, "e0ae6051cab25804");
+	assert.equal(rail.bundledSkills.size, 0);
+});
+
+test("every file under skills/ counts for the hash, dotfiles included; a dot folder is no bundle; differs compares dotfiles too", () => {
+	const dir = railDir('export default rail({ description: "x", stations: { a: drive("a", { skills: ["tea", ".tea"] }) }, async run() {} });');
+	mkdirSync(join(dir, "skills", "tea"), { recursive: true });
+	mkdirSync(join(dir, "skills", ".tea"), { recursive: true });
+	writeFileSync(join(dir, "skills", "tea", "SKILL.md"), "Tea.\n");
+	writeFileSync(join(dir, "skills", ".tea", "SKILL.md"), "Hidden tea.\n");
+	writeFileSync(join(dir, "skills", "tea", ".notes"), "one\n");
+	const before = loadRail(dir, "x");
+	assert.deepEqual([...before.bundledSkills.keys()], ["tea"]);
+	writeFileSync(join(dir, "skills", "tea", ".notes"), "two\n");
+	assert.notEqual(loadRail(dir, "x").hash, before.hash, "a dotfile in a bundle changes the hash");
+	writeFileSync(join(dir, "skills", ".tea", "SKILL.md"), "Other hidden tea.\n");
+	const after = loadRail(dir, "x");
+	const home = mkdtempSync(join(tmpdir(), "rail-skills-"));
+	mkdirSync(join(home, "tea"));
+	writeFileSync(join(home, "tea", "SKILL.md"), "Tea.\n");
+	writeFileSync(join(home, "tea", ".notes"), "one\n");
+	const installed = new Map([["tea", { name: "tea", filePath: join(home, "tea", "SKILL.md"), baseDir: join(home, "tea") }]]);
+	assert.deepEqual(skillStatus(after, "tea", installed), { name: "tea", status: "bundled", differs: join(home, "tea") }, "copies that differ only in a dotfile differ");
+});
+
+test("/rail check: a skill whose copies cannot be compared still gets a line, as differing with the reason, and the rest renders", () => {
+	const dir = railDir('export default rail({ description: "x", stations: { a: drive("a", { skills: ["tea", "milk"] }) }, async run() {} });');
+	mkdirSync(join(dir, "skills", "tea"), { recursive: true });
+	writeFileSync(join(dir, "skills", "tea", "SKILL.md"), "Tea.\n");
+	const home = mkdtempSync(join(tmpdir(), "rail-skills-"));
+	mkdirSync(join(home, "tea"));
+	writeFileSync(join(home, "tea", "SKILL.md"), "Tea.\n");
+	symlinkSync(join(home, "gone"), join(home, "tea", "references"));
+	const installed = new Map([["tea", { name: "tea", filePath: join(home, "tea", "SKILL.md"), baseDir: join(home, "tea") }]]);
+	const rail = loadRail(dir, "x");
+	const status = skillStatus(rail, "tea", installed);
+	assert.equal(status.differs, join(home, "tea"));
+	assert.match(status.reason ?? "", /ENOENT/);
+	assert.match(describeRail(rail, installed).split("\n")[1], new RegExp(`^  a: drive tools=none skills=tea \\(bundled; differs from ${join(home, "tea")}: could not compare: ENOENT[^)]*\\),milk \\(missing\\)$`));
+});
+
+test("a bundle must be plain files: a linked or non-file SKILL.md, a link anywhere under skills/ or a bad folder name keeps the rail from loading", () => {
+	const code = 'export default rail({ description: "x", stations: { a: drive("a", { skills: ["tea"] }) }, async run() {} });';
+	const bundle = (make: (skills: string) => void) => {
+		const dir = railDir(code);
+		mkdirSync(join(dir, "skills"));
+		make(join(dir, "skills"));
+		return dir;
+	};
+	const outside = join(mkdtempSync(join(tmpdir(), "rail-outside-")), "x.md");
+	writeFileSync(outside, "Outside.\n");
+	let dir = bundle((s) => (mkdirSync(join(s, "tea")), symlinkSync(outside, join(s, "tea", "SKILL.md"))));
+	assert.throws(() => loadRail(dir, "x"), new RegExp(`${join(dir, "skills", "tea", "SKILL.md")} is a link`));
+	dir = bundle((s) => mkdirSync(join(s, "tea", "SKILL.md"), { recursive: true }));
+	assert.throws(() => loadRail(dir, "x"), new RegExp(`${join(dir, "skills", "tea", "SKILL.md")} is not a regular file`));
+	dir = bundle((s) => (mkdirSync(join(s, "tea", "references"), { recursive: true }), writeFileSync(join(s, "tea", "SKILL.md"), "Tea.\n"), symlinkSync(outside, join(s, "tea", "references", ".x.md"))));
+	assert.throws(() => loadRail(dir, "x"), new RegExp(`${join(dir, "skills", "tea", "references", ".x.md")} is a link`));
+	dir = bundle((s) => (mkdirSync(join(s, 'te"a')), writeFileSync(join(s, 'te"a', "SKILL.md"), "Tea.\n")));
+	assert.throws(() => loadRail(dir, "x"), /skill folder te"a: a name is letters, digits, _ \. and -/);
 });
 
 test("pi's session skills never include a rail's skills/, whether the rail is in the project, the user's folder or shipped in this package", async () => {

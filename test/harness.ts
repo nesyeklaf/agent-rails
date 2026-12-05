@@ -37,7 +37,8 @@ export type Options = {
 	input?: (title: string) => string | undefined | Promise<string | undefined>;
 	allTools?: string[];
 	activeTools?: string[];
-	skills?: string[];
+	/** pi's skill list; null: pi has not supplied one yet. */
+	skills?: string[] | null;
 	/** Journal entries of an earlier pi run in the same session. */
 	entries?: { type: string; customType: string; data: unknown }[];
 	/** pi.events, the bus other extensions such as pi-subagents listen on. */
@@ -212,7 +213,7 @@ export async function harness(options: Options = {}) {
 		model: { provider: "test", id: "model" },
 		isProjectTrusted: () => options.trusted !== false,
 		sessionManager: { getBranch: () => entries },
-		getSystemPromptOptions: () => ({ skills }),
+		getSystemPromptOptions: () => ({ skills: options.skills === null ? undefined : skills }),
 	};
 
 	rails(pi as never);

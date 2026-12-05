@@ -89,6 +89,8 @@ export default function rails(pi: Pi) {
 	/** Set at session start when pi-subagents is loaded: spawn stations with an agent here run through it. */
 	let stationAgents: StationAgents | undefined;
 	const skills = new Map<string, SkillRef>();
+	/** Whether pi has said which skills it has: an empty list is a known list too. */
+	let skillsSupplied = false;
 
 	const session = installSession(pi, () => Boolean(active), () => (lease.holding() ? active?.station : undefined));
 	const lease = installLease(pi, session.untilIdle);
@@ -96,6 +98,7 @@ export default function rails(pi: Pi) {
 		if (ctx) latest = ctx;
 	};
 	const learnSkills = (list: { name: string; filePath: string; baseDir: string }[] | undefined) => {
+		if (list) skillsSupplied = true;
 		for (const skill of list ?? []) skills.set(skill.name, { name: skill.name, filePath: skill.filePath, baseDir: skill.baseDir });
 	};
 
@@ -289,7 +292,7 @@ export default function rails(pi: Pi) {
 		const active = new Set(pi.getActiveTools());
 		// pi's ctx.executeTool calls the active direct tools and every codemode or deferred one.
 		const callable = new Set(all.filter((tool) => tool.exposure === "codemode" || tool.exposure === "deferred" || active.has(tool.name)).map((tool) => tool.name));
-		return preflight(rail, { tools: new Set(all.map((tool) => tool.name)), callable, skills: skills.size ? new Set(skills.keys()) : undefined });
+		return preflight(rail, { tools: new Set(all.map((tool) => tool.name)), callable, skills: skillsSupplied ? new Set(skills.keys()) : undefined });
 	}
 
 	/** Starts a journey in the background. Callers do not wait, so a failure outside the rail (the journal) is told here. */
@@ -543,7 +546,7 @@ export default function rails(pi: Pi) {
 				} else if (word === "check") {
 					const rail = findRail(ctx.cwd, rest[0] ?? "", trusted(ctx));
 					const problems = checkListsProblems(rail) ? problemsOf(rail) : [];
-					say(`${describeRail(rail, skills)}${problems.length ? `\ncannot start here:\n- ${problems.join("\n- ")}` : ""}`, problems.length ? "warning" : "info");
+					say(`${describeRail(rail, skillsSupplied ? skills : undefined)}${problems.length ? `\ncannot start here:\n- ${problems.join("\n- ")}` : ""}`, problems.length ? "warning" : "info");
 				} else if (word === "log") {
 					const all = journeys(ctx.sessionManager.getBranch());
 					const state = rest[0] ? all.get(rest[0]) : [...all.values()].at(-1);
