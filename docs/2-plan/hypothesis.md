@@ -9,7 +9,7 @@ Tokens per routine task in pi (input, output and cache reads, subagents included
 Cost per task, from the pi probes of 2026-12-05 with haiku: one carrier turn per stretch of code steps (about 80 output tokens on a cached prefix of about 18k), one `think` call about 840 tokens, one small spawned agent (two turns, one word back) $0.00035 in 3.8 s ([development.md](../development.md#autopilot-in-pi-what-the-probes-found)). The plain-`drive` cost per task is what M8 measures. Price: free, MIT. Value per user: the tokens saved and the calls the owner can see and refuse.
 
 ## Kill criteria
-Stop on 2026-12-19 if the tracer, measured against the M8 baseline on the same task with the same result, saves less than 50 % of the tokens. Then the savings goal is dropped: the README makes no token claim, `tool` and `think` stay only if the owner uses them for control, and the stages 100x and 1000x leave the roadmap. Between 50 % and 70 %: keep building, drop the 70 % claim. Decided before building; changing it needs a written reason.
+Stop on 2026-12-19 if the tracer, measured against the M8 baseline on the same task with the same result, saves less than 50 % of the tokens. Then the savings goal is dropped: the README makes no token claim, `tool` and `think` stay only if the owner uses them for control, and the stages 100x and 1000x leave the roadmap. Between 50 % and 70 %: keep building, drop the 70 % claim. Decided before building and accepted by the owner on 2026-12-05; changing it needs a written reason.
 
 ## Pre-mortem
 It is 2026-12-19 and this failed. Why?
