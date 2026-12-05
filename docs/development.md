@@ -124,7 +124,7 @@ codemode                   active  model-only  builtin:codemode
 ```
 
 - MCP tools are in the list as `mcp__<server>__<tool>`; a `-` in a server name becomes `_`. `parameters` is the server's `inputSchema`, and `readOnlyHint` shows up in `annotations`. MCP tools are `deferred` and inactive by default. They appear only after their server connects; the probe waited for them (under a second here).
-- Telling the source: `sourceInfo.source` names the package (`git:…`, `npm:…` or a local path) and `sourceInfo.path` names the file. Built-in tools say `builtin:<tool>`. Every MCP tool says `builtin:mcp`, so the server comes from `namespace` (name, aliases, description, instructions). `pi.getMcpServers()` names the extension that registered a server.
+- Telling the source: `sourceInfo.source` names the package (`git:…`, `npm:…` or a local path) and `sourceInfo.path` names the file. Built-in tools have `source: "builtin"` and `path: "builtin:<tool>"`. Every MCP tool has `path: "builtin:mcp"`, so the server comes from `namespace` (name, aliases, description, instructions). `pi.getMcpServers()` names the extension that registered a server.
 - A name can mislead: in the full setup, pi-claude-code-use adds `mcp__subagents__subagent`, `mcp__rails__rail_board` and 18 more. These are proxies sourced from that package, not MCP tools.
 - A schema can be opaque: pi-subagents' `subagent` declares only `{ args: object }` with `additionalProperties: true`. Its real fields are documented only in its guide and docs. The example extension and the MCP tools declare full schemas.
 - Two extensions cannot both register `subagent`. Loading pi-subagents and the example extension together stops pi with `Tool "subagent" conflicts with …`, in either order.
