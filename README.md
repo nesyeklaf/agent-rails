@@ -31,6 +31,7 @@ In pi, see [Install in pi](#install-in-pi).
 | `move-37` | searches five structural axes for a non-obvious move, lets a fresh subagent kill weak candidates, then stops for your pick | yes | none |
 | `design-doc` | writes a design doc whose sections and word budgets follow from facts about the change, and grows a section only where a reviewer shows something is missing | yes | 8 |
 | `rfc` | writes an RFC that decides one question: sourced facts, options with a baseline, review through lenses | yes | 14 |
+| `implement-this` | takes an idea to a pull request in one round: subagents brainstorm, you approve the plan, subagents build each task in its own git worktree, the work is merged, checked, reviewed by subagents and fixed once; every station leaves a note in `.rails/implement/<slug>/` | yes | none |
 
 The first four port skills from the [AttentionHeads.ai skills](https://github.com/DannyMac180/skills) by Dan McAteer (MIT; each folder's `NOTICE.md` has the source and license). `be-ambitious` is open only to you, since a skill of that name is common.
 
@@ -96,7 +97,7 @@ pi finds no rails until you link them; link any rail from the table the same way
 | `/rail docs` | | puts the link to the authoring guide into the conversation |
 | `/rail new <name>` | | creates `.pi/rails/<name>` to start from, with `rails.d.ts` so editors check `rail.js`, and puts the guide's link into the conversation |
 
-In pi, `/rail` completes subcommands, rail names and journeys with Tab. A rail with `modelInvocation: true` is open to the agent: it is listed in the agent's prompt, and the agent may start it with `rail_board`. Every other rail only starts when you start it. Five of the six shipped rails are open; `be-ambitious` is not.
+In pi, `/rail` completes subcommands, rail names and journeys with Tab. A rail with `modelInvocation: true` is open to the agent: it is listed in the agent's prompt, and the agent may start it with `rail_board`. Every other rail only starts when you start it. Six of the seven shipped rails are open; `be-ambitious` is not.
 
 **Where rails are found.** pi looks in `<project>/.pi/rails/<name>/rail.js` (only in projects pi trusts) and `~/.pi/agent/rails/<name>/rail.js`. Claude Code looks in `<project>/.claude/rails`, `~/.claude/rails`, then the two pi folders, then the rails the plugin ships; the first folder that has a name wins.
 
