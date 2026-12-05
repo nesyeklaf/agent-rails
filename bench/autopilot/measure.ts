@@ -1,6 +1,6 @@
 // What one bench run cost and whether it passed, and the table of medians and savings over many runs.
 import { readdirSync, readFileSync } from "node:fs";
-import { join } from "node:path";
+import { join, relative, sep } from "node:path";
 import { records } from "../../src/journal.ts";
 import type { Suite } from "./suite.ts";
 
@@ -107,12 +107,17 @@ export function stationUsage(entries: readonly unknown[]): StationUsage[] {
 	return stations;
 }
 
-export function readResults(dir: string): RunResult[] {
-	const found: RunResult[] = [];
+/** A result file as `readResults` read it: `file` is its path under the results folder, parts joined by /, as
+ * suite.json's `excluded` names it. Not in the file itself. */
+export type ReadResult = RunResult & { file?: string };
+
+export function readResults(dir: string): ReadResult[] {
+	const found: ReadResult[] = [];
 	const walk = (at: string) => {
 		for (const entry of readdirSync(at, { withFileTypes: true })) {
-			if (entry.isDirectory()) walk(join(at, entry.name));
-			else if (entry.name.endsWith(".json")) found.push(JSON.parse(readFileSync(join(at, entry.name), "utf8")));
+			const path = join(at, entry.name);
+			if (entry.isDirectory()) walk(path);
+			else if (entry.name.endsWith(".json")) found.push({ ...JSON.parse(readFileSync(path, "utf8")), file: relative(dir, path).split(sep).join("/") });
 		}
 	};
 	walk(dir);
@@ -130,10 +135,15 @@ const agreed = (usage: Usage) => usage.input + usage.output + usage.cacheRead;
 const withWrites = (usage: Usage) => agreed(usage) + usage.cacheWrite;
 const mean = (values: number[]) => values.reduce((sum, value) => sum + value, 0) / values.length;
 const passing = (runs: readonly RunResult[]) => runs.filter((run) => run.check.exitCode === 0);
-const percent = (share: number) => `${(share * 100).toFixed(1)} %`;
+/** A saving: positive is fewer tokens than the plain rail, − more. */
+const percent = (share: number) => `${share < 0 ? "−" : ""}${(Math.abs(share) * 100).toFixed(1)} %`;
 const row = (cells: string[]) => `| ${cells.join(" | ")} |`;
 
 const COLUMNS = ["task", "category", "rail", "model", "passed", "runs (agreed count)", "agreed count", "with cache writes", "input", "output", "cache read", "cache write", "main turns", "think", "spawn", "cost", "time"];
+
+/** A file without `thinking` is not on the suite's model. */
+const onSuiteModel = (suite: Suite, run: RunResult) => run.model === suite.model && run.thinking === suite.thinking;
+const exclusion = (suite: Suite, run: ReadResult) => suite.excluded?.find((entry) => entry.file === run.file);
 
 function categoryOf(suite: Suite, task: string): string {
 	const registered = suite.tasks.find((entry) => entry.name === task);
@@ -145,21 +155,30 @@ function stationSum(run: RunResult, where: StationUsage["where"], pick: (station
 	return run.stations?.filter((station) => station.where === where).reduce((sum, station) => sum + pick(station), 0);
 }
 
-/** Every registered task, then any other task in the results: one row per rail and model, "not run" for a registered task
- * without results. Each run's agreed count, and the medians of the passing runs only; then the savings. */
-export function table(results: readonly RunResult[], suite: Suite): string {
+/** Every registered task, then any other task in the results: one row per rail, model and thinking, marked when not the
+ * suite's, "not run" for a registered task without results. Each run's agreed count, excluded runs marked, and the medians
+ * of the passing runs that are not excluded; then the excluded runs' reasons, then the savings. */
+export function table(results: readonly ReadResult[], suite: Suite): string {
 	const lines = [row(COLUMNS), row(COLUMNS.map(() => "---"))];
+	const excluded = new Map<string, string>();
 	const others = [...new Set(results.map((result) => result.task))].filter((task) => !suite.tasks.some((entry) => entry.name === task)).sort();
 	for (const task of [...suite.tasks.map((entry) => entry.name), ...others]) {
 		const groups = new Map<string, RunResult[]>();
 		for (const result of results.filter((run) => run.task === task)) {
-			const key = [result.rail, result.model].join(" | ");
+			const key = [result.rail, result.model, result.thinking ?? ""].join(" | ");
 			groups.set(key, [...(groups.get(key) ?? []), result]);
 		}
 		if (!groups.size) lines.push(row([task, categoryOf(suite, task), "–", "–", "not run", ...COLUMNS.slice(5).map(() => "–")]));
 		for (const key of [...groups.keys()].sort()) {
-			const runs = (groups.get(key) as RunResult[]).sort((a, b) => a.startedAt.localeCompare(b.startedAt));
-			const passed = passing(runs);
+			const runs = (groups.get(key) as ReadResult[]).sort((a, b) => a.startedAt.localeCompare(b.startedAt));
+			for (const run of runs) {
+				const reason = exclusion(suite, run)?.reason;
+				if (reason !== undefined) excluded.set(run.file as string, reason);
+			}
+			const included = runs.filter((run) => !exclusion(suite, run));
+			const passed = passing(included);
+			const left = runs.length - included.length;
+			const model = onSuiteModel(suite, runs[0]) ? runs[0].model : `${runs[0].model}, thinking ${runs[0].thinking ?? "not recorded"} (not the suite's model)`;
 			const medianOf = (pick: (run: RunResult) => number | undefined, format = (value: number) => String(Math.round(value))) => {
 				const values = passed.map(pick);
 				return values.length && values.every((value) => value !== undefined) ? format(median(values as number[])) : "–";
@@ -169,9 +188,9 @@ export function table(results: readonly RunResult[], suite: Suite): string {
 					task,
 					categoryOf(suite, task),
 					runs[0].rail,
-					runs[0].model,
-					`${passed.length}/${runs.length}`,
-					runs.map((run) => `${agreed(run.usage)}${run.check.exitCode === 0 ? "" : " (failed)"}`).join(", "),
+					model,
+					`${passed.length}/${included.length}${left ? `, ${left} excluded` : ""}`,
+					runs.map((run) => `${agreed(run.usage)}${run.check.exitCode === 0 ? "" : " (failed)"}${exclusion(suite, run) ? " (excluded)" : ""}`).join(", "),
 					medianOf((run) => agreed(run.usage)),
 					medianOf((run) => withWrites(run.usage)),
 					...KEYS.map((key) => medianOf((run) => run.usage[key])),
@@ -184,49 +203,53 @@ export function table(results: readonly RunResult[], suite: Suite): string {
 			);
 		}
 	}
+	if (excluded.size) {
+		lines.push("", "Excluded runs (suite.json), shown above but in neither the medians nor the savings:", "");
+		for (const [file, reason] of excluded) lines.push(`- \`${file}\`: ${reason}`);
+	}
 	return `${lines.join("\n")}\n\n${savings(results, suite)}`;
 }
 
 /** The claim (owner, 2026-12-05): a task's saving is 1 − the mean count of its autopilot rail's passing runs over the mean
- * of its plain rail's, per model; a category's number and the suite's are the medians over their tasks. Holdouts are left out. */
-function savings(results: readonly RunResult[], suite: Suite): string {
+ * of its plain rail's, counting only runs on the suite's model and thinking that are not excluded; a category's number and
+ * the suite's are the medians over their tasks, by the agreed count and with cache writes. Holdouts are left out. */
+function savings(results: readonly ReadResult[], suite: Suite): string {
 	const tasks = suite.tasks.filter((task) => !task.holdout);
+	const counted = results.filter((run) => onSuiteModel(suite, run) && !exclusion(suite, run));
 	const lines = [
-		"Saving by the agreed count (input + output + cache read, subagents included), with cache writes next to it: the autopilot rail against the plain rail, each the mean of its passing runs.",
+		`Saving on the suite's model (${suite.model}, thinking ${suite.thinking}), excluded runs left out: 1 − the autopilot rail's mean count over the plain rail's, each the mean of its passing runs. Positive is fewer tokens, − more. By the agreed count (input + output + cache read, subagents included), and with cache writes added.`,
 		"",
-		row(["task", "category", "model", "plain", "autopilot", "saving", "with cache writes"]),
-		row(Array(7).fill("---")),
+		row(["task", "category", "plain: mean agreed count", "autopilot: mean agreed count", "saving (agreed count)", "saving with cache writes"]),
+		row(Array(6).fill("---")),
 	];
-	const shown: { category: string; model: string; saving: number }[] = [];
+	const shown: { category: string; agreed: number; withWrites: number }[] = [];
 	for (const task of tasks) {
-		const ran = results.filter((run) => run.task === task.name);
-		const models = [...new Set(ran.map((run) => run.model))].sort();
-		for (const model of models.length ? models : ["–"]) {
-			const plain = passing(ran.filter((run) => run.model === model && run.rail === task.name));
-			const autopilot = passing(ran.filter((run) => run.model === model && run.rail === "autopilot"));
-			const meanOf = (runs: RunResult[], count: (usage: Usage) => number) => (runs.length ? mean(runs.map((run) => count(run.usage))) : undefined);
-			const saving = (count: (usage: Usage) => number) => {
-				const [before, after] = [meanOf(plain, count), meanOf(autopilot, count)];
-				return before !== undefined && after !== undefined ? 1 - after / before : undefined;
-			};
-			const [agreedSaving, writesSaving] = [saving(agreed), saving(withWrites)];
-			if (agreedSaving !== undefined) shown.push({ category: task.category ?? "", model, saving: agreedSaving });
-			const count = (runs: RunResult[]) => (runs.length ? String(Math.round(meanOf(runs, agreed) as number)) : "–");
-			const cells = [agreedSaving === undefined ? "not shown" : percent(agreedSaving), writesSaving === undefined ? "–" : percent(writesSaving)];
-			lines.push(row([task.name, task.category ?? "–", model, count(plain), count(autopilot), ...cells]));
+		const ran = (rail: string) => counted.filter((run) => run.task === task.name && run.rail === rail);
+		const [plainRan, autopilotRan] = [ran(task.name), ran("autopilot")];
+		const [plain, autopilot] = [passing(plainRan), passing(autopilotRan)];
+		const meanOf = (runs: RunResult[], count: (usage: Usage) => number) => mean(runs.map((run) => count(run.usage)));
+		const saving = (count: (usage: Usage) => number) => 1 - meanOf(autopilot, count) / meanOf(plain, count);
+		const count = (runs: RunResult[]) => (runs.length ? String(Math.round(meanOf(runs, agreed))) : "–");
+		let cells: string[];
+		if (!plainRan.length || !autopilotRan.length) cells = ["not run", "not run"];
+		else if (!plain.length || !autopilot.length) cells = ["not shown", "not shown"];
+		else {
+			const entry = { category: task.category ?? "", agreed: saving(agreed), withWrites: saving(withWrites) };
+			shown.push(entry);
+			cells = [percent(entry.agreed), percent(entry.withWrites)];
 		}
+		lines.push(row([task.name, task.category ?? "–", count(plain), count(autopilot), ...cells]));
 	}
-	const models = [...new Set(shown.map((entry) => entry.model))].sort();
-	const columns = models.length ? models : ["saving"];
-	const medianSaving = (entries: typeof shown) => (entries.length ? percent(median(entries.map((entry) => entry.saving))) : "not shown");
-	lines.push("", "Per category the median of its tasks' savings; the suite's, the median over its tasks.", "", row(["category", ...columns]), row(Array(columns.length + 1).fill("---")));
-	for (const category of suite.categories) {
-		lines.push(row([category, ...columns.map((model) => medianSaving(shown.filter((entry) => entry.category === category && entry.model === model)))]));
-	}
-	const suiteCell = (model: string) => {
-		const entries = shown.filter((entry) => entry.model === model);
-		return `${medianSaving(entries)} (${entries.length} of ${tasks.length} tasks)`;
-	};
-	lines.push(row(["suite: median over tasks", ...columns.map(suiteCell)]));
+	const medianSaving = (entries: typeof shown, pick: (entry: (typeof shown)[number]) => number) => (entries.length ? percent(median(entries.map(pick))) : "not shown");
+	const both = (entries: typeof shown) => [medianSaving(entries, (entry) => entry.agreed), medianSaving(entries, (entry) => entry.withWrites)];
+	lines.push(
+		"",
+		"Per category the median of its tasks' savings; the suite's, the median over its tasks. One column per count.",
+		"",
+		row(["category", "saving (agreed count)", "saving with cache writes"]),
+		row(Array(3).fill("---")),
+	);
+	for (const category of suite.categories) lines.push(row([category, ...both(shown.filter((entry) => entry.category === category))]));
+	lines.push(row(["suite: median over tasks", ...both(shown).map((cell) => `${cell} (${shown.length} of ${tasks.length} tasks)`)]));
 	return `${lines.join("\n")}\n`;
 }

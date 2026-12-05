@@ -46,16 +46,27 @@ The [epic's rules](../../docs/2-plan/backlog/epic-sdlc-bench.md#rules-for-every-
   no result file exists.
 - **New input.** A task may have `fixture-a/` (the rails are written against it), `fixture-b/` and `fixture-c/`. Without
   `--fixture` a run uses B; a task with only `fixture/` uses that.
-- **From committed files only.** `table` reads nothing but result files. Its first table has one row per task, rail and
-  model: the passing runs out of all, each run's agreed count (input + output + cache read, subagents included; a failed
-  run marked), and the medians of the passing runs: agreed count, with cache writes, the four token counts, main-session
-  turns, the agreed count of think and of spawn stations, cost and time. `–` where no run passed or a result file has no
-  per-station data. A run whose check exits non-zero counts as failed and stays out of the medians and the savings.
-- **The claim** (owner, 2026-12-05). The second table gives each registered task's saving per model: 1 − the mean agreed
-  count of its `autopilot` rail's passing runs over its plain rail's, and the same with cache writes; `not shown` without
-  passing runs of both. The third gives each category's median saving, and the suite's: the median over its tasks, with
-  how many of them were shown. Holdouts are left out of both. For release-prep it averages all six autopilot runs, the
-  parallel ones included, so it differs from the hand-picked medians below.
+- **One model.** `suite.json`'s `model` and `thinking` (`anthropic/claude-haiku-5-5` at `high`, the epic's rule 7)
+  are the suite's model. Only runs whose result file records both count towards the savings; a file without `thinking`
+  does not. Other runs still show in the first table, their model cell marked `not the suite's model`.
+- **Excluded runs.** `suite.json`'s `excluded` names result files (path under `results/`) with a reason; a name that does
+  not exist is an error. The first table shows them, marked `(excluded)` and counted apart in `passed`, and lists each
+  reason under it; they stay out of the medians and the savings. The three release-prep autopilot runs that ran in
+  parallel with the plain rail are excluded: the [runs after the plain baseline](#rerun-after-the-plain-baseline-and-the-agreed-token-count) decide.
+- **From committed files only.** `table` reads nothing but result files. Its first table has one row per task, rail,
+  model and thinking: the passing runs out of those not excluded, each run's agreed count (input + output + cache read,
+  subagents included; a failed or excluded run marked), and the medians of the passing runs: agreed count, with cache
+  writes, the four token counts, main-session turns, the agreed count of think and of spawn stations, cost and time. `–`
+  where no run passed or a result file has no per-station data. A run whose check exits non-zero counts as failed and
+  stays out of the medians and the savings.
+- **The claim** (owner, 2026-12-05). The second table gives each registered task's saving on the suite's model: 1 − the
+  mean agreed count of its `autopilot` rail's passing runs over its plain rail's, and the same with cache writes. A
+  saving is a positive percentage of fewer tokens; a negative one, printed with −, means the autopilot rail used more.
+  `not run` without runs of both rails on the suite's model, `not shown` without passing runs of both. The third table
+  gives each category's median saving and the suite's, the median over its tasks with how many of them were shown: one
+  column by the agreed count, one with cache writes. Holdouts are left out of both. release-prep gives 71.8 %
+  (340311 → 95890), the mean of each rail's runs as the epic's claim counts it; the 72.8 % below is the medians'
+  (342335 → 93003), from the same files.
 
 ## Autopilot rails
 

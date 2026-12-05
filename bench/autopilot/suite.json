@@ -1,4 +1,6 @@
 {
+	"model": "anthropic/claude-haiku-5-5",
+	"thinking": "high",
 	"categories": [
 		"Requirements engineering & research",
 		"Planning, shaping, architecture & ticket slicing",
@@ -13,5 +15,19 @@
 		{ "name": "rfc-discovery", "category": "Requirements engineering & research" },
 		{ "name": "slug-tests", "holdout": true },
 		{ "name": "timeout-ms", "holdout": true }
+	],
+	"excluded": [
+		{
+			"file": "pi/release-prep/2026-12-05T12-53-46-439Z-autopilot.json",
+			"reason": "ran in parallel with the plain rail; the runs after the plain baseline decide (cross-family review 2026-12-05, README 'Rerun after the plain baseline')"
+		},
+		{
+			"file": "pi/release-prep/2026-12-05T12-54-38-843Z-autopilot.json",
+			"reason": "ran in parallel with the plain rail; the runs after the plain baseline decide (cross-family review 2026-12-05, README 'Rerun after the plain baseline')"
+		},
+		{
+			"file": "pi/release-prep/2026-12-05T12-55-29-680Z-autopilot.json",
+			"reason": "ran in parallel with the plain rail; the runs after the plain baseline decide (cross-family review 2026-12-05, README 'Rerun after the plain baseline')"
+		}
 	]
 }
