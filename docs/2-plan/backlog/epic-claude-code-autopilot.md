@@ -4,7 +4,7 @@
 - Outcome: a Claude Code user gets every feature the pi plugin has: rails whose code calls tools, the model and subagents itself, under Claude Code's permissions, visible to the owner. Most people use Claude Code (owner, 2026-12-05), so this moved from Next to Now.
 - Stories, in order:
   1. [Host probes](story-claude-probes.md)
-  2. [A native spawn's hand-back is not denied](story-claude-spawn-handback.md), a bug the probes found
+  2. [The guard lets the module's native spawn through](story-claude-native-spawn-refused.md), a bug in 0.2.0 ([the hand-back bug](story-claude-spawn-handback.md) did not reproduce)
   3. [`tool` station](story-claude-tool-station.md)
   4. [`think` station](story-claude-think-station.md)
   5. [`spawn` at parity](story-claude-spawn-parity.md)

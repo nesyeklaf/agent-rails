@@ -3,6 +3,8 @@
 - Milestone: [M13 Autopilot release](../../../ROADMAP.md#m13-autopilot-release); a bug in 0.2.0
 - Epic: [Autopilot in Claude Code](epic-claude-code-autopilot.md)
 
+Status: closed 2026-12-05, did not reproduce. Two real TUI runs (Claude Code 2.1.337, haiku, scratch rail with `spawn("lens", { tools: ["read"] })`): no `SubagentHandback` call in either. rails registers `rails:station` with no tool list (`goNative` in `hooks/rails-ui.tsx`), and the probe saw the hand-back only from an agent type registered with one. The runs found a different bug: [the guard refuses the module's native spawn](story-claude-native-spawn-refused.md). An agent type with a tool list ([spawn at parity](story-claude-spawn-parity.md)) must check this again.
+
 As a rail author, I want a `spawn` station's native agent to return its answer the way Claude Code expects, so that the station gets clean JSON and the owner is not shown a denied tool three times.
 
 Found by [the Claude Code probes](../../development.md#autopilot-in-claude-code-what-the-probes-found): in the TUI, an agent registered with a tool list ended with a `SubagentHandback` tool call. The station guard in `src/claude/host.ts` allows only `ALWAYS` and the station's tools, so it would deny that call; the probe agent then retried three times and ended with prose around its JSON. Inferred for real rails, not yet seen.

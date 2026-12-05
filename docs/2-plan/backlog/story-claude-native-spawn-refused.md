@@ -1,0 +1,20 @@
+# Story: The guard lets the module's native spawn through
+
+- Milestone: [M13 Autopilot release](../../../ROADMAP.md#m13-autopilot-release); a bug in 0.2.0
+- Epic: [Autopilot in Claude Code](epic-claude-code-autopilot.md)
+
+As a Claude Code user, I want a `spawn` station to run as a native agent, so that it costs no second Claude Code process and shows in the session like other agents.
+
+Found 2026-12-05 in a real TUI run (Claude Code 2.1.337, haiku, rail with one `spawn` station). The module's `$.agent.spawn` reaches PreToolUse as a main-loop `Agent` call; `pre()` in `src/claude/host.ts` denies it ("The rail continues when your turn ends. End your turn now.") because the journey is at a spawn step; the module then turns native spawns off and the Stop hook runs `claude -p`. Trace: `pre deny Agent …`, `native native spawns off`, `stop spawn lens start`. The logbook has no `agent` record. `test/claude.test.ts` calls the `spawned` and `spawn-done` commands directly, so it never sends this call. With the call let through, the native agent ran and its answer passed the schema on the first try.
+
+## Acceptance criteria
+1. Given a journey waiting at a spawn station, when the module's `Agent` call reaches PreToolUse, then the guard allows it, and the logbook gets an `agent` record.
+2. Given the same journey, when the model itself calls `Agent` (any `subagent_type`, `rails:station` included), then the guard still denies it.
+3. Given the module's call, then the guard tells it apart by something the model cannot produce (for example a one-time token the module writes to the journey's state before the spawn and passes in the call, checked and used up by the guard), not by `subagent_type` alone.
+4. Given a real TUI run of a rail with a spawn station, then the trace shows `spawned agent …` and `spawn-done … (native)`, and no `claude -p` run.
+
+## INVEST
+Small: the guard and the module's spawn call, with tests. Blocks [spawn at parity](story-claude-spawn-parity.md).
+
+## Check
+A failing test in `test/claude.test.ts` that sends the module's `Agent` PreToolUse while a journey waits at a spawn station (criteria 1 to 3); the real TUI run for 4, before and after.

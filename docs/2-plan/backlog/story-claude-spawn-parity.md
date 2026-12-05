@@ -11,7 +11,7 @@ As a rail author, I want a `spawn` station to behave the same in both hosts, so 
 3. Given the agent's answer, then it is checked against the station's schema, and its usage is in the logbook.
 4. Given a spawn that started and never finished, when the journey resumes, then the owner is asked "Run it again / Pause", as in pi.
 
-Probe facts (${probes}): tools come with an agent type from `$.agent.register`, which held the agent to exactly its tools; the answer and usage arrive in the agent's `turn.complete`. Needs [the hand-back fix](story-claude-spawn-handback.md) first.
+Probe facts (${probes}): tools come with an agent type from `$.agent.register`, which held the agent to exactly its tools; the answer and usage arrive in the agent's `turn.complete`. Needs [the native spawn fix](story-claude-native-spawn-refused.md) first. If the agent type is registered with a tool list, check for a `SubagentHandback` call the guard would deny ([closed story](story-claude-spawn-handback.md)).
 
 ## INVEST
 Independent of `tool` and `think`. Contract tests shared with pi's spawn.
