@@ -64,6 +64,7 @@ function bandOf(view: View | undefined, last: Band | null): Band | null {
     index: place.index,
     total: place.total,
     done: doneOf(steps),
+    ...(view.kind === 'drive' && view.paused ? { held: `paused: ${view.paused}` } : view.kind === 'drive' && view.aside ? { held: 'waits while you talk' } : {}),
     ...(activity ? { activity: { calls: activity.calls, ...(activity.tool ? { tool: activity.tool } : {}), at: Date.parse(activity.at) } } : {}),
   }
 }
@@ -97,7 +98,7 @@ async function refresh($: EngineInterface, command: 'view' | 'attach' = 'view'):
     const now = await $.clock.now()
     await update($, band, () => shown)
     await update($, clock, () => now)
-    const working = shown !== null && shown.kind !== 'ask' && !shown.end
+    const working = shown !== null && shown.kind !== 'ask' && !shown.end && !shown.held
     if (working && !ticking.timer) ticking.timer = $.clock.every(1000, () => void tick($))
     if (!working && ticking.timer) {
       ticking.timer.cancel()
@@ -333,6 +334,19 @@ async function dialog($: EngineInterface, question: string, options: string[]): 
   return $.ui.ask(question, { header: 'rail', options })
 }
 
+/** Claude Code's dialog takes at most four options; more choices go in pages of three and a "More…" that turns the page. */
+const PAGE = 4
+const MORE = 'More…'
+async function pickFrom($: EngineInterface, question: string, labels: string[]): Promise<string> {
+  if (labels.length <= PAGE) return dialog($, question, labels)
+  const pages = Math.ceil(labels.length / (PAGE - 1))
+  for (let page = 0; ; page = (page + 1) % pages) {
+    const options = [...labels.slice(page * (PAGE - 1), (page + 1) * (PAGE - 1)), MORE]
+    const pick = await dialog($, `${question} (${page + 1}/${pages})`, options)
+    if (pick !== MORE) return pick
+  }
+}
+
 async function askOwner($: EngineInterface, view: Asking): Promise<void> {
   const question = view.question
   if (!question) return
@@ -346,7 +360,7 @@ async function askOwner($: EngineInterface, view: Asking): Promise<void> {
   for (let round = 0; round < 3; round++) {
     let pick: string
     try {
-      pick = await dialog($, view.title ?? 'Your choice?', labels)
+      pick = await pickFrom($, view.title ?? 'Your choice?', labels)
     } catch (error) {
       return later(error)
     }
@@ -424,14 +438,15 @@ export const register: Register = on => {
     // Due: a brief nobody has handed over, or a question that has been put.
     const due = view.kind === 'drive' ? !view.shown : view.kind === 'ask' && view.shown
     if (!due) return completed
-    const key = `${view.journey}:${view.seq}`
+    // An aside of the owner's puts an open question again once its turn is over.
+    const key = `${view.journey}:${view.seq}:${view.asides ?? 0}`
     if (asked.has(key)) return completed
     if (view.kind === 'drive') {
       // The engine left the next brief to this prompt, which its UserPromptSubmit hook fills in. Not after an Esc.
       if (e.isAborted) return completed
       asked.add(key)
       await $.prompt.submit({ text: `Next station: ${view.rail} › ${view.station}` })
-    } else if (view.kind === 'ask' && view.question && view.question.choices.length <= 4) {
+    } else if (view.kind === 'ask' && view.question) {
       asked.add(key)
       await askOwner($, view)
     }
@@ -458,8 +473,8 @@ export const register: Register = on => {
     return (
       <Box flexDirection="column">
         <Text>
-          <Text bold>{shown.rail}</Text> › {shown.station} <Text dimColor>{`${shown.index}/${shown.total}`}</Text> · {DOING[shown.kind]}
-          {shown.kind === 'ask' ? '' : ` · ${clockText(now - shown.since)}`}
+          <Text bold>{shown.rail}</Text> › {shown.station} <Text dimColor>{`${shown.index}/${shown.total}`}</Text> · {shown.held ?? DOING[shown.kind]}
+          {shown.held ? <Text dimColor> · /rails:rail resume</Text> : shown.kind === 'ask' ? '' : ` · ${clockText(now - shown.since)}`}
         </Text>
         {shown.kind === 'spawn' ? (
           <Text dimColor>

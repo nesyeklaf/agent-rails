@@ -167,6 +167,45 @@ test('a dismissed dialog leaves the answer to the next message', async ($, on) =
   expect(seen.toasts[0]).toContain('next message')
 })
 
+test('more than four choices go in pages of three with More…, and the pick goes in as the answer', async ($, on) => {
+  const five: Running = { ...ASK, journey: 'j-5', question: { text: 'Which move?', choices: ['direct', 'upstream', 'move37', 'hybrid', 'stop'].map(label => ({ label })), comment: false } }
+  const seen = scene(on, five, ['More…', 'More…', 'More…', 'hybrid'])
+  await $.session.start({ cwd: '/w', surface: 'terminal', isInteractive: true })
+  await $.turn.complete(TURN)
+  expect(seen.asked).toEqual([
+    ['Run the deeper prompt? (1/2)', 'direct', 'upstream', 'move37', 'More…'],
+    ['Run the deeper prompt? (2/2)', 'hybrid', 'stop', 'More…'],
+    ['Run the deeper prompt? (1/2)', 'direct', 'upstream', 'move37', 'More…'],
+    ['Run the deeper prompt? (2/2)', 'hybrid', 'stop', 'More…'],
+  ])
+  expect(seen.submitted).toEqual(['hybrid'])
+  expect(seen.cards[0]).toContain('- **stop**')
+})
+
+test('after an aside of the owner the open question is put again', async ($, on) => {
+  const view: Running = { ...ASK, journey: 'j-6' }
+  const seen = scene(on, view, [undefined, 'run'])
+  await $.session.start({ cwd: '/w', surface: 'terminal', isInteractive: true })
+  await $.turn.complete(TURN)
+  await $.turn.complete(TURN)
+  expect(seen.asked).toHaveLength(1)
+  Object.assign(view, { asides: 1, aside: true })
+  await $.turn.complete(TURN)
+  expect(seen.asked).toHaveLength(2)
+  expect(seen.submitted).toEqual(['run'])
+})
+
+test('a station that waits for the owner says so in the band, with resume, and no clock runs', async ($, on) => {
+  const views: { now: View } = { now: { ...ASK, kind: 'drive', station: 'plan', seq: 1, shown: true, aside: true, asides: 1 } }
+  const seen = engine(on, views)
+  await $.classic.Stop({ stop_hook_active: false })
+  expect(seen.every).toBe(0)
+  expect(await bandText($)).toContain('› plan 2/3 · waits while you talk · /rails:rail resume')
+  views.now = { ...ASK, kind: 'drive', station: 'plan', seq: 1, shown: true, paused: 'station plan: 3 calls denied (REPL ×3)' }
+  await $.classic.Stop({ stop_hook_active: false })
+  expect(await bandText($)).toContain('paused: station plan: 3 calls denied (REPL ×3) · /rails:rail resume')
+})
+
 test('without a person at the prompt nobody is asked', async ($, on) => {
   const seen = scene(on, { ...ASK, journey: 'j-4' }, ['run'])
   await $.session.start({ cwd: '/w', surface: null, isInteractive: false })
