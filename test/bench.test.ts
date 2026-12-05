@@ -2,7 +2,7 @@
 // and every task's check against its known-correct and known-wrong results.
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -53,6 +53,10 @@ test("subagentUsage adds the usage of the logbook's spawn records, and is 0 with
 	assert.deepEqual(subagentUsage([{ type: "session" }]), { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 });
 });
 
+let started = 0;
+/** A start time no other run in these tests has, so each run has its own identity. */
+const nextStart = () => new Date(Date.UTC(2026, 11, 5, 10) + started++ * 1000).toISOString();
+
 function result(task: string, seconds: number, input: number, exitCode: number): RunResult {
 	return {
 		host: "pi",
@@ -63,7 +67,7 @@ function result(task: string, seconds: number, input: number, exitCode: number):
 		thinking: "high",
 		thinkingObserved: "high",
 		piVersion: "1.8.0",
-		startedAt: "2026-12-05T10:00:00.000Z",
+		startedAt: nextStart(),
 		seconds,
 		outcome: exitCode === 0 ? "done" : "failed",
 		usage: { input, output: input / 10, cacheRead: input * 10, cacheWrite: 0 },
@@ -96,10 +100,10 @@ const SUITE: Suite = {
 	thinking: "high",
 	categories: [RESEARCH, CODE, "Release, deployment & operations"],
 	tasks: [
-		{ name: "todo-fix", category: CODE },
-		{ name: "review", category: CODE },
-		{ name: "rfc-discovery", category: RESEARCH },
-		{ name: "slug-tests", holdout: true },
+		{ name: "todo-fix", category: CODE, fixture: "fixture-b" },
+		{ name: "review", category: CODE, fixture: "fixture-b" },
+		{ name: "rfc-discovery", category: RESEARCH, fixture: "fixture-b" },
+		{ name: "slug-tests", holdout: true, fixture: "fixture" },
 	],
 };
 
@@ -120,8 +124,8 @@ test("bench/autopilot/suite.json registers the ten SDLC tasks in the epic's five
 	);
 	for (const name of readdirSync(TASKS)) assert.ok(suite.tasks.some((task) => task.name === name), `task folder ${name} is registered`);
 	const fixture = (name: string) => suite.tasks.find((task) => task.name === name)?.fixture;
-	assert.equal(fixture("interview-synthesis"), "fixture-b", "a task without a folder yet: B");
-	assert.equal(fixture("release-prep"), "fixture", "a task with only fixture/: that one");
+	for (const [name] of SDLC_TASKS) assert.equal(fixture(name), "fixture-b", `${name}: B`);
+	for (const name of ["release-prep", "todo-fix", "review", "rfc-discovery", "slug-tests", "timeout-ms"]) assert.equal(fixture(name), "fixture", `${name}: its one fixture/`);
 });
 
 test("table prints every registered task, with not run where no result exists", () => {
@@ -232,8 +236,8 @@ function counted(task: string, rail: string, agreed: number, cacheWrite: number,
 	return { ...result(task, 10, 0, exitCode), rail, usage: { input: 0, output: 0, cacheRead: agreed, cacheWrite } };
 }
 
-/** The same run twice: a rail's two runs. */
-const twice = (run: RunResult): RunResult[] => [run, { ...run }];
+/** A rail's two runs, alike but for their start time. */
+const twice = (run: RunResult): RunResult[] => [run, { ...run, startedAt: nextStart() }];
 
 test("table: a task's saving is 1 − the mean agreed count of its autopilot runs over that of its plain runs, the suite's the median over tasks, one number per category", () => {
 	const out = table(
@@ -277,7 +281,7 @@ test("table: one run per rail is not run (1 of 2 runs)", () => {
 });
 
 test("table: with every task shown the suite row says k of k tasks; earlier tasks get their own savings table, outside the suite median", () => {
-	const suite: Suite = { ...SUITE, tasks: [...SUITE.tasks, { name: "release-prep", category: RELEASE, earlier: true }] };
+	const suite: Suite = { ...SUITE, tasks: [...SUITE.tasks, { name: "release-prep", category: RELEASE, earlier: true, fixture: "fixture-b" }] };
 	const out = table(
 		[
 			...["todo-fix", "review", "rfc-discovery"].flatMap((task) => [...twice(counted(task, task, 1000, 0)), ...twice(counted(task, "autopilot", 500, 0))]),
@@ -402,17 +406,13 @@ test("table: an excluded run shows with its reason and stays out of the medians 
 	}
 });
 
-test("loadSuite: an excluded file that does not exist under results/ is an error, a path is canonical, one that escapes results/ is an error; each task's fixture", () => {
+test("loadSuite: an excluded file that does not exist under results/ is an error, a path is canonical, one that escapes results/ is an error; a task without its fixture is an error", () => {
 	const dir = mkdtempSync(join(tmpdir(), "bench-suite-"));
 	mkdirSync(join(dir, "results", "pi"), { recursive: true });
 	writeFileSync(join(dir, "results", "pi", "there.json"), "{}");
-	for (const name of ["fixture-a", "fixture-b", "fixture-c"]) mkdirSync(join(dir, "tasks", "abc", name), { recursive: true });
-	mkdirSync(join(dir, "tasks", "one", "fixture"), { recursive: true });
-	const tasks = [
-		{ name: "abc", category: "c" },
-		{ name: "one", category: "c" },
-		{ name: "none", category: "c" },
-		{ name: "over", category: "c", fixture: "fixture-c" },
+	const tasks: Record<string, string>[] = [
+		{ name: "abc", category: "c", fixture: "fixture-b" },
+		{ name: "one", category: "c", fixture: "fixture" },
 	];
 	const write = (file: string) =>
 		writeFileSync(join(dir, "suite.json"), JSON.stringify({ model: "m", thinking: "high", categories: ["c"], tasks, excluded: [{ file, reason: "r" }] }));
@@ -421,8 +421,13 @@ test("loadSuite: an excluded file that does not exist under results/ is an error
 	assert.deepEqual(suite.excluded, [{ file: "pi/there.json", reason: "r" }]);
 	assert.deepEqual(
 		suite.tasks.map((task) => task.fixture),
-		["fixture-b", "fixture", "fixture-b", "fixture-c"],
+		["fixture-b", "fixture"],
+		"as registered, with no tasks/ folder to look at",
 	);
+	tasks.push({ name: "none", category: "c" });
+	write("pi/there.json");
+	assert.throws(() => loadSuite(join(dir, "suite.json")), /task none names no fixture/);
+	tasks.pop();
 	write("./pi/there.json");
 	assert.deepEqual(loadSuite(join(dir, "suite.json")).excluded, [{ file: "pi/there.json", reason: "r" }]);
 	write("pi/gone.json");
@@ -439,6 +444,59 @@ test("the committed suite.json with ./ before its first exclusion still excludes
 	symlinkSync(join(BENCH, "results"), join(dir, "results"));
 	symlinkSync(TASKS, join(dir, "tasks"));
 	const out = table(readResults(join(BENCH, "results")), loadSuite(join(dir, "suite.json")));
+	const lines = out.split("\n");
+	assert.ok(lines.some((l) => l.startsWith(`| release-prep | ${RELEASE} (earlier) | autopilot | anthropic/claude-haiku-5-5 | 3/3, 3 excluded |`)), out);
+	assert.ok(lines.includes(`| release-prep | ${RELEASE} | 340311 | 95890 | 71.8 % | 67.8 % |`), out);
+});
+
+/** A folder with the committed suite.json and a copy of the committed results, for a repro to change. */
+function committedCopy(): string {
+	const dir = mkdtempSync(join(tmpdir(), "bench-suite-"));
+	copyFileSync(join(BENCH, "suite.json"), join(dir, "suite.json"));
+	cpSync(join(BENCH, "results"), join(dir, "results"), { recursive: true });
+	return dir;
+}
+
+test("the registered fixture comes from suite.json, not the task folder: with tasks/release-prep/fixture-a/ next to fixture/, release-prep still saves 71.8 % (reviewer's repro)", () => {
+	const dir = committedCopy();
+	for (const name of ["fixture", "fixture-a"]) mkdirSync(join(dir, "tasks", "release-prep", name), { recursive: true });
+	const out = table(readResults(join(dir, "results")), loadSuite(join(dir, "suite.json")));
+	assert.ok(out.slice(out.indexOf("Earlier tasks")).split("\n").includes(`| release-prep | ${RELEASE} | 340311 | 95890 | 71.8 % | 67.8 % |`), out);
+});
+
+test("an SDLC task with only tasks/<task>/fixture/: two passing runs per rail on fixture/ show no saving, B is registered (reviewer's repro)", () => {
+	const dir = committedCopy();
+	mkdirSync(join(dir, "tasks", "interview-synthesis", "fixture"), { recursive: true });
+	const on = (run: RunResult): RunResult => ({ ...run, fixture: "fixture" });
+	const runs = [...twice(on(counted("interview-synthesis", "interview-synthesis", 1000, 0))), ...twice(on(counted("interview-synthesis", "autopilot", 200, 0)))];
+	const out = table(runs, loadSuite(join(dir, "suite.json")));
+	const lines = out.split("\n");
+	assert.ok(lines.includes(`| interview-synthesis | ${RESEARCH} | – | – | not run | not run |`), out);
+	assert.ok(lines.some((l) => l.startsWith(`| interview-synthesis | ${RESEARCH} | autopilot | anthropic/claude-haiku-5-5, fixture, registered fixture-b (not counted) | 2/2 |`)), out);
+	assert.ok(lines.includes("| suite: median over tasks | not judged: 0 of 10 | not judged: 0 of 10 |"), out);
+});
+
+test("a copy of a result file under another name is the same run: one passing run per rail, each copied, is still not run (1 of 2 runs) (reviewer's repro)", () => {
+	const dir = mkdtempSync(join(tmpdir(), "bench-results-"));
+	mkdirSync(join(dir, "pi", "todo-fix"), { recursive: true });
+	const file = (name: string) => join(dir, "pi", "todo-fix", name);
+	writeFileSync(file("a.json"), JSON.stringify(counted("todo-fix", "todo-fix", 1000, 0)));
+	writeFileSync(file("b-autopilot.json"), JSON.stringify(counted("todo-fix", "autopilot", 200, 0)));
+	copyFileSync(file("a.json"), file("z-copy.json"));
+	copyFileSync(file("b-autopilot.json"), file("z-copy-autopilot.json"));
+	const out = table(readResults(dir), SUITE);
+	const lines = out.split("\n");
+	assert.ok(lines.includes(`| todo-fix | ${CODE} | 1000 | 200 | not run (1 of 2 runs) | not run (1 of 2 runs) |`), out);
+	assert.ok(lines.some((l) => l.startsWith(`| todo-fix | ${CODE} | todo-fix | anthropic/claude-haiku-5-5 | 1/1 | 1000 |`)), out);
+	assert.ok(lines.includes("- `pi/todo-fix/z-copy.json`: a copy of `pi/todo-fix/a.json`"), out);
+	assert.ok(lines.includes("- `pi/todo-fix/z-copy-autopilot.json`: a copy of `pi/todo-fix/b-autopilot.json`"), out);
+});
+
+test("an excluded run copied under another name stays excluded: release-prep still saves 71.8 % (reviewer's repro)", () => {
+	const dir = committedCopy();
+	const release = join(dir, "results", "pi", "release-prep");
+	copyFileSync(join(release, "2026-12-05T12-53-46-439Z-autopilot.json"), join(release, "2026-12-05T99-copy-autopilot.json"));
+	const out = table(readResults(join(dir, "results")), loadSuite(join(dir, "suite.json")));
 	const lines = out.split("\n");
 	assert.ok(lines.some((l) => l.startsWith(`| release-prep | ${RELEASE} (earlier) | autopilot | anthropic/claude-haiku-5-5 | 3/3, 3 excluded |`)), out);
 	assert.ok(lines.includes(`| release-prep | ${RELEASE} | 340311 | 95890 | 71.8 % | 67.8 % |`), out);
@@ -504,7 +562,7 @@ process.stdin.on("data", (data) => {
 			const level = process.env.FAKE_PI_THINKING ?? JSON.parse(fs.readFileSync(settings, "utf8")).defaultThinkingLevel;
 			const message = (input) => ({ type: "message", message: { role: "assistant", thinkingLevel: level, usage: usage(input) } });
 			const spawn = rail({ t: "call", seq: 2, kind: "spawn", station: "x", usage: { input: 1000, output: 200, cacheRead: 0, cacheWrite: 5, cost: 0.01, turns: 2 } });
-			const entries = [{ type: "session" }, { type: "thinking_level_change", thinkingLevel: level }, message(1), rail({ t: "call", seq: 0, kind: "ask", station: "confirm" }), message(3), rail({ t: "call", seq: 1, kind: "drive", station: "fix" }), spawn];
+			const entries = [{ type: "session", id: "fake-" + process.pid }, { type: "thinking_level_change", thinkingLevel: level }, message(1), rail({ t: "call", seq: 0, kind: "ask", station: "confirm" }), message(3), rail({ t: "call", seq: 1, kind: "drive", station: "fix" }), spawn];
 			fs.writeFileSync(path.join(dir, "s.jsonl"), entries.map((entry) => JSON.stringify(entry) + "\\n").join(""));
 			say({ type: "extension_ui_request", id: "n1", method: "notify", message: 'Rail todo-fix (j-1) done: {"fixed":2}' });
 			say({ type: "agent_end" });
@@ -542,6 +600,7 @@ test("pnpm bench:autopilot --host pi --task todo-fix --runs 3 writes three resul
 		assert.ok(r.seconds > 0 && r.seconds < 60);
 		assert.deepEqual(r.answers, [{ question: "[todo-fix] Fix these TODOs?", answer: "Fix all — every TODO" }]);
 		assert.equal(r.fixture, "fixture", "the task's only fixture, recorded");
+		assert.match(r.sessionIds?.join() ?? "", /^fake-\d+$/, "pi's session id, from the session file's header");
 		assert.match(r.railCommit ?? "", /^[0-9a-f]{7,}(-dirty)?$/, "the commit of the rail");
 		const tokens = { output: 2, cacheRead: 100, cacheWrite: 10, cost: 0.001 };
 		assert.deepEqual(r.stations, [

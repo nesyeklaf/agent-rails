@@ -8,7 +8,7 @@ import { homedir, tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { loadRail } from "../../src/define.ts";
 import { spawnExtensions } from "../../src/spawn.ts";
-import { observedThinking, readResults, type RunResult, runUsage, stationUsage, subagentUsage, table } from "./measure.ts";
+import { observedThinking, readResults, type RunResult, runUsage, sessionIds, stationUsage, subagentUsage, table } from "./measure.ts";
 import { chooseFixture, loadSuite } from "./suite.ts";
 
 const ROOT = resolve(import.meta.dirname, "..", "..");
@@ -179,6 +179,7 @@ async function runOnce(task: Task, rail: RailChoice, model: string, thinking: st
 	const entries = sessionEntries(run.sessions);
 	const subagents = subagentUsage(entries);
 	const stations = stationUsage(entries);
+	const sessions = sessionIds(entries);
 	const result: RunResult = {
 		host: "pi",
 		task: task.name,
@@ -190,6 +191,7 @@ async function runOnce(task: Task, rail: RailChoice, model: string, thinking: st
 		thinking: thinking ?? "pi default",
 		...(observedThinking(entries) ? { thinkingObserved: observedThinking(entries) } : {}),
 		piVersion,
+		...(sessions.length ? { sessionIds: sessions } : {}),
 		startedAt: startedAt.toISOString(),
 		seconds,
 		outcome: session.outcome,

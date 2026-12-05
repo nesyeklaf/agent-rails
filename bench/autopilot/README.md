@@ -38,7 +38,8 @@ messages and compactions since the previous `rail` call record, given to that re
 no turn; messages after the last record go to station `(none)`); `think` and `spawn`: the `usage` of a think or spawn call record, an entry of its own. The stations
 add up to `usage`; `cost` is their sum. `thinkingObserved` is the thinking level pi's session file logged
 (`thinking_level_change` entries and the assistant messages' `thinkingLevel`, each level once, in order), next to
-`thinking`, the level the bench asked for. Older result files lack these fields and still load; the nine release-prep
+`thinking`, the level the bench asked for. `sessionIds` holds pi's session ids, from the `session` header of each
+session file. Older result files lack these fields and still load; the nine release-prep
 files got `thinkingObserved` later from their session logs, named in `thinkingObservedFrom`.
 
 ## Rules
@@ -51,9 +52,10 @@ The [epic's rules](../../docs/2-plan/backlog/epic-sdlc-bench.md#rules-for-every-
   and `table` prints every registered task, `not run` where no result file exists.
 - **New input.** A task may have `fixture-a/` (the rails are written against it), `fixture-b/` and `fixture-c/`. Without
   `--fixture` a run uses B; a task with only `fixture/` uses that. Only runs on the task's registered fixture count
-  towards the savings: B, or a task's `fixture` in `suite.json`; a task with only `fixture/` (and a result file
-  without `fixture`, from before the field) counts that one. Runs on another fixture show in the first table, marked
-  `registered fixture-b (not counted)`.
+  towards the savings: its `fixture` in `suite.json`, which every task names (`fixture-b` for the ten SDLC tasks,
+  `fixture` for the earlier tasks and the holdouts, which have only that one); a result file without `fixture`, from
+  before the field, ran in `fixture`. `table` never looks at the task folders, so adding or removing a fixture folder
+  changes no number. Runs on another fixture show in the first table, marked `registered fixture-b (not counted)`.
 - **One model.** `suite.json`'s `model` and `thinking` (`anthropic/claude-haiku-5-5` at `high`, the epic's rule 7)
   are the suite's model. Only runs whose result file records that model, that thinking level as asked for and the same
   level as `thinkingObserved` count towards the savings; a file without `thinking` or `thinkingObserved` does not.
@@ -61,10 +63,15 @@ The [epic's rules](../../docs/2-plan/backlog/epic-sdlc-bench.md#rules-for-every-
   observed level.
 - **Excluded runs.** `suite.json`'s `excluded` names result files (path under `results/`) with a reason; a name that does
   not exist is an error, and so is one that leaves `results/`. Paths are compared normalized, so `./pi/…` and
-  `pi/…` name the same file. The first table shows them, marked `(excluded)` and counted apart in `passed`, and lists each
+  `pi/…` name the same file. An exclusion holds for the run, not the file name: a copy of the file under another
+  name is excluded too (see the next rule). The first table shows them, marked `(excluded)` and counted apart in `passed`, and lists each
   reason under it; they stay out of the medians and the savings. The three release-prep autopilot runs that ran in
   parallel with the plain rail are excluded: the [runs after the plain baseline](#rerun-after-the-plain-baseline-and-the-agreed-token-count) decide.
-- **From committed files only.** `table` reads nothing but result files. Its first table has one row per task, rail,
+- **One run, one count.** A run's identity is what it recorded itself: host, task, rail, `startedAt` (to the
+  millisecond) and `sessionIds`. A result file from before `sessionIds` has none, so its start time tells it apart.
+  Copies of one result file share the identity and count once, as the copy whose path sorts first; `table` lists the
+  others under the first table as copies.
+- **From committed files only.** `table` reads nothing but `suite.json` and the result files. Its first table has one row per task, rail,
   model and thinking: the passing runs out of those not excluded, each run's agreed count (input + output + cache read,
   subagents included; a failed or excluded run marked), and the medians of the passing runs: agreed count, with cache
   writes, the four token counts, main-session turns, the agreed count of think and of spawn stations, cost and time. `–`

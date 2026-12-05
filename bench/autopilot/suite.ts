@@ -4,8 +4,8 @@ import { dirname, isAbsolute, join, posix } from "node:path";
 
 /** A registered task: one of the suite's categories, or a holdout, whose rail and check stay unchanged and which is not in
  * the claim. An earlier task (benched before the suite) keeps its category but is outside the claim too. `fixture` is the
- * fixture folder whose runs count; loadSuite fills it in: fixture-b, or `fixture` for a task folder with only that one. */
-export type SuiteTask = { name: string; category?: string; holdout?: boolean; earlier?: boolean; fixture?: string };
+ * fixture folder whose runs count, fixed when the task is registered: fixture-b, or `fixture` for a task with only that one. */
+export type SuiteTask = { name: string; category?: string; holdout?: boolean; earlier?: boolean; fixture: string };
 /** A result file left out of the medians and the savings: its path under the results folder next to suite.json, and why. */
 export type ExcludedRun = { file: string; reason: string };
 /** The registered suite: only runs on `model` at `thinking` count towards the claim. */
@@ -21,10 +21,9 @@ export function resultPath(file: string): string | undefined {
 export function loadSuite(file: string): Suite {
 	const suite = JSON.parse(readFileSync(file, "utf8")) as Suite;
 	if (typeof suite.model !== "string" || typeof suite.thinking !== "string") throw new Error(`${file}: model and thinking are required`);
-	const tasks = join(dirname(file), "tasks");
 	for (const task of suite.tasks) {
 		if (!task.holdout && !suite.categories.includes(task.category ?? "")) throw new Error(`${file}: task ${task.name} is in none of the categories`);
-		task.fixture ??= registeredFixture(join(tasks, task.name));
+		if (typeof task.fixture !== "string") throw new Error(`${file}: task ${task.name} names no fixture`);
 	}
 	for (const run of suite.excluded ?? []) {
 		const path = resultPath(run.file);
@@ -33,12 +32,6 @@ export function loadSuite(file: string): Suite {
 		run.file = path;
 	}
 	return suite;
-}
-
-/** The fixture whose runs count for the claim: B, or the one `fixture` of a task folder without held-out fixtures. */
-function registeredFixture(taskDir: string): string {
-	const heldOut = ["fixture-a", "fixture-b", "fixture-c"].some((name) => existsSync(join(taskDir, name)));
-	return !heldOut && existsSync(join(taskDir, "fixture")) ? "fixture" : "fixture-b";
 }
 
 /** The fixture folder a run copies: `fixture-<letter>` with --fixture; without it B (`fixture-b`), the held-out fixture runs

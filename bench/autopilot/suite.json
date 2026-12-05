@@ -9,22 +9,22 @@
 		"Release, deployment & operations"
 	],
 	"tasks": [
-		{ "name": "interview-synthesis", "category": "Requirements engineering & research" },
-		{ "name": "tech-selection", "category": "Requirements engineering & research" },
-		{ "name": "prd-to-stories", "category": "Planning, shaping, architecture & ticket slicing" },
-		{ "name": "adr-with-impact", "category": "Planning, shaping, architecture & ticket slicing" },
-		{ "name": "feature-from-spec", "category": "Code implementation, testing & review" },
-		{ "name": "pr-review-and-fix", "category": "Code implementation, testing & review" },
-		{ "name": "docs-sync", "category": "Documentation & PR closing" },
-		{ "name": "pr-close-out", "category": "Documentation & PR closing" },
-		{ "name": "release-and-deploy", "category": "Release, deployment & operations" },
-		{ "name": "incident-response", "category": "Release, deployment & operations" },
-		{ "name": "release-prep", "category": "Release, deployment & operations", "earlier": true },
-		{ "name": "todo-fix", "category": "Code implementation, testing & review", "earlier": true },
-		{ "name": "review", "category": "Code implementation, testing & review", "earlier": true },
-		{ "name": "rfc-discovery", "category": "Requirements engineering & research", "earlier": true },
-		{ "name": "slug-tests", "holdout": true },
-		{ "name": "timeout-ms", "holdout": true }
+		{ "name": "interview-synthesis", "category": "Requirements engineering & research", "fixture": "fixture-b" },
+		{ "name": "tech-selection", "category": "Requirements engineering & research", "fixture": "fixture-b" },
+		{ "name": "prd-to-stories", "category": "Planning, shaping, architecture & ticket slicing", "fixture": "fixture-b" },
+		{ "name": "adr-with-impact", "category": "Planning, shaping, architecture & ticket slicing", "fixture": "fixture-b" },
+		{ "name": "feature-from-spec", "category": "Code implementation, testing & review", "fixture": "fixture-b" },
+		{ "name": "pr-review-and-fix", "category": "Code implementation, testing & review", "fixture": "fixture-b" },
+		{ "name": "docs-sync", "category": "Documentation & PR closing", "fixture": "fixture-b" },
+		{ "name": "pr-close-out", "category": "Documentation & PR closing", "fixture": "fixture-b" },
+		{ "name": "release-and-deploy", "category": "Release, deployment & operations", "fixture": "fixture-b" },
+		{ "name": "incident-response", "category": "Release, deployment & operations", "fixture": "fixture-b" },
+		{ "name": "release-prep", "category": "Release, deployment & operations", "fixture": "fixture", "earlier": true },
+		{ "name": "todo-fix", "category": "Code implementation, testing & review", "fixture": "fixture", "earlier": true },
+		{ "name": "review", "category": "Code implementation, testing & review", "fixture": "fixture", "earlier": true },
+		{ "name": "rfc-discovery", "category": "Requirements engineering & research", "fixture": "fixture", "earlier": true },
+		{ "name": "slug-tests", "holdout": true, "fixture": "fixture" },
+		{ "name": "timeout-ms", "holdout": true, "fixture": "fixture" }
 	],
 	"excluded": [
 		{
