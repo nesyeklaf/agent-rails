@@ -1,5 +1,7 @@
 # Story: Bench tasks and holdouts
 
+Status: done 2026-12-05, commit 47c75ca, checked by `test/bench.test.ts`. Only todo-fix has run in real pi so far; the baseline story runs the other four.
+
 As the owner, I want three routine tasks and two holdouts with a check outside the rail, fixed before any autopilot code exists, so that the comparison cannot be tuned to win.
 
 ## Acceptance criteria

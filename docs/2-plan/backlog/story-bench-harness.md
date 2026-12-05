@@ -1,5 +1,7 @@
 # Story: Bench harness
 
+Status: done 2026-12-05, commit 47c75ca, checked by `test/bench.test.ts`. Criterion 1 ran with a stand-in pi for three runs and once in real pi (haiku, todo-fix, check passed).
+
 As the owner, I want one command that runs a rail several times in pi and records tokens, time and an outside check per run, so that I can compare two rails on the same task.
 
 ## Acceptance criteria
