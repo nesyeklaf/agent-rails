@@ -1,6 +1,6 @@
 # Story: The tracer rail end to end
 
-As the owner, I want one rail that uses `tool`, `think`, `ask`, `drive` and `spawn` to run in real pi, so that I see the whole path work before anything is hardened or measured.
+As the owner, I want one rail that uses `tool`, `think`, `ask`, `drive` and `spawn` to run in real pi, so that I see the whole path work before it is measured and hardened.
 
 ## Acceptance criteria
 1. Given the tracer rail (find TODOs, classify, ask which to fix, fix, review), when I run `/rail check`, then all five stations show with their tools, schema and kind.

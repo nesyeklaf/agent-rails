@@ -1,6 +1,6 @@
 # Changelog
 
-Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Each entry names the toggle and the rollback for new behaviour ([release rules](docs/4-release/release.md)). Entries up to 0.2.0 are reconstructed from the git history; there are no git tags yet.
+Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Each entry names the toggle and the rollback for new behaviour ([release rules](docs/4-release/release.md)). Entries up to the current Unreleased section predate these rules: they are reconstructed from the git history, have no toggle, and roll back by installing the previous version. There are no git tags yet.
 
 ## [Unreleased]
 ### Added

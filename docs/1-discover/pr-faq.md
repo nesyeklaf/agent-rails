@@ -9,6 +9,8 @@ Working backwards: write the press release and FAQ before building. If the press
 - Quote from a customer: none yet; the owner's own words are in [interview 1](interviews/interview-1.md). A real quote comes from the bench result and the first outside user.
 - How to start: `pi install git:github.com/nesyeklaf/agent-rails`, link a rail, `/rail check move-37` to see every tool and model call before it runs.
 
+Not yet read to anyone in the target segment besides the owner; that happens with the first interviews.
+
 ## External FAQ (customers)
 1. Does a rail get around my permissions? — No. Every call the code makes goes through the same `tool_call` handlers as the model's, and a refused call fails the step with the reason.
 2. What happens if the journey is interrupted? — Finished steps come from the logbook. A tool call that started but never finished pauses the journey and asks you; it never runs a write twice.

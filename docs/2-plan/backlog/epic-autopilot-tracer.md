@@ -8,4 +8,5 @@
   2. [`think` station](story-think-station.md)
   3. [`spawn` through pi-subagents](story-spawn-through-subagents.md)
   4. [The tracer rail end to end](story-tracer-rail.md)
-- Exit criteria: the contract tests of the four stories are green in `scripts/check.sh`, the tracer rail runs in real pi, and `pnpm e2e` shows the prompt cache unchanged.
+  5. [The go/kill measurement](story-tracer-measured.md)
+- Exit criteria: the contract tests of stories 1 to 4 are green in `scripts/check.sh`, the tracer rail runs in real pi, `pnpm e2e` shows the prompt cache unchanged, and the tracer is measured against the M8 baseline before 2026-12-19 ([kill criteria](../hypothesis.md#kill-criteria)).

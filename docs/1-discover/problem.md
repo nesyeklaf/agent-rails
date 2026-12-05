@@ -1,7 +1,7 @@
 # Problem: agent-rails
 
 ## Target segment
-Developers who run long, multi-step agent skills in pi or Claude Code: a design doc, an RFC, a change across many files, with gates and questions on the way. First the owner, who uses both hosts every day. Then people who install the repo from GitHub (`pi install git:github.com/nesyeklaf/agent-rails`, the Claude Code marketplace) and users of the skills the shipped rails port. Reach today: the owner directly; nobody else has been contacted yet ([assumption 5](assumptions.md)).
+Developers who run long, multi-step agent skills in pi or Claude Code: a design doc, an RFC, a change across many files, with gates and questions on the way. First the owner, who uses both hosts every day. Then people who install the repo from GitHub (`pi install git:github.com/nesyeklaf/agent-rails`, the Claude Code marketplace) and users of the skills the shipped rails port. Reach today: the owner directly; nobody else has been contacted yet ([assumption 5](assumptions.md)). The five problem interviews the discovery card asks for are not booked, because reaching out to people needs the owner.
 
 ## Privacy and legal
 Personal data involved: yes, whatever a session holds. Logbooks keep task text, tool arguments and results, in pi's session files and in Claude Code's plugin data folder, on the owner's machine. There is no telemetry; model calls go only where the host already sends them, spawned agents included. Bench results committed to this repo can carry task text and are read before each commit. Licenses: MIT; the four rails ported from Dan McAteer's skills keep his MIT notice. Review needed by: the owner, before any telemetry or shared results; started on 2026-12-05.
@@ -10,7 +10,7 @@ Personal data involved: yes, whatever a session holds. Logbooks keep task text, 
 When I run a long, multi-step skill with an agent, I want the course and the routine calls fixed in code, so that the process is the same every time, I see every call that ran, and I pay model tokens only where judgment pays.
 
 ## What it costs them today
-- Every tool call the model makes is a model turn over the whole session: in the pi probe, one short turn read a cached prefix of 17,781 tokens to write about 80 ([development.md](../development.md#autopilot-in-pi-what-the-probes-found)).
+- Every tool call the model makes is a model turn over the whole session: in the pi probe, one short turn read a cached prefix of about 18k tokens to write about 80 ([development.md](../development.md#autopilot-in-pi-what-the-probes-found)).
 - Tokens per routine task are not measured yet. The owner remembers about 90 % fewer with his earlier Autopilot project; that is a memory until the baseline bench ([M8](../../ROADMAP.md#m8-baseline-bench)).
 - A host's own limits can strand a run: 2 of 5 rail journeys in Claude Code (2026-12-04 to 12-05) failed at a station whose tool limit blocked REPL, the only tool the agent had ([interview 1](interviews/interview-1.md)).
 - Skipping steps is not the cost for short skills: 0 of 20 runs of a plain skill skipped a step ([skip-bench](../../bench/skip-bench/README.md)).

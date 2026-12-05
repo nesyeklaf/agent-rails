@@ -13,7 +13,7 @@ Every change is measured against:
 | Metric | Now |
 | :--- | :--- |
 | Deployment frequency | 3 versions in 2 days (0.1.0, 0.1.1, 0.2.0); 5 merged pull requests unreleased since 0.2.0 |
-| Lead time for changes | median 28 minutes from pull request opened to merged (17 pull requests, longest 166 minutes); release lag not measured |
+| Lead time for changes | median 28 minutes from pull request opened to merged (17 pull requests, longest 166 minutes; from `gh pr list --state merged --json createdAt,mergedAt` on 2026-12-05); release lag not measured |
 | Change failure rate | not measured; 0.1.1 shipped no code change, only a version bump so Claude Code fetched 0.1.0's fixes |
 | Failed deployment recovery time | not measured; no rollback needed yet |
 

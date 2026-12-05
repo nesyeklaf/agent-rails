@@ -95,7 +95,7 @@ A throwaway extension, run in real pi 1.8.0 with `anthropic/claude-haiku-5-5` (D
 
 **`spawn`: one subagent through pi-subagents.** Its structured delegation (`prompt-template:subagent:request` → `…:started` → `…:response`, events from `pi-subagents/delegation`) works from a command handler, so it needs no carrier either.
 - An agent registered at `session_start` with `pi-subagents:runtime-agent-register:v1` runs with exactly its `tools`: a task that asked for `bash` got none.
-- A `result: { kind: "structured", schema }` comes back as `result.value`, checked. `usage` holds `input`, `output`, `cacheRead`, `cacheWrite`, `cost`, `turns`, `toolCalls`, `durationMs`.
+- A `result: { kind: "structured", schema }` comes back as `result.value`, checked. `usage` holds `input`, `output`, `cacheRead`, `cacheWrite`, `cost`, `turns`, `toolCalls`, `durationMs`; the basic haiku child (two turns, one word back) cost $0.00035 and took 3.8 s.
 - A second request with the same `ownerRunId` and `nodeId` is refused with `duplicate_node`. A `…:cancel` after `…:started` ends the run with `status: "cancelled"`.
 - Skills travel in the request's `skill` field.
 - With the agent registered, the session's system prompt and tool list hash the same as without it.

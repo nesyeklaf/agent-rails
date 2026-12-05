@@ -6,7 +6,7 @@ As a rail author, I want a `tool` station whose tool the code calls with fixed a
 1. Given a station `find: tool("grep")`, when the rail calls `j.tool("find", { pattern: "TODO", path: "src" })`, then grep runs through `ctx.executeTool` and the rail gets `{ ok: true, text, details }`.
 2. Given a `tool_call` handler that refuses the tool, when the rail calls it, then the rail gets `ok: false` with the handler's reason, and the logbook records the refusal.
 3. Given a tool the session does not have, when the owner runs `/rail check`, then the station is listed with the missing tool and the rail does not start.
-4. Given several `tool` steps in a row started from `/rail`, when the journey runs them, then the model calls `rail_step` once and the steps run inside that call until the next `drive` or the end.
+4. Given a journey started from `/rail` whose steps are `tool`, `think`, `ask`, `tool`, `drive`, when it runs, then the model calls `rail_step` once, the first four steps run inside that call, and the call returns before the `drive` brief.
 5. Given a journey whose `tool` step finished, when it resumes, then the result comes from the logbook and the tool does not run again.
 6. Given a journey cut off after a `tool` step started and before it finished, when it resumes, then it pauses and asks the owner whether to run the step again.
 

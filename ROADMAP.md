@@ -59,7 +59,7 @@ Legend: ✅ done · 🔶 partly · ⬜ open · ➖ not applicable, by decision �
 
 Now holds the pi half of the 10x milestones below, and from [M6](#m6-close-1x) only spawn through the active subagent plugin, because the tracer's `spawn` step needs it ([ADR-0004](docs/2-plan/decisions/0004-spawn-picks-its-adapter-at-session-start.md)). The Claude Code half follows in [Next](#next).
 
-> 📍 **We are here.** The pi probes of M7 ran on 2026-12-05 and settled the design (ADR-0002 to ADR-0004). Next is the M8 baseline, before any autopilot code.
+> 📍 **We are here.** The pi probes of M7 ran on 2026-12-05. ADR-0002 and ADR-0004 are accepted; ADR-0003, the carrier, is proposed until the tracer passes. Next is the M8 baseline, before any autopilot code.
 
 ### M7 Host probes
 🔶 pi: probes 1 to 3 done, 4 open · ⬜ Claude Code (Next) · [pi](docs/roadmap/pi.md#m7-host-probes) · [Claude Code](docs/roadmap/claude-code.md#m7-host-probes)
