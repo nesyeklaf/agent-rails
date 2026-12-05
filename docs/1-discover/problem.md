@@ -1,13 +1,16 @@
 # Problem: agent-rails
 
 ## Target segment
-Developers who run long, multi-step agent skills in pi or Claude Code: a design doc, an RFC, a change across many files, with gates and questions on the way. First the owner, who uses both hosts every day. Then people who install the repo from GitHub (`pi install git:github.com/nesyeklaf/agent-rails`, the Claude Code marketplace) and users of the skills the shipped rails port. Reach today: the owner directly; nobody else has been contacted yet ([assumption 5](assumptions.md)). The five problem interviews the discovery card asks for are not planned: the owner decided on 2026-12-05 that discovery rests on him alone.
+- Who: developers who run long, multi-step agent skills in pi or Claude Code (a design doc, an RFC, a change across many files, with gates and questions on the way); first the owner, who uses both hosts every day.
+- Reach them via: the owner directly; then the GitHub repo nesyeklaf/agent-rails, `pi install git:github.com/nesyeklaf/agent-rails, and the Claude Code plugin marketplace, where users of the shipped rails' skills already look.
+
+Nobody besides the owner has been contacted yet ([assumption 5](assumptions.md)). The five problem interviews the discovery card asks for are not planned: the owner decided on 2026-12-05 that discovery rests on him alone.
 
 ## Privacy and legal
 Personal data involved: yes, whatever a session holds. Logbooks keep task text, tool arguments and results, in pi's session files and in Claude Code's plugin data folder, on the owner's machine. There is no telemetry; model calls go only where the host already sends them, spawned agents included. Bench results committed to this repo can carry task text and are read before each commit. Licenses: MIT; the four rails ported from Dan McAteer's skills keep his MIT notice. Review needed by: the owner, before any telemetry or shared results; started on 2026-12-05.
 
 ## Job to be done
-When I run a long, multi-step skill with an agent, I want the course and the routine calls fixed in code, so that the process is the same every time, I see every call that ran, and I pay model tokens only where judgment pays.
+When developers run a long, multi-step skill with an agent, they want to fix the course and the routine calls in code, so they can get the same process every time, see every call that ran, and pay model tokens only where judgment pays.
 
 ## What it costs them today
 - Every tool call the model makes is a model turn over the whole session: in the pi probe, one short turn read a cached prefix of about 18k tokens to write about 80 ([development.md](../development.md#autopilot-in-pi-what-the-probes-found)).

@@ -1,5 +1,8 @@
 # Story: Baseline in pi
 
+- Milestone: [M13 Autopilot release](../../../ROADMAP.md#m13-autopilot-release), step M8
+- Epic: [Baseline bench](epic-baseline-bench.md)
+
 As the owner, I want the baseline numbers of the plain `drive` rails in pi, so that the tracer has a number to beat and the kill date has a measurement.
 
 ## Acceptance criteria
@@ -11,4 +14,4 @@ As the owner, I want the baseline numbers of the plain `drive` rails in pi, so t
 Depends on the two stories before it, by design: it is their first use. Small: running and recording. Testable: the table exists and matches the result files.
 
 ## Check
-`pnpm bench:autopilot table` reproduces the committed table from the result files.
+`pnpm bench:autopilot table` reproduces the committed table in `bench/autopilot/README.md` from the result files; `test/bench.test.ts` covers the table code.

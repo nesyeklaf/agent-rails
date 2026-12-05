@@ -1,6 +1,6 @@
 # Epic: Baseline bench
 
-- Milestone: [M8 Baseline bench](../../../ROADMAP.md#m8-baseline-bench), the pi half (Now)
+- Milestone: [M13 Autopilot release](../../../ROADMAP.md#m13-autopilot-release), step [M8 Baseline bench](../../../ROADMAP.md#m8-baseline-bench), the pi half
 - Outcome: the owner knows what a routine task costs today in pi, so every later claim is measured against something; it also tests the [leap-of-faith assumption](../../1-discover/assumptions.md) first.
 - Stories, in order:
   1. [Bench harness](story-bench-harness.md)

@@ -1,5 +1,8 @@
 # Story: <name>
 
+- Milestone: <M1 in ROADMAP.md>
+- Epic: <link>
+
 As <user>, I want <behaviour>, so that <outcome>.
 
 ## Acceptance criteria

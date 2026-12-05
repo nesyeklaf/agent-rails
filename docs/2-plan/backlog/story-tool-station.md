@@ -1,5 +1,8 @@
 # Story: `tool` station
 
+- Milestone: [M13 Autopilot release](../../../ROADMAP.md#m13-autopilot-release), step M9
+- Epic: [Autopilot tracer](epic-autopilot-tracer.md)
+
 As a rail author, I want a `tool` station whose tool the code calls with fixed arguments, so that a routine call costs no model reasoning and still passes pi's guards.
 
 ## Acceptance criteria

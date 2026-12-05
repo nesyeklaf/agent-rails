@@ -1,6 +1,6 @@
 # Epic: Harden autopilot
 
-- Milestone: [M12 Visibility](../../../ROADMAP.md#m12-visibility), and the invariants of the [roadmap](../../../ROADMAP.md#invariants-for-every-stage), in pi
+- Milestone: [M13 Autopilot release](../../../ROADMAP.md#m13-autopilot-release), step [M12 Visibility](../../../ROADMAP.md#m12-visibility), and the invariants of the [roadmap](../../../ROADMAP.md#invariants-for-every-stage), in pi
 - Outcome: the owner can trust a code-made call as much as one the model makes: each shows while it runs, and breaking an invariant on purpose turns the check red.
 - Stories: refined just in time, when the tracer is done. Scope known today:
   1. Every code-made call shows in the progress widget and in `/rail log` with arguments, result and tokens (M12).

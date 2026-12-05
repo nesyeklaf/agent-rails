@@ -1,5 +1,8 @@
 # Story: `think` station
 
+- Milestone: [M13 Autopilot release](../../../ROADMAP.md#m13-autopilot-release), step M10
+- Epic: [Autopilot tracer](epic-autopilot-tracer.md)
+
 As a rail author, I want a `think` station that makes one model call without tools and returns a value checked against its schema, so that the code can branch on judgment without a session turn.
 
 ## Acceptance criteria

@@ -1,5 +1,8 @@
 # Story: Bench tasks and holdouts
 
+- Milestone: [M13 Autopilot release](../../../ROADMAP.md#m13-autopilot-release), step M8
+- Epic: [Baseline bench](epic-baseline-bench.md)
+
 Status: done 2026-12-05, commit 47c75ca, checked by `test/bench.test.ts`. Only todo-fix has run in real pi so far; the baseline story runs the other four.
 
 As the owner, I want three routine tasks and two holdouts with a check outside the rail, fixed before any autopilot code exists, so that the comparison cannot be tuned to win.

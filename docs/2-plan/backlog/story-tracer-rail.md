@@ -1,5 +1,8 @@
 # Story: The tracer rail end to end
 
+- Milestone: [M13 Autopilot release](../../../ROADMAP.md#m13-autopilot-release), step M9, M10
+- Epic: [Autopilot tracer](epic-autopilot-tracer.md)
+
 As the owner, I want one rail that uses `tool`, `think`, `ask`, `drive` and `spawn` to run in real pi, so that I see the whole path work before it is measured and hardened.
 
 ## Acceptance criteria
@@ -12,4 +15,4 @@ As the owner, I want one rail that uses `tool`, `think`, `ask`, `drive` and `spa
 Depends on the three station stories by design: it is the tracer through them. Small: one rail and one recorded run. Testable through the real entry point.
 
 ## Check
-`pnpm e2e` plus a recorded run of the rail in real pi, its output kept in the pull request.
+`pnpm e2e` (`e2e/cache.ts`) plus a recorded run of the rail in real pi, its output kept in the pull request.

@@ -1,6 +1,6 @@
 # Roadmap: agent-rails
 
-Outcome roadmap by horizon (Now-Next-Later). Only "Now" is broken into [epics and stories](docs/2-plan/backlog/). Each host has its own roadmap with the same milestones and how that host reaches them:
+Outcome roadmap by horizon (Now-Next-Later). Every milestone in Now is a bet that ends in a go/kill decision on its kill date; decided milestones move to "Done or killed". M0 to M5 were finished before the project followed the PDLC, so they carry no decision line. Only "Now" is broken into [epics and stories](docs/2-plan/backlog/). Each host has its own roadmap with the same milestones and how that host reaches them:
 
 - **[pi roadmap](docs/roadmap/pi.md)**
 - **[Claude Code roadmap](docs/roadmap/claude-code.md)**
@@ -47,62 +47,59 @@ Legend: ✅ done · 🔶 partly · ⬜ open · ➖ not applicable, by decision �
 
 ## Now
 
-**Outcome: autopilot in pi.** A rail's code calls tools, the model and subagents itself, under pi's guards; the owner sees every call; a routine task costs at least 70 % fewer tokens with the same result.
+### M13: Autopilot release
+⬜ · [pi](docs/roadmap/pi.md#m13-autopilot-release) · [Claude Code](docs/roadmap/claude-code.md#m13-autopilot-release)
 
-- **Exit criteria:** the bench table in pi shows ≥ 70 % fewer tokens (input, output and cache reads) than the [M8](#m8-baseline-bench) baseline on 3 routine tasks, the same result by the outside check, and both holdouts green. Released as 0.3.0.
-- **Kill date:** 2026-12-19, unless the tracer measures ≥ 50 % fewer tokens on one bench task ([kill criteria](docs/2-plan/hypothesis.md#kill-criteria)).
-- **Epics**, in this order:
-  1. [Baseline bench](docs/2-plan/backlog/epic-baseline-bench.md): M8 in pi
-  2. [Autopilot tracer](docs/2-plan/backlog/epic-autopilot-tracer.md): M9, M10 and spawn through pi-subagents
-  3. [Harden autopilot](docs/2-plan/backlog/epic-harden-autopilot.md): M12 and the invariants' saboteurs
-  4. [Ship autopilot in pi](docs/2-plan/backlog/epic-ship-autopilot-pi.md): M13 in pi, 0.3.0
+**Outcome: autopilot in pi.** A rail's code calls tools, the model and subagents itself, under pi's guards; the owner sees every call; a routine task costs at least 70 % fewer tokens with the same result. Release 0.3.0 in pi; Claude Code follows with 0.4.0 ([Next](#next)).
 
-Now holds the pi half of the 10x milestones below, and from [M6](#m6-close-1x) only spawn through the active subagent plugin, because the tracer's `spawn` step needs it ([ADR-0004](docs/2-plan/decisions/0004-spawn-picks-its-adapter-at-session-start.md)). The Claude Code half follows in [Next](#next).
+- Exit criteria: the bench table in pi shows at least 70 % fewer tokens (input, output and cache reads, subagents included) than the [M8](#m8-baseline-bench) baseline on 3 routine tasks, the same result by the outside check, and both holdouts green; released as 0.3.0. Below 50 %: keep the station kinds for the control they give and drop the claim; the README states savings only with these numbers.
+- Kill date: 2026-12-19 ([kill criteria](docs/2-plan/hypothesis.md#kill-criteria))
+- Epics, in this order:
+  1. [Baseline bench](docs/2-plan/backlog/epic-baseline-bench.md): step M8 in pi
+  2. [Autopilot tracer](docs/2-plan/backlog/epic-autopilot-tracer.md): steps M9, M10 and spawn through pi-subagents, then the go/kill measurement
+  3. [Harden autopilot](docs/2-plan/backlog/epic-harden-autopilot.md): step M12 and the invariants' saboteurs
+  4. [Ship autopilot in pi](docs/2-plan/backlog/epic-ship-autopilot-pi.md): the pi half of M13, 0.3.0
 
-> 📍 **We are here.** The pi probes of M7 ran on 2026-12-05. ADR-0002 and ADR-0004 are accepted; ADR-0003, the carrier, is proposed until the tracer passes. Next is the M8 baseline, before any autopilot code.
+M13 is the one bet in Now; it gets its go/kill decision here, as a 'Decision:' line, on or before the kill date ([go/kill measurement](docs/2-plan/backlog/story-tracer-measured.md)). Its steps are the pi half of the 10x milestones M7 to M12 below, and from [M6](#m6-close-1x) only spawn through the active subagent plugin, because the tracer's `spawn` step needs it ([ADR-0004](docs/2-plan/decisions/0004-spawn-picks-its-adapter-at-session-start.md)). The Claude Code half follows in [Next](#next).
 
-### M7 Host probes
+> 📍 **We are here.** The pi probes of M7 ran on 2026-12-05. The bench harness and its five tasks are done (2026-12-05); the baseline runs, and the `tool`, `think` and `spawn` stations are being built. ADR-0002 and ADR-0004 are accepted; ADR-0003, the carrier, is proposed until the tracer passes.
+
+#### M7 Host probes
 🔶 pi: probes 1 to 3 done, 4 open · ⬜ Claude Code (Next) · [pi](docs/roadmap/pi.md#m7-host-probes) · [Claude Code](docs/roadmap/claude-code.md#m7-host-probes)
 
 Short probes confirm the host APIs this stage builds on, in the installed versions, before any design is fixed. Results go into [development.md](docs/development.md#autopilot-in-pi-what-the-probes-found).
 **Done when** each API used by M9 and M10 has a recorded probe result: works, works with a limit, or does not work.
 
-### M8 Baseline bench
+#### M8 Baseline bench
 ⬜ · [pi](docs/roadmap/pi.md#m8-baseline-bench) · [Claude Code](docs/roadmap/claude-code.md#m8-baseline-bench)
 
 Three routine tasks (for example: find all TODOs, classify them, ask, fix; the `rfc` discovery; a review) as plain `drive` rails. Measured per run: input and output tokens, cache reads, time, and a check of the result outside the rail. Plus two holdout tasks.
 **Done when** `bench/autopilot/` holds the baseline table from at least three runs per task: pi in Now, Claude Code in Next.
 
-### M9 Tool primitive
+#### M9 Tool primitive
 ⬜ · [pi](docs/roadmap/pi.md#m9-tool-primitive) · [Claude Code](docs/roadmap/claude-code.md#m9-tool-primitive)
 
 `j.tool(station, args)`: the code calls any tool the session has (built-in, MCP, the question dialog) with fixed arguments, through the host's hooks and permissions. On resume the result comes from the logbook; the tool never runs twice. In pi through the carrier `rail_step` ([ADR-0003](docs/2-plan/decisions/0003-rail-step-is-a-lease.md)).
 **Done when** tests show a call that runs, a call the host's guard refuses, and a resume that does not repeat a write.
 
-### M10 Think primitive
+#### M10 Think primitive
 ⬜ · [pi](docs/roadmap/pi.md#m10-think-primitive) · [Claude Code](docs/roadmap/claude-code.md#m10-think-primitive)
 
 `j.think(station, vars)`: one model call without tools. It picks a branch or returns a value, checked against the station's schema. Its context is only what the code passes; an option lets it see the session itself where the host can do that from the cache.
 **Done when** tests show a valid answer, an answer the schema refuses with a retry, and the call's tokens in the logbook.
 
-### M12 Visibility
+#### M12 Visibility
 ⬜ · [pi](docs/roadmap/pi.md#m12-visibility) · [Claude Code](docs/roadmap/claude-code.md#m12-visibility)
 
 Every `tool` and `think` call shows to the owner while it runs and stays in the logbook with arguments, result and tokens.
 **Done when** a UX recording shows each call of a bench run, and `/rail log` lists them.
-
-### M13 Autopilot release
-⬜ · [pi](docs/roadmap/pi.md#m13-autopilot-release) · [Claude Code](docs/roadmap/claude-code.md#m13-autopilot-release)
-
-The three bench tasks rewritten with `tool`, `think` and `drive`, measured against M8. Release 0.3.0 in pi; Claude Code follows with 0.4.0.
-**Done when** the bench table shows ≥ 70 % fewer tokens with the same result and the holdouts stay green, in each host that claims it. Below 50 %: keep the station kinds for the control they give, drop the claim. The README states savings only with these numbers.
 
 ## Next
 
 - **The Claude Code half of M7 to M13**, after Now because the contract suite pi passes first is what Claude Code must pass too. Its probes come first: `$.tool.check` before `$.tool.call`, `$.model.complete` with a schema ([Claude Code roadmap](docs/roadmap/claude-code.md#m7-host-probes)). Release 0.4.0.
 - **M6, the rest of closing 1x**, after Now because none of it blocks the bet.
 
-### M6 Close 1x
+### M6: Close 1x
 🔶 spawn through the subagent plugin is in Now · [pi](docs/roadmap/pi.md#m6-close-1x) · [Claude Code](docs/roadmap/claude-code.md#m6-close-1x)
 
 Both hosts reach the same 1x features ([Coverage](#coverage)): stall pause and asides in pi; the cache proof, authoring commands and trust gate in Claude Code. `gated()` moves from six rails into the engine as `drive`'s done check: a failed check sends the agent back with the reason (this was M11, [ADR-0002](docs/2-plan/decisions/0002-tool-and-think-are-station-kinds.md)).
@@ -112,31 +109,31 @@ Both hosts reach the same 1x features ([Coverage](#coverage)): stall pause and a
 
 **Stage 100x: Compiler with approval**, once 10x has measured numbers in both hosts.
 
-### M14 Trace format
+### M14: Trace format
 ⬜ · [pi](docs/roadmap/pi.md#m14-trace-format) · [Claude Code](docs/roadmap/claude-code.md#m14-trace-format)
 
 One format for what happened in a piece of work: rail logbooks and ordinary sessions of either host, each tool call with arguments, result, tokens and the model turn that chose it.
 **Done when** a pi session and a Claude Code session of the same task import into it and line up.
 
-### M15 Profiler
+### M15: Profiler
 ⬜ · [pi](docs/roadmap/pi.md#m15-profiler) · [Claude Code](docs/roadmap/claude-code.md#m15-profiler)
 
 Cost per step, and where the work was deterministic: the same tool calls across runs, or arguments that follow from earlier results.
 **Done when** it finds the deterministic steps in the M8 baseline runs that M13 compiled by hand.
 
-### M16 Compiler proposals
+### M16: Compiler proposals
 ⬜ · [pi](docs/roadmap/pi.md#m16-compiler-proposals) · [Claude Code](docs/roadmap/claude-code.md#m16-compiler-proposals)
 
 From the profile it proposes: an `agent` step becomes `tool` plus `think`; a recurring session becomes a new rail; a skill becomes a rail. Each proposal is a diff of `rail.js`.
 **Done when** it proposes at least the rewrites of M13 on its own.
 
-### M17 Proof before approval
+### M17: Proof before approval
 ⬜ · [pi](docs/roadmap/pi.md#m17-proof-before-approval) · [Claude Code](docs/roadmap/claude-code.md#m17-proof-before-approval)
 
 A proposal runs against the recorded runs (replay) and the bench before the owner sees it. The owner gets the diff, the token difference and the result checks, and says yes or no.
 **Done when** a proposal that changes a result is stopped before it reaches the owner.
 
-### M18 Independent check
+### M18: Independent check
 ⬜ · [pi](docs/roadmap/pi.md#m18-independent-check) · [Claude Code](docs/roadmap/claude-code.md#m18-independent-check)
 
 A reviewer agent of another model family runs the bench and the replay itself and confirms or rejects the stage.
@@ -144,68 +141,68 @@ A reviewer agent of another model family runs the bench and the replay itself an
 
 **Stage 1000x: JIT**
 
-### M19 Guards
+### M19: Guards
 ⬜ · [pi](docs/roadmap/pi.md#m19-guards) · [Claude Code](docs/roadmap/claude-code.md#m19-guards)
 
 Every compiled step checks its assumptions: the shape of a tool result, the schema, its preconditions.
 **Done when** a mutation test that breaks an assumption trips the guard every time.
 
-### M20 Deoptimization
+### M20: Deoptimization
 ⬜ · [pi](docs/roadmap/pi.md#m20-deoptimization) · [Claude Code](docs/roadmap/claude-code.md#m20-deoptimization)
 
 When a guard trips, only that step falls back to `agent`. The agent solves it freely, the run is recorded, and the step is compiled again.
 **Done when** a run with a tripped guard ends with the same result as the baseline and the step is recompiled.
 
-### M21 Hot paths
+### M21: Hot paths
 ⬜ · [pi](docs/roadmap/pi.md#m21-hot-paths) · [Claude Code](docs/roadmap/claude-code.md#m21-hot-paths)
 
 What runs the same often enough is compiled without asking, within budgets and rules the owner sets.
 **Done when** the tokens per task fall over repetitions while the holdouts stay green.
 
-### M22 Journey record
+### M22: Journey record
 ⬜ · [pi](docs/roadmap/pi.md#m22-journey-record) · [Claude Code](docs/roadmap/claude-code.md#m22-journey-record)
 
 A signed record per journey: rail hash, steps, approvals, models. The process proof for teams.
 **Done when** a changed record fails verification.
 
-### B1 Visual workflow editor
+### B1: Visual workflow editor
 ⬜ · backlog, no host plan yet
 
 Build and change rails by drag and drop, with connections drawn like a diagram, as Sandy could. The compiled flows of M16 to M21 become visible and editable in it.
 
-## Killed or done
+## Done or killed
 
-### M0 Engine
+### M0: Engine
 ✅ 2026-12-03 · [pi](docs/roadmap/pi.md#m0-engine) · [Claude Code](docs/roadmap/claude-code.md#m0-engine)
 
 `rail.js` with `drive`, `spawn`, `run`, `ask`; a logbook with replay and resume; every answer checked against a schema; tool limits per station by blocking; cache safety with an end-to-end proof; the authoring guide and the `design-doc` rail; one `/rail:` command per rail and `rail_board`.
 
-### M1 Owner experience
+### M1: Owner experience
 ✅ 2026-12-04 · [pi](docs/roadmap/pi.md#m1-owner-experience) · [Claude Code](docs/roadmap/claude-code.md#m1-owner-experience)
 
 The question dialog with descriptions, the progress widget, writes only inside the working directory, flow tests for everything the owner meets, the screen recorder and self-test driver for UX checks.
 
-### M2 Rail library
+### M2: Rail library
 ✅ 2026-12-04 · [pi](docs/roadmap/pi.md#m2-rail-library) · [Claude Code](docs/roadmap/claude-code.md#m2-rail-library)
 
 Four rails ported from the AttentionHeads.ai skills, `rfc` and `design-doc`, results that hand off to the agent, and `skip-bench` (0 of 20 runs skipped a step of a short skill, which is why rails target long runs and hard gates).
 
-### M3 Second host
+### M3: Second host
 ✅ 2026-12-04, 0.1.x · [pi](docs/roadmap/pi.md#m3-second-host) · [Claude Code](docs/roadmap/claude-code.md#m3-second-host)
 
 Renamed to agent-rails. The same `rail.js` and engine run as a Claude Code plugin through its hooks.
 
-### M4 Claude Code native UI
+### M4: Claude Code native UI
 ✅ 2026-12-04, **release 0.2.0** · [pi](docs/roadmap/pi.md#m4-claude-code-native-ui) · [Claude Code](docs/roadmap/claude-code.md#m4-claude-code-native-ui)
 
 A hooks module draws the journey: Claude Code's own question dialog, the band above the prompt, cards for rail calls, the logbook pane, and the next station as a prompt from the plugin.
 
-### M5 Hardening after 0.2.0
+### M5: Hardening after 0.2.0
 ✅ 2026-12-05, unreleased · [pi](docs/roadmap/pi.md#m5-hardening-after-020) · [Claude Code](docs/roadmap/claude-code.md#m5-hardening-after-020)
 
 A station its tool limit blocks pauses instead of failing; the owner's own turns during a rail are asides; spawn stations run as native background subagents; the `implement-this` rail. So far only in Claude Code.
 
-### M11 Agent primitive
+### M11: Agent primitive
 ➖ merged into [M6](#m6-close-1x) on 2026-12-05 · [pi](docs/roadmap/pi.md#m11-agent-primitive) · [Claude Code](docs/roadmap/claude-code.md#m11-agent-primitive)
 
 `j.agent(goal, { tools, done })` would have repeated `drive`. `drive` plus a loop in `run()` covers it, and the done check is `gated()` moved into the engine ([ADR-0002](docs/2-plan/decisions/0002-tool-and-think-are-station-kinds.md)).

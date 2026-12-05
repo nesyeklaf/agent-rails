@@ -1,5 +1,8 @@
 # Story: `spawn` through pi-subagents
 
+- Milestone: [M13 Autopilot release](../../../ROADMAP.md#m13-autopilot-release), step M6, spawn row
+- Epic: [Autopilot tracer](epic-autopilot-tracer.md)
+
 As the owner, I want spawn stations to run through the active subagent plugin, so that the children show in its fleet view and get the extensions every child gets.
 
 ## Acceptance criteria

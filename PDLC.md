@@ -18,16 +18,17 @@ Map of content for this repo, by stage of the product development lifecycle. A s
 
 ## 3 Code, Build, Test: specification before implementation
 - [Agent rules](AGENTS.md)
+- [Usability tests](docs/3-build/usability.md)
 - [Check](scripts/check.sh) · [CI](.github/workflows/ci.yml) · pipelines: [GitHub Actions](https://github.com/nesyeklaf/agent-rails/actions)
 - [Development notes](docs/development.md): how a journey runs inside, the end-to-end cache check, UX recordings, probe results
 - [Authoring guide](docs/authoring.md): how to write a rail
 
 ## 4 Release, Deploy: limit the blast radius
-- [Release rules](docs/4-release/release.md)
+- [Release: rules, current release, decommissioned](docs/4-release/release.md)
 - [Changelog](CHANGELOG.md)
 
 ## 5 Operate, Monitor: close the loop
-- [Metrics and baseline](docs/5-operate/metrics.md) · dashboard: none; `pnpm north-star` prints the journeys per week
+- [Metrics, baseline and tracking plan](docs/5-operate/metrics.md) · dashboard: none; `pnpm north-star` prints the journeys per week
 
 ## 6 Constraints
 - [IMPOSSIBLE.md](IMPOSSIBLE.md)

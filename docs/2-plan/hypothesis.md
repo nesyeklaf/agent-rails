@@ -1,12 +1,17 @@
 # Hypothesis
 
+Written: 2026-12-05. A new bet after every go/kill decision gets a new date.
+
 We believe developers who run long, multi-step skills in pi (first the owner) will run their routine tasks as autopilot rails, because code-made tool and model calls keep the course exact and cost far fewer tokens than model turns over the whole session ([problem](../1-discover/problem.md), [interview 1](../1-discover/interviews/interview-1.md)).
 
 ## Success metric
-Tokens per routine task in pi (input, output and cache reads, subagents included), same result by a check outside the rail: from the M8 baseline (measured first, [epic](backlog/epic-baseline-bench.md)) to ≥ 70 % fewer by 2026-12-19, on 3 routine tasks with both holdouts green.
+Tokens saved per routine task in pi against the M8 baseline: from 0% to 70% by 2026-12-19
+
+Tokens are input, output and cache reads, subagents included; the M8 baseline is measured first ([epic](backlog/epic-baseline-bench.md)). It counts only with the same result by a check outside the rail, on 3 routine tasks, with both holdouts green.
 
 ## Unit economics
-Cost per task, from the pi probes of 2026-12-05 with haiku: one carrier turn per stretch of code steps (about 80 output tokens on a cached prefix of about 18k), one `think` call about 840 tokens, one small spawned agent (two turns, one word back) $0.00035 in 3.8 s ([development.md](../development.md#autopilot-in-pi-what-the-probes-found)). The plain-`drive` cost per task is what M8 measures. Price: free, MIT. Value per user: the tokens saved and the calls the owner can see and refuse.
+- Cost per task: not measured for plain `drive` yet (M8 measures it). From the pi probes of 2026-12-05 with haiku, one carrier turn per stretch of code steps is about 80 output tokens on a cached prefix of about 18k, one `think` call about 840 tokens, one small spawned agent (two turns, one word back) $0.00035 in 3.8 s ([development.md](../development.md#autopilot-in-pi-what-the-probes-found)).
+- Price or value per user: price $0 (free, MIT); the value is the tokens saved per task, at least 70 % of the baseline if the bet holds, and every call the owner can see and refuse.
 
 ## Kill criteria
 Stop on 2026-12-19 if the tracer, measured against the M8 baseline on the same task with the same result, saves less than 50 % of the tokens. Then the savings goal is dropped: the README makes no token claim, `tool` and `think` stay only if the owner uses them for control, and the stages 100x and 1000x leave the roadmap. Between 50 % and 70 %: keep building, drop the 70 % claim. Decided before building and accepted by the owner on 2026-12-05; changing it needs a written reason.
