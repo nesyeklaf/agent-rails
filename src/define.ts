@@ -3,8 +3,10 @@ import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join, relative } from "node:path";
 import vm from "node:vm";
 import { sections, splitRef } from "./brief.ts";
-import { STEP } from "./lease.ts";
 import { check, coerce, type JsonSchema, type Shape, toSchema } from "./schema.ts";
+
+/** pi's carrier tool for tool stations (decision 0003); defined here so the rail model needs no host code. */
+export const STEP = "rail_step";
 
 export type DriveStation = { kind: "drive"; brief: string[]; tools: string[]; skills: string[]; output?: JsonSchema };
 export type SpawnStation = { kind: "spawn"; brief: string[]; tools: string[]; skills: string[]; output?: JsonSchema };

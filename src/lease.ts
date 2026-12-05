@@ -1,9 +1,10 @@
 // The carrier rail_step (decision 0003): pi runs a tool only inside a tool call, so a journey that reaches a tool step
 // asks the agent to call rail_step once and keeps that call open, running every step up to the next drive or the end in it.
+import { STEP } from "./define.ts";
 import { Paused } from "./journey.ts";
 import type { Ctx, Pi } from "./session.ts";
 
-export const STEP = "rail_step";
+export { STEP };
 
 /** The part of pi's tool context a tool step needs. */
 export type ToolCtx = {
