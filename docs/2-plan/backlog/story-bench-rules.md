@@ -3,6 +3,8 @@
 - Milestone: [M13 Autopilot release](../../../ROADMAP.md#m13-autopilot-release)
 - Epic: [SDLC bench](epic-sdlc-bench.md)
 
+Status: done 2026-12-05, commits `7973198`, `344ba12`, `3b4260c`, `0850cd1`, `e9bbc37`, checked by three gpt-6.2-sol review rounds and by the lead rerunning the round-3 repros on the committed results (a conflicting copy shows `conflicting copies`; a copy with another start time or a backfilled session id leaves release-prep at 71.8 %). The table guards against honest mistakes, not forged files (bench README).
+
 As the owner, I want the bench to enforce its rules and keep usage per station, so that every number in the README can be rebuilt from committed files and no task can be dropped after a bad run.
 
 ## Acceptance criteria
