@@ -15,7 +15,9 @@
     "test:ui": "d=$(mktemp -d) && mkdir -p $d/src/claude && cp -r .claude-plugin hooks $d/ && cp src/claude/view.ts $d/src/claude/ && claude plugin test $d",
     "typecheck": "tsc --noEmit",
     "typecheck:ui": "tsc -p hooks",
-    "e2e": "node --experimental-strip-types --no-warnings e2e/cache.ts && node --experimental-strip-types --no-warnings e2e/run.ts"
+    "e2e": "node --experimental-strip-types --no-warnings e2e/cache.ts && node --experimental-strip-types --no-warnings e2e/run.ts",
+    "check": "scripts/check.sh",
+    "north-star": "node --experimental-strip-types --no-warnings scripts/north-star.ts"
   },
   "devDependencies": {
     "@earendil-works/pi-coding-agent": "^1.8.0",
