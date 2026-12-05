@@ -51,6 +51,23 @@ function convert(shape: Shape): { schema: JsonSchema; optional: boolean } {
 	throw new Error(`bad shape ${JSON.stringify(shape)}`);
 }
 
+/** A schema back in the shape words a rail wrote it in: { todos: [{ file: text, kind: bug | feature }], note: text? }. */
+export function shapeText(schema: JsonSchema): string {
+	if (schema.enum) return schema.enum.join(" | ");
+	if (schema.type === "array" && schema.items) {
+		const item = shapeText(schema.items);
+		if (schema.items.type === "object" || schema.items.type === "array") return `[${item}]`;
+		return schema.items.enum ? `(${item})[]` : `${item}[]`;
+	}
+	if (schema.type === "object") {
+		const fields = Object.entries(schema.properties ?? {}).map(([key, sub]) => `${key}: ${shapeText(sub)}${schema.required?.includes(key) ? "" : "?"}`);
+		return fields.length ? `{ ${fields.join(", ")} }` : "{}";
+	}
+	if (schema.type === "string") return "text";
+	if (schema.type === "boolean") return "bool";
+	return schema.type ?? "value";
+}
+
 function kindOf(value: unknown): string {
 	if (Array.isArray(value)) return "array";
 	if (value === null) return "null";

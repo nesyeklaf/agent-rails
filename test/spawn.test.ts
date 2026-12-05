@@ -25,7 +25,7 @@ async function argsWith(setting: string | undefined): Promise<string[]> {
 	if (setting === undefined) delete process.env.RAILS_SPAWN_EXTENSIONS;
 	else process.env.RAILS_SPAWN_EXTENSIONS = setting;
 	try {
-		return JSON.parse(await runChild({ cwd: tmpdir(), prompt: "p", tools: ["read"], piCommand: echoPi() }));
+		return JSON.parse((await runChild({ cwd: tmpdir(), prompt: "p", tools: ["read"], piCommand: echoPi() })).text);
 	} finally {
 		if (before === undefined) delete process.env.RAILS_SPAWN_EXTENSIONS;
 		else process.env.RAILS_SPAWN_EXTENSIONS = before;
@@ -224,14 +224,16 @@ test("a resumed journey sends no second delegation for a finished spawn step", a
 	}
 });
 
-test("without pi-subagents, a spawn step runs as a child pi and logs no usage", async () => {
+test("without pi-subagents, a spawn step runs as a child pi and logs the child's usage", async () => {
 	const bus = subagentsBus({ owner: false });
 	const h = await harness({ rails: TRACER, events: bus.events });
 	try {
 		await h.type("/rail tracer go");
 		assert.match((await h.ended()).content, /done in .*word: from-child-pi/);
 		assert.equal(bus.requests.length, 0);
-		assert.equal(h.journal().find((record) => record.t === "call").usage, undefined);
+		const { durationMs, ...usage } = h.journal().find((record) => record.t === "call").usage;
+		assert.deepEqual(usage, { input: 100, output: 20, cacheRead: 50, cacheWrite: 5, cost: 0.001, turns: 1, toolCalls: 1 });
+		assert.equal(typeof durationMs, "number");
 	} finally {
 		h.restore();
 	}

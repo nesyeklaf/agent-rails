@@ -1,11 +1,12 @@
 // The autopilot bench: runs a task's rail in pi over RPC, in a fresh copy of the task's fixture, and records tokens,
 // time and the task's check per run.
-//   pnpm bench:autopilot --host pi --task <task> [--runs 3] [--model provider/id] [--results DIR]
+//   pnpm bench:autopilot --host pi --task <task> [--rail autopilot] [--runs 3] [--model provider/id] [--results DIR]
 //   pnpm bench:autopilot table [--results DIR]
 import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { loadRail } from "../../src/define.ts";
 import { spawnExtensions } from "../../src/spawn.ts";
 import { addUsage, readResults, type RunResult, sessionUsage, subagentUsage, table } from "./measure.ts";
 
@@ -14,10 +15,14 @@ const TASKS = join(import.meta.dirname, "tasks");
 const PI_CLI = process.env.PI_CLI ?? join(ROOT, "node_modules", "@earendil-works", "pi-coding-agent", "dist", "cli.js");
 const OWNER_AGENT = process.env.PI_CODING_AGENT_DIR ?? join(homedir(), ".pi", "agent");
 const RUN_TIMEOUT_MS = 20 * 60_000;
+/** The tools pi activates when settings name no defaultTools. */
+const PI_DEFAULT_TOOLS = ["read", "bash", "edit", "write"];
 
 /** A scripted answer: the rail question whose title contains `question` gets the option labelled `choice`. */
 type Answer = { question: string; choice: string };
 type Task = { name: string; dir: string; input: Record<string, unknown>; answers: Answer[] };
+/** The rail a run installs under the task's name: the plain `rail/`, or `rail-<variant>/` with `--rail <variant>`. */
+type RailChoice = { label: string; dir: string; variant?: string; addedTools: string[] };
 
 function flag(args: string[], name: string): string | undefined {
 	const i = args.indexOf(`--${name}`);
@@ -31,6 +36,15 @@ function loadTask(name: string): Task {
 	return { name, dir, input: spec.input, answers: spec.answers ?? [] };
 }
 
+/** The plain rail, or with a variant the task's `rail-<variant>/` and the tools its tool stations need that pi does not activate by default. */
+function chooseRail(task: Task, variant: string | undefined): RailChoice {
+	if (!variant) return { label: task.name, dir: join(task.dir, "rail"), addedTools: [] };
+	const dir = join(task.dir, `rail-${variant}`);
+	if (!existsSync(join(dir, "rail.js"))) throw new Error(`no rail ${variant} for task ${task.name}: ${dir} has no rail.js`);
+	const tools = Object.values(loadRail(dir, task.name).stations).flatMap((station) => (station.kind === "tool" ? [station.tool] : []));
+	return { label: variant, dir, variant, addedTools: [...new Set(tools)].filter((tool) => !PI_DEFAULT_TOOLS.includes(tool)) };
+}
+
 /** The owner's default model and thinking level, from their pi settings. */
 function ownerSettings(): { model?: string; thinking?: string } {
 	const file = join(OWNER_AGENT, "settings.json");
@@ -42,17 +56,22 @@ function ownerSettings(): { model?: string; thinking?: string } {
 	};
 }
 
-/** A fresh base per run: the fixture copied to work/, and an agent dir with the owner's login and only the task's rail. */
-function prepare(task: Task, thinking: string | undefined): { work: string; agent: string; sessions: string } {
+/** A fresh base per run: the fixture copied to work/, and an agent dir with the owner's login and only the chosen rail,
+ * under the task's name. A tool station's tool that pi does not activate by default is added to pi's default tools. */
+function prepare(task: Task, rail: RailChoice, thinking: string | undefined): { work: string; agent: string; sessions: string } {
 	const base = mkdtempSync(join(tmpdir(), `bench-${task.name}-`));
 	const work = join(base, "work");
 	const agent = join(base, "agent");
 	cpSync(join(task.dir, "fixture"), work, { recursive: true });
 	mkdirSync(join(agent, "rails"), { recursive: true });
-	symlinkSync(join(task.dir, "rail"), join(agent, "rails", task.name));
+	symlinkSync(rail.dir, join(agent, "rails", task.name));
 	// Linked, not copied, so a token refresh lands in the owner's file.
 	for (const file of ["auth.json", "models.json"]) if (existsSync(join(OWNER_AGENT, file))) symlinkSync(join(OWNER_AGENT, file), join(agent, file));
-	writeFileSync(join(agent, "settings.json"), JSON.stringify(thinking ? { defaultThinkingLevel: thinking } : {}));
+	const settings = {
+		...(thinking ? { defaultThinkingLevel: thinking } : {}),
+		...(rail.addedTools.length ? { defaultTools: rail.addedTools.map((tool) => `+${tool}`) } : {}),
+	};
+	writeFileSync(join(agent, "settings.json"), JSON.stringify(settings));
 	return { work, agent, sessions: join(base, "sessions") };
 }
 
@@ -141,8 +160,8 @@ function check(task: Task, work: string, session: Session): RunResult["check"] {
 	return { exitCode: run.status ?? 1, output: `${run.stdout}${run.stderr}`.trim().slice(-2000) };
 }
 
-async function runOnce(task: Task, model: string, thinking: string | undefined, piVersion: string, results: string): Promise<RunResult> {
-	const run = prepare(task, thinking);
+async function runOnce(task: Task, rail: RailChoice, model: string, thinking: string | undefined, piVersion: string, results: string): Promise<RunResult> {
+	const run = prepare(task, rail, thinking);
 	const startedAt = new Date();
 	const session = await drive(task, run, model);
 	const seconds = (Date.now() - startedAt.getTime()) / 1000;
@@ -150,7 +169,8 @@ async function runOnce(task: Task, model: string, thinking: string | undefined, 
 	const result: RunResult = {
 		host: "pi",
 		task: task.name,
-		rail: task.name,
+		rail: rail.label,
+		...(rail.addedTools.length ? { addedTools: rail.addedTools } : {}),
 		model,
 		piVersion,
 		startedAt: startedAt.toISOString(),
@@ -163,10 +183,10 @@ async function runOnce(task: Task, model: string, thinking: string | undefined, 
 	};
 	const dir = join(results, "pi", task.name);
 	mkdirSync(dir, { recursive: true });
-	const file = join(dir, `${result.startedAt.replace(/[:.]/g, "-")}.json`);
+	const file = join(dir, `${result.startedAt.replace(/[:.]/g, "-")}${rail.variant ? `-${rail.variant}` : ""}.json`);
 	writeFileSync(file, `${JSON.stringify(result, null, 2)}\n`);
 	if (session.outcome !== "done") console.error(`pi said:\n${session.stderr.slice(-2000)}`);
-	console.log(`${task.name}: ${session.outcome}, check exit ${result.check.exitCode}, ${seconds.toFixed(1)}s → ${file} (work in ${run.work})`);
+	console.log(`${task.name}${rail.variant ? ` (${rail.variant})` : ""}: ${session.outcome}, check exit ${result.check.exitCode}, ${seconds.toFixed(1)}s → ${file} (work in ${run.work})`);
 	return result;
 }
 
@@ -181,12 +201,13 @@ async function main(args: string[]) {
 	const name = flag(args, "task");
 	if (!name) throw new Error("--task <name> is missing");
 	const task = loadTask(name);
+	const rail = chooseRail(task, flag(args, "rail"));
 	const owner = ownerSettings();
 	const model = flag(args, "model") ?? owner.model;
 	if (!model) throw new Error("no --model and no default model in the owner's pi settings");
 	const piVersion = execFileSync(process.execPath, [PI_CLI, "--version"], { encoding: "utf8" }).trim();
 	const runs = Number(flag(args, "runs") ?? "1");
-	for (let i = 0; i < runs; i++) await runOnce(task, model, owner.thinking, piVersion, results);
+	for (let i = 0; i < runs; i++) await runOnce(task, rail, model, owner.thinking, piVersion, results);
 }
 
 main(process.argv.slice(2)).catch((error: Error) => {

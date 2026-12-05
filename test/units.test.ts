@@ -321,10 +321,28 @@ test("tool and think stations load, and /rail check shows them", () => {
 	);
 	assert.deepEqual(rail.stations.find, { kind: "tool", tool: "grep" });
 	assert.equal(rail.stations.sort.kind, "think");
-	assert.match(describeRail(rail), /\n {2}find: tool grep\n {2}sort: think → value$/);
+	assert.match(describeRail(rail), /\n {2}find: tool grep\n {2}sort: think → \{ labels: text\[\] \}$/);
 	assert.deepEqual(preflight(rail, { tools: new Set(["read"]) }), ["station find: unknown tool grep"]);
 	assert.throws(() => loadRail(railDir('export default rail({ description: "x", stations: { s: think(["a"]) }, async run() {} });'), "x"), /think needs an output/);
 	assert.throws(() => loadRail(railDir('export default rail({ description: "x", stations: { s: tool("") }, async run() {} });'), "x"), /tool needs a tool name/);
+});
+
+test("/rail check of a rail with tool or think stations shows each output's shape; a rail without them still shows → value", () => {
+	const tracer = loadRail(join(import.meta.dirname, "..", "bench", "autopilot", "tasks", "todo-fix", "rail-autopilot"), "todo-fix");
+	assert.deepEqual(describeRail(tracer).split("\n").slice(1), [
+		"  find: tool grep",
+		"  classify: think → { todos: [{ file: text, line: number, text: text, kind: bug | feature | cleanup }] }",
+		"  confirm: ask",
+		"  fix: drive tools=read,edit → { fixed: number, summary: text }",
+		"  review: spawn tools=read,grep,find,ls → { findings: [{ file: text, claim: text, severity: blocker | minor }] }",
+	]);
+	const plain = loadRail(
+		railDir('export default rail({ description: "x", stations: { plan: drive(["a"], { tools: ["read"], output: { steps: "text[]", note: "text?" } }), go: spawn(["a"]) }, async run() {} });'),
+		"x",
+	);
+	assert.deepEqual(describeRail(plain).split("\n").slice(1), ["  plan: drive tools=read → value", "  go: spawn tools=none"]);
+	const shaped = loadRail(railDir('export default rail({ description: "x", stations: { t: tool("read"), s: think(["a"], { output: { tags: "(a | b)[]", note: "text?" } }) }, async run() {} });'), "x");
+	assert.equal(describeRail(shaped).split("\n")[2], "  s: think → { tags: (a | b)[], note: text? }");
 });
 
 /** A model registry that answers each streamSimple call with the next scripted reply and keeps what it was sent. */

@@ -6,7 +6,7 @@ This bench runs a task's rail several times and records both, so a later rail fo
 ## Run it
 
 ```bash
-pnpm bench:autopilot --host pi --task todo-fix --runs 3 [--model anthropic/claude-haiku-5-5]
+pnpm bench:autopilot --host pi --task todo-fix --runs 3 [--rail autopilot] [--model anthropic/claude-haiku-5-5]
 pnpm bench:autopilot table
 ```
 
@@ -31,6 +31,19 @@ the questions and answers; and the check's exit code and output.
 
 `table` prints one row per task, rail and model: the passing runs out of all, and the median tokens and time of the
 passing runs. A run whose check exits non-zero counts as failed and stays out of the medians.
+
+## Autopilot rails
+
+`--rail <variant>` runs the task's `rail-<variant>/` instead of its plain `rail/`, installed under the task's name, with
+the same input, answers and check. `tasks/todo-fix/rail-autopilot/` is the tracer: code finds the TODOs with `grep` (a
+`tool` station), the model classifies them (`think`), the owner is asked "Fix these TODOs?" as before, the model fixes
+them (`drive`) and a subagent reviews the fix with read-only tools (`spawn`).
+
+A tool station's tool that pi does not activate by default (`grep` here) is added to the run's pi `defaultTools` in
+its `settings.json`, and the result file names it in `addedTools`. The tracer pays for that: the tool's definition is
+in its system prompt, so in its input and cache tokens on every turn. The plain rail and the holdouts run with the
+settings they always had. A variant's result file has `rail` set to the variant and `-<variant>` in its file name, so
+`table` shows the two rails of a task on separate rows.
 
 ## Answering questions
 

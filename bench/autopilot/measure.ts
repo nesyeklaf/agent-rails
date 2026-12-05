@@ -8,7 +8,10 @@ export type Usage = { input: number; output: number; cacheRead: number; cacheWri
 export type RunResult = {
 	host: string;
 	task: string;
+	/** The task's name for its plain rail, or the variant's name, such as autopilot. */
 	rail: string;
+	/** Tools added to pi's default tools for the rail's tool stations; the rail pays for declaring them. */
+	addedTools?: string[];
 	model: string;
 	piVersion: string;
 	startedAt: string;

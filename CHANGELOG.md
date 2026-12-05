@@ -13,12 +13,14 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Each entry nam
 - `scripts/check.sh`, the one command CI and agents run; a test that every relative Markdown link and anchor resolves; `pnpm north-star` counts journeys per week and host.
 - `scripts/version.ts` sets the version in `package.json` and `.claude-plugin/plugin.json` together.
 - `pnpm bench:autopilot`: runs a bench task's rail in pi over RPC and records tokens, time and an outside check per run; five tasks with fixtures, plain `drive` rails and checks, two of them holdouts ([bench/autopilot](bench/autopilot/README.md)).
+- `pnpm bench:autopilot --rail autopilot` runs a task's tracer rail; `todo-fix` has one that uses `tool` (grep), `think`, `ask`, `drive` and a read-only `spawn` review. Tools its tool stations need beyond pi's defaults are added for that run only and named in the result file's `addedTools`. `/rail check` shows each station's output shape for rails with `tool` or `think` stations; other rails' text is unchanged. Toggle: only `--rail autopilot` and rails with these stations. Rollback: install 0.2.0.
 - The PDLC layout: [PDLC.md](PDLC.md), [ROADMAP.md](ROADMAP.md), discovery, hypothesis, backlog and decision records under `docs/`.
 ### Changed
 - Claude Code: `hook.ts` prints its usage and exits 2 on an unknown command (#17).
 - The roadmap moved from `docs/roadmap/README.md` to [ROADMAP.md](ROADMAP.md) as Now-Next-Later; M11 merged into M6.
 ### Removed
 ### Fixed
+- pi: a spawn station run as a child pi (without pi-subagents, or with `RAILS_SPAWN_VIA=child`) logs the child's token usage, so `/rail log` and the bench's `subagentUsage` count it; before, it logged none.
 - A value with a number JSON cannot hold (such as `1e999`) is refused instead of stored as null.
 
 ## [0.2.0] - 2026-12-04

@@ -181,6 +181,58 @@ test("pnpm bench:autopilot --host pi --task todo-fix --runs 3 writes three resul
 	assert.equal(readResults(results).length, 3);
 });
 
+test("--rail autopilot runs the task's rail-autopilot as the task's rail, declares its non-default tool-station tools and tells the two rails apart", () => {
+	const dir = mkdtempSync(join(tmpdir(), "bench-test-"));
+	const pi = join(dir, "pi.cjs");
+	writeFileSync(pi, FAKE_PI);
+	chmodSync(pi, 0o755);
+	const log = join(dir, "pi.log");
+	writeFileSync(log, "");
+	const results = join(dir, "results");
+	const bench = (...rail: string[]) =>
+		spawnSync(
+			process.execPath,
+			["--experimental-strip-types", "--no-warnings", join(BENCH, "run.ts"), "--host", "pi", "--task", "todo-fix", ...rail, "--model", "anthropic/claude-haiku-5-5", "--results", results],
+			{ encoding: "utf8", env: { ...process.env, PI_CLI: pi, FAKE_PI_LOG: log, FAKE_PI_FIX: join(TASKS, "todo-fix", "known-correct", "src") }, timeout: 60_000 },
+		);
+	for (const run of [bench(), bench("--rail", "autopilot")]) assert.equal(run.status, 0, run.stderr + run.stdout);
+
+	const [plain, autopilot] = readFileSync(log, "utf8")
+		.trim()
+		.split("\n")
+		.map((line) => JSON.parse(line))
+		.filter((entry) => entry.cwd);
+	const settings = (start: { agent: string }) => JSON.parse(readFileSync(join(start.agent, "settings.json"), "utf8"));
+	assert.equal(settings(plain).defaultTools, undefined, "the plain rail's run keeps pi's default tools");
+	assert.deepEqual(settings(autopilot).defaultTools, ["+grep"], "grep is added to pi's default tools so the tool station can call it");
+	assert.match(readFileSync(join(autopilot.agent, "rails", "todo-fix", "rail.js"), "utf8"), /tool\("grep"\)/, "the autopilot rail runs under the task's name");
+
+	const files = readdirSync(join(results, "pi", "todo-fix")).sort();
+	assert.equal(files.length, 2);
+	const byRail = new Map(files.map((file) => JSON.parse(readFileSync(join(results, "pi", "todo-fix", file), "utf8")) as RunResult).map((r) => [r.rail, r]));
+	assert.deepEqual([...byRail.keys()].sort(), ["autopilot", "todo-fix"]);
+	assert.deepEqual(byRail.get("autopilot")?.addedTools, ["grep"]);
+	assert.equal("addedTools" in (byRail.get("todo-fix") as RunResult), false, "a plain result file keeps its fields");
+	assert.ok(files.some((file) => file.endsWith("-autopilot.json")));
+
+	const shown = execFileSync(process.execPath, ["--experimental-strip-types", "--no-warnings", join(BENCH, "run.ts"), "table", "--results", results], { encoding: "utf8" });
+	assert.match(shown, /^\| todo-fix \| autopilot \| anthropic\/claude-haiku-5-5 \| 1\/1 \|/m);
+	assert.match(shown, /^\| todo-fix \| todo-fix \| anthropic\/claude-haiku-5-5 \| 1\/1 \|/m);
+});
+
+test("todo-fix's rail-autopilot uses tool, think, ask, drive and spawn, its review with read-only tools", () => {
+	const rail = loadRail(join(TASKS, "todo-fix", "rail-autopilot"), "todo-fix");
+	assert.deepEqual(
+		Object.entries(rail.stations).map(([id, station]) => `${id}:${station.kind}`),
+		["find:tool", "classify:think", "confirm:ask", "fix:drive", "review:spawn"],
+	);
+	assert.deepEqual(rail.stations.find, { kind: "tool", tool: "grep" });
+	assert.deepEqual(rail.stations.confirm, { kind: "ask", title: "Fix these TODOs?" });
+	const review = rail.stations.review;
+	assert.ok(review.kind === "spawn" && review.tools.every((tool) => ["read", "grep", "find", "ls"].includes(tool)), "review only reads");
+	assert.deepEqual(JSON.parse(readFileSync(join(TASKS, "todo-fix", "task.json"), "utf8")).input, { path: "src" }, "the same input as the plain rail");
+});
+
 const TASK_NAMES = ["review", "rfc-discovery", "slug-tests", "timeout-ms", "todo-fix"];
 
 test("bench/autopilot/tasks holds five tasks, each with a fixture, a plain drive rail and a check", () => {

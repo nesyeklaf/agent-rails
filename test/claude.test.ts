@@ -698,7 +698,7 @@ test("Claude Code lists tool and think stations as not supported and refuses to 
 	);
 	writeFileSync(join(rail, "briefs.md"), "## sort\n\nSort.\n");
 	const check = reasonOf(await hook("prompt", { prompt: "/rails:rail check auto" }));
-	assert.match(check, /find: tool grep[\s\S]*sort: think → value[\s\S]*station find: tool stations are not supported in Claude Code[\s\S]*station sort: think stations are not supported in Claude Code/);
+	assert.match(check, /find: tool grep[\s\S]*sort: think → \{ labels: text\[\] \}[\s\S]*station find: tool stations are not supported in Claude Code[\s\S]*station sort: think stations are not supported in Claude Code/);
 	const data = answer({ session_id: "s1", cwd: project, args: "check auto" }, env);
 	assert.ok(data.kind === "check");
 	assert.equal(data.rail.mayStart, false);

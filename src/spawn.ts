@@ -56,7 +56,11 @@ function textOf(message: { content?: unknown }): string {
 		.join("");
 }
 
-export async function runChild(options: ChildOptions): Promise<string> {
+/** What a child pi said last and what its model calls cost, summed from its assistant messages. */
+export type ChildResult = { text: string; usage: Usage };
+
+export async function runChild(options: ChildOptions): Promise<ChildResult> {
+	const started = Date.now();
 	const dir = mkdtempSync(join(tmpdir(), "rail-spawn-"));
 	const promptFile = join(dir, "station.md");
 	writeFileSync(promptFile, options.prompt, { mode: 0o600 });
@@ -79,22 +83,25 @@ export async function runChild(options: ChildOptions): Promise<string> {
 		"Do the station described at the end of your system prompt.",
 	];
 	try {
-		return await new Promise<string>((resolve, reject) => {
+		return await new Promise<ChildResult>((resolve, reject) => {
 			const child = spawnProcess(invocation.command, args, { cwd: options.cwd, stdio: ["ignore", "pipe", "pipe"], shell: false });
 			let buffer = "";
 			let last = "";
 			let failure = "";
 			let stderr = "";
+			const usage: Usage = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, cost: 0, turns: 0, toolCalls: 0, durationMs: 0 };
 			const line = (text: string) => {
 				if (!text.trim()) return;
-				let event: ChildEvent & { message?: { role?: string; content?: unknown; stopReason?: string; errorMessage?: string } };
+				let event: ChildEvent & { message?: { role?: string; content?: unknown; stopReason?: string; errorMessage?: string; usage?: ReportedUsage } };
 				try {
 					event = JSON.parse(text);
 				} catch {
 					return;
 				}
 				options.onEvent?.(event);
+				if (event.type === "tool_execution_start") usage.toolCalls += 1;
 				if (event.type !== "message_end" || event.message?.role !== "assistant") return;
+				addReported(usage, event.message.usage);
 				const said = textOf(event.message);
 				if (said.trim()) last = said;
 				if (event.message.stopReason === "error") failure = event.message.errorMessage ?? "the model call failed";
@@ -118,12 +125,25 @@ export async function runChild(options: ChildOptions): Promise<string> {
 				if (options.signal?.aborted) return reject(new Error("the subagent was stopped"));
 				if (failure) return reject(new Error(`the subagent failed: ${failure}`));
 				if (code !== 0) return reject(new Error(`the subagent exited with ${code}: ${stderr.trim().slice(-600)}`));
-				resolve(last);
+				resolve({ text: last, usage: { ...usage, durationMs: Date.now() - started } });
 			});
 		});
 	} finally {
 		rmSync(dir, { recursive: true, force: true });
 	}
+}
+
+/** The usage on a pi assistant message: token counts, and the cost as a breakdown with a total. */
+type ReportedUsage = { input?: unknown; output?: unknown; cacheRead?: unknown; cacheWrite?: unknown; cost?: { total?: unknown } };
+
+function addReported(usage: Usage, reported: ReportedUsage | undefined): void {
+	const count = (value: unknown) => (typeof value === "number" && Number.isFinite(value) ? value : 0);
+	usage.input += count(reported?.input);
+	usage.output += count(reported?.output);
+	usage.cacheRead += count(reported?.cacheRead);
+	usage.cacheWrite += count(reported?.cacheWrite);
+	usage.cost += count(reported?.cost?.total);
+	usage.turns += 1;
 }
 
 // pi-subagents' event API (its docs/extension-api.md). The names carry its versions, so a new version is a change here.

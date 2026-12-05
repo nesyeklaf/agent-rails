@@ -3,7 +3,7 @@ import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join, relative } from "node:path";
 import vm from "node:vm";
 import { sections, splitRef } from "./brief.ts";
-import { check, coerce, type JsonSchema, type Shape, toSchema } from "./schema.ts";
+import { check, coerce, type JsonSchema, type Shape, shapeText, toSchema } from "./schema.ts";
 
 /** pi's carrier tool for tool stations (decision 0003); defined here so the rail model needs no host code. */
 export const STEP = "rail_step";
@@ -210,14 +210,17 @@ export function checkListsProblems(rail: Rail): boolean {
 /** One line per station: what /rail check shows before a rail runs. */
 export function describeRail(rail: Rail): string {
 	const lines = [`${rail.name} (${rail.hash}): ${rail.description}`];
+	// Output shapes show only for rails with tool or think stations: every other rail's /rail check text stays as it was.
+	const shaped = Object.values(rail.stations).some((station) => station.kind === "tool" || station.kind === "think");
+	const output = (schema: JsonSchema) => ` → ${shaped ? shapeText(schema) : "value"}`;
 	for (const [id, station] of Object.entries(rail.stations)) {
 		if (station.kind === "run") lines.push(`  ${id}: run ${station.argv.join(" ")}${station.net ? " [network]" : ""}`);
 		else if (station.kind === "ask") lines.push(`  ${id}: ask`);
 		else if (station.kind === "tool") lines.push(`  ${id}: tool ${station.tool}`);
-		else if (station.kind === "think") lines.push(`  ${id}: think → value`);
+		else if (station.kind === "think") lines.push(`  ${id}: think${output(station.output)}`);
 		else
 			lines.push(
-				`  ${id}: ${station.kind} tools=${station.tools.join(",") || "none"}${station.skills.length ? ` skills=${station.skills.join(",")}` : ""}${station.output ? " → value" : ""}`,
+				`  ${id}: ${station.kind} tools=${station.tools.join(",") || "none"}${station.skills.length ? ` skills=${station.skills.join(",")}` : ""}${station.output ? output(station.output) : ""}`,
 			);
 	}
 	return lines.join("\n");

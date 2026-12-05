@@ -257,16 +257,18 @@ export default function rails(pi: Pi) {
 				return done.usage ? new Metered(value, done.usage) : value;
 			}
 			let problem = "";
+			let usage: Usage | undefined;
 			for (let attempt = 0; attempt < 2; attempt++) {
 				const prompt =
 					stationPrompt(rail, station, info, vars, { skills, answerBy: "text", cwd: ctx.cwd }) +
 					(problem ? `\n\nYour last answer was rejected: ${problem}. Answer again.` : "");
-				const text = await runChild({ cwd: ctx.cwd, prompt, model, thinking: pi.getThinkingLevel(), tools: station.tools, signal, onEvent });
-				if (!station.output) return { said: text };
-				const parsed = parseAnswer(text);
+				const child = await runChild({ cwd: ctx.cwd, prompt, model, thinking: pi.getThinkingLevel(), tools: station.tools, signal, onEvent });
+				usage = usage ? sumUsage(usage, child.usage) : child.usage;
+				if (!station.output) return new Metered({ said: child.text }, usage);
+				const parsed = parseAnswer(child.text);
 				const value = parsed === undefined ? undefined : coerce(parsed, station.output);
 				problem = value === undefined ? "it held no JSON value" : (check(value, station.output) ?? "");
-				if (!problem) return value;
+				if (!problem) return new Metered(value, usage);
 			}
 			throw new Error(`subagent of station ${info.station} gave no valid value: ${problem}`);
 		}
@@ -617,6 +619,13 @@ function docsNote(): string {
 		`- online: ${DOCS_URL}`,
 		"Read the guide before writing or changing a rail. Check a rail with /rail check <name> before running it.",
 	].join("\n");
+}
+
+/** Two usages added, as when a spawn station asks its child pi a second time. */
+function sumUsage(a: Usage, b: Usage): Usage {
+	const sum = { ...a };
+	for (const key of Object.keys(sum) as (keyof Usage)[]) sum[key] += b[key];
+	return sum;
 }
 
 /** A step's usage on its logbook line: 1200 in, 40 out, 800 cache read, 0 cache write · 2 turns, 1 tool call · $0.0012 · 3.8 s. A count the record lacks is 0. */
