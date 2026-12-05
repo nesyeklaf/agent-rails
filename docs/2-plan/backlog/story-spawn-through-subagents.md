@@ -3,6 +3,8 @@
 - Milestone: [M13 Autopilot release](../../../ROADMAP.md#m13-autopilot-release), step M6, spawn row
 - Epic: [Autopilot tracer](epic-autopilot-tracer.md)
 
+Status: done 2026-12-05, commits fd7a79a, 4b08551, 012fe4b, 593e90a, checked by `test/spawn.test.ts`, `test/journey.test.ts`, `pnpm e2e`, real pi runs with haiku, and a cross-family review (gpt-6.2-sol, three rounds until no blocker). With pi-subagents loaded, a station that cannot run as its registered agent pauses the journey rather than running as a child pi. Open: a delegation does not pass the parent's `subagent` tool_call guard (owner decision pending).
+
 As the owner, I want spawn stations to run through the active subagent plugin, so that the children show in its fleet view and get the extensions every child gets.
 
 ## Acceptance criteria

@@ -3,6 +3,8 @@
 - Milestone: [M13 Autopilot release](../../../ROADMAP.md#m13-autopilot-release), step M9
 - Epic: [Autopilot tracer](epic-autopilot-tracer.md)
 
+Status: done 2026-12-05, commits 59ba3a7, 9d14ee9, 211662d, acecfd1, checked by `test/units.test.ts`, `test/journey.test.ts`, `pnpm e2e`, real pi runs with haiku (guard refusal, cut-off step, abort before `rail_step`) and a cross-family review (gpt-6.2-sol, three rounds). Criterion 3 for a tool missing entirely is covered by a test only.
+
 As a rail author, I want a `tool` station whose tool the code calls with fixed arguments, so that a routine call costs no model reasoning and still passes pi's guards.
 
 ## Acceptance criteria

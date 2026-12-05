@@ -3,6 +3,8 @@
 - Milestone: [M13 Autopilot release](../../../ROADMAP.md#m13-autopilot-release), step M10
 - Epic: [Autopilot tracer](epic-autopilot-tracer.md)
 
+Status: done 2026-12-05, commits 59ba3a7, 9d14ee9, checked by `test/units.test.ts`, `pnpm e2e`, a real pi run with haiku (value and usage in `/rail log`, thinking low) and a cross-family review (gpt-6.2-sol). The retry after a refused answer and "no model call on resume" are covered by tests only.
+
 As a rail author, I want a `think` station that makes one model call without tools and returns a value checked against its schema, so that the code can branch on judgment without a session turn.
 
 ## Acceptance criteria
