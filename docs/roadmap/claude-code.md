@@ -79,7 +79,7 @@ A probe module in a scratch plugin, against the installed Claude Code:
 ### M8: Baseline bench
 ⬜ · [Base](../../ROADMAP.md#m8-baseline-bench) · [pi](pi.md#m8-baseline-bench)
 
-`claude -p --output-format stream-json` per run; tokens and cache reads from the usage of each message.
+`claude -p --output-format stream-json` per run; tokens and cache reads from the usage of each message. Same tasks and rules as pi: slice 2 of the [SDLC bench](../2-plan/backlog/epic-sdlc-bench.md).
 
 ### M9: Tool primitive
 ⬜ · [Base](../../ROADMAP.md#m9-tool-primitive) · [pi](pi.md#m9-tool-primitive)

@@ -59,12 +59,15 @@ Legend: ✅ done · 🔶 partly · ⬜ open · ➖ not applicable, by decision �
   2. [Autopilot tracer](docs/2-plan/backlog/epic-autopilot-tracer.md): steps M9, M10 and spawn through pi-subagents, then the go/kill measurement
   3. [Harden autopilot](docs/2-plan/backlog/epic-harden-autopilot.md): step M12 and the invariants' saboteurs
   4. [Ship autopilot in pi](docs/2-plan/backlog/epic-ship-autopilot-pi.md): the pi half of M13, 0.3.0
+  5. [SDLC bench](docs/2-plan/backlog/epic-sdlc-bench.md), slice 1, alongside 3: two more routine tasks for the 70 % claim
 
 M13 is the one bet in Now; it gets its go/kill decision here, as a 'Decision:' line, on or before the kill date ([go/kill measurement](docs/2-plan/backlog/story-tracer-measured.md)). Its steps are the pi half of the 10x milestones M7 to M12 below, and from [M6](#m6-close-1x) only spawn through the active subagent plugin, because the tracer's `spawn` step needs it ([ADR-0004](docs/2-plan/decisions/0004-spawn-picks-its-adapter-at-session-start.md)). The Claude Code half follows in [Next](#next).
 
 Decision: change, 2026-12-05. On todo-fix the tracer saved 35 % without its review step and cost 3 % more with it, below the 50 % bar ([table](bench/autopilot/README.md#tracer-against-baseline-todo-fix-in-pi)). The owner chose to measure again on a larger routine task with more steps, on `claude-haiku-5-5` at thinking `high`, before the kill date ([story](docs/2-plan/backlog/story-bench-release-prep.md)). Thresholds and kill date are unchanged.
 
-> 📍 **We are here.** The pi probes of M7 ran on 2026-12-05. The bench harness and its five tasks are done (2026-12-05); the baseline runs, and the `tool`, `think` and `spawn` stations are being built. ADR-0002 and ADR-0004 are accepted; ADR-0003, the carrier, is proposed until the tracer passes.
+Decision: go, 2026-12-05. On release-prep (`claude-haiku-5-5`, thinking `high`, run after the plain baseline) the tracer saved 72.8 % of the tokens by the agreed count (input, output and cache reads, subagents included), with the same outside check passing and both holdouts green; on todo-fix, a 5-turn task, 2.5 % ([bench](bench/autopilot/README.md#rerun-after-the-plain-baseline-and-the-agreed-token-count)). Above the 50 % bar: keep building. The 70 % claim stands only once 3 routine tasks show it, as the exit criteria say; until then the README states savings only with these numbers and tasks. More tasks: [SDLC bench](docs/2-plan/backlog/epic-sdlc-bench.md).
+
+> 📍 **We are here.** The bench harness, the baseline and the `tool`, `think` and `spawn` stations are done (2026-12-05); the tracer passed the go bar on release-prep. Next: hardening, and more routine tasks for the 70 % claim ([SDLC bench](docs/2-plan/backlog/epic-sdlc-bench.md)). ADR-0002, ADR-0004 and ADR-0005 are accepted; ADR-0003, the carrier, is proposed until the tracer passes.
 
 #### M7 Host probes
 🔶 pi: probes 1 to 3 done, 4 open · ⬜ Claude Code (Next) · [pi](docs/roadmap/pi.md#m7-host-probes) · [Claude Code](docs/roadmap/claude-code.md#m7-host-probes)
