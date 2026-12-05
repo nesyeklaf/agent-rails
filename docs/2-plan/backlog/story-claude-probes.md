@@ -3,6 +3,8 @@
 - Milestone: [M13 Autopilot release](../../../ROADMAP.md#m13-autopilot-release); [M7 in Claude Code](../../roadmap/claude-code.md#m7-host-probes)
 - Epic: [Autopilot in Claude Code](epic-claude-code-autopilot.md)
 
+Status: done 2026-12-05, commit f5b5f94, checked by the lead against the probe output in /tmp/cc-probe (deny rule: `check` said deny, `call` returned the file; `SubagentHandback` calls logged). Not probed: a rule that makes `check` answer "ask" (moved to the [`tool` station](story-claude-tool-station.md)). Findings folded into the station stories and a [bug story](story-claude-spawn-handback.md).
+
 As the developer of the Claude Code half, I want each `$` API the stations need run once against the installed Claude Code, so that the design rests on what the APIs do, not on their types.
 
 ## Acceptance criteria

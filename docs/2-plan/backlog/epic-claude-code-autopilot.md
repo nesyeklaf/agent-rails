@@ -4,11 +4,12 @@
 - Outcome: a Claude Code user gets every feature the pi plugin has: rails whose code calls tools, the model and subagents itself, under Claude Code's permissions, visible to the owner. Most people use Claude Code (owner, 2026-12-05), so this moved from Next to Now.
 - Stories, in order:
   1. [Host probes](story-claude-probes.md)
-  2. [`tool` station](story-claude-tool-station.md)
-  3. [`think` station](story-claude-think-station.md)
-  4. [`spawn` at parity](story-claude-spawn-parity.md)
-  5. [The 1x features pi has](story-claude-1x-parity.md)
-  6. [Code-made calls visible](story-claude-visibility.md)
+  2. [A native spawn's hand-back is not denied](story-claude-spawn-handback.md), a bug the probes found
+  3. [`tool` station](story-claude-tool-station.md)
+  4. [`think` station](story-claude-think-station.md)
+  5. [`spawn` at parity](story-claude-spawn-parity.md)
+  6. [The 1x features pi has](story-claude-1x-parity.md)
+  7. [Code-made calls visible](story-claude-visibility.md)
 - Exit criteria: every row of the roadmap's [coverage table](../../../ROADMAP.md#coverage) that is ✅ for pi is ✅ for Claude Code, the [SDLC bench](epic-sdlc-bench.md) runs in Claude Code, and `/rails:rail check` refuses a rail whose stations need the module when it is not loaded.
 
 ## Constraint

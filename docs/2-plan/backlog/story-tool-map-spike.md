@@ -3,6 +3,8 @@
 - Milestone: [M13 Autopilot release](../../../ROADMAP.md#m13-autopilot-release)
 - Epic: [Tool map](epic-tool-map.md)
 
+Status: done 2026-12-05, commits a1f9afe, b4e465b (pi) and f5b5f94 (Claude Code, criterion 2), checked by the lead against the probe output in /tmp/toolmap-spike (prompt and tool-list hashes equal with and without `getAllTools()`, cache read 14025 in both). Claude Code lists names and descriptions, no parameter schemas. The findings go into the tool-map RFC.
+
 As the author of the tool-map RFC, I want the facts the options depend on, so that the RFC compares designs the hosts can carry.
 
 ## Acceptance criteria
