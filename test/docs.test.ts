@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { dirname, join, relative } from "node:path";
 import { test } from "node:test";
 
 const ROOT = join(import.meta.dirname, "..");
@@ -53,8 +53,15 @@ function anchors(file: string): Set<string> {
 	return result;
 }
 
+/** A rail's bundled skill (rails/<rail>/skills/<name>/) is an unchanged copy: its links that leave the skill's folder point into the collection it came from. */
+function bundleOf(file: string): string | undefined {
+	const match = file.match(/^(rails\/[^/]+\/skills\/[^/]+)\//);
+	return match ? join(ROOT, match[1]) : undefined;
+}
+
 function brokenLinks(file: string): string[] {
 	const path = join(ROOT, file);
+	const bundle = bundleOf(file);
 	const misses: string[] = [];
 	outsideFences(readFileSync(path, "utf8")).forEach((line, index) => {
 		const prose = line.replace(/(`+)[\s\S]*?\1/g, "");
@@ -65,6 +72,7 @@ function brokenLinks(file: string): string[] {
 			const target = decodeURIComponent(hash < 0 ? raw : raw.slice(0, hash));
 			const anchor = hash < 0 ? undefined : decodeURIComponent(raw.slice(hash + 1));
 			const resolved = target === "" ? path : target.startsWith("/") ? join(ROOT, target) : join(dirname(path), target);
+			if (bundle && relative(bundle, resolved).startsWith("..")) continue;
 			const miss = `${file}:${index + 1} -> ${raw}`;
 			if (!existsSync(resolved)) misses.push(miss);
 			else if (anchor !== undefined && resolved.endsWith(".md") && !anchors(resolved).has(anchor)) misses.push(miss);
