@@ -62,6 +62,8 @@ Legend: ✅ done · 🔶 partly · ⬜ open · ➖ not applicable, by decision �
 
 M13 is the one bet in Now; it gets its go/kill decision here, as a 'Decision:' line, on or before the kill date ([go/kill measurement](docs/2-plan/backlog/story-tracer-measured.md)). Its steps are the pi half of the 10x milestones M7 to M12 below, and from [M6](#m6-close-1x) only spawn through the active subagent plugin, because the tracer's `spawn` step needs it ([ADR-0004](docs/2-plan/decisions/0004-spawn-picks-its-adapter-at-session-start.md)). The Claude Code half follows in [Next](#next).
 
+Decision: change, 2026-12-05. On todo-fix the tracer saved 35 % without its review step and cost 3 % more with it, below the 50 % bar ([table](bench/autopilot/README.md#tracer-against-baseline-todo-fix-in-pi)). The owner chose to measure again on a larger routine task with more steps, on `claude-haiku-5-5` at thinking `high`, before the kill date ([story](docs/2-plan/backlog/story-bench-release-prep.md)). Thresholds and kill date are unchanged.
+
 > 📍 **We are here.** The pi probes of M7 ran on 2026-12-05. The bench harness and its five tasks are done (2026-12-05); the baseline runs, and the `tool`, `think` and `spawn` stations are being built. ADR-0002 and ADR-0004 are accepted; ADR-0003, the carrier, is proposed until the tracer passes.
 
 #### M7 Host probes

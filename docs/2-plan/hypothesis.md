@@ -16,6 +16,8 @@ Tokens are input, output and cache reads, subagents included; the M8 baseline is
 ## Kill criteria
 Stop on 2026-12-19 if the tracer, measured against the M8 baseline on the same task with the same result, saves less than 50 % of the tokens. Then the savings goal is dropped: the README makes no token claim, `tool` and `think` stay only if the owner uses them for control, and the stages 100x and 1000x leave the roadmap. Between 50 % and 70 %: keep building, drop the 70 % claim. Decided before building and accepted by the owner on 2026-12-05; changing it needs a written reason.
 
+Change, 2026-12-05 (owner): the measurement moves to a larger task, [release-prep](backlog/story-bench-release-prep.md), on `claude-haiku-5-5` at thinking `high`. Reason: todo-fix takes 5 to 6 turns, so the fixed cost of each turn hides what code-made steps save; a routine task in daily use has more steps. The 50 % and 70 % thresholds and the kill date stay. Against picking a task to win: both rails of the new task have the same stations in the same order, the plain rail is benched before the tracer runs, its review is counted in both, and both holdouts must stay green on the same model.
+
 ## Pre-mortem
 It is 2026-12-19 and this failed. Why?
 - The baseline was never measured, so nothing could be compared → the bench comes first, before any autopilot code ([ROADMAP](../../ROADMAP.md#now), epic order).

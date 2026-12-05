@@ -3,7 +3,7 @@
 - Milestone: [M13 Autopilot release](../../../ROADMAP.md#m13-autopilot-release), the go/kill decision
 - Epic: [Autopilot tracer](epic-autopilot-tracer.md)
 
-Status: measured 2026-12-05 ([table](../../../bench/autopilot/README.md#tracer-against-baseline-todo-fix-in-pi)): +3 % tokens with the review step, −35 % without it; criterion 2 waits for the owner's decision line.
+Status: measured 2026-12-05 ([table](../../../bench/autopilot/README.md#tracer-against-baseline-todo-fix-in-pi)): +3 % tokens with the review step, −35 % without it; Decision: change (owner, 2026-12-05), see the [roadmap](../../../ROADMAP.md#m13-autopilot-release); the measurement reruns on [release-prep](story-bench-release-prep.md).
 
 As the owner, I want the tracer measured against the baseline on the same task before the kill date, so that the decision on the token claim rests on numbers.
 
