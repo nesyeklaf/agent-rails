@@ -34,7 +34,7 @@ Public suites ask whether an agent can solve a task once: SWE-bench Pro and Deep
 7. **Count:** input + output + cache reads, subagents included; cost and cache writes shown next to it. Model `claude-haiku-5-5` at thinking `high` in pi; the matching Claude Code model in Claude Code.
 8. **Offline.** No network, no cloud account; tools on the bench machine: node, git, bash, python3, kubectl (client only), docker.
 
-## Open questions for the owner
+## How the claim is judged (owner, 2026-12-05)
 
-1. How the claim is judged over the suite: at least 70 % on every task, or a median of at least 70 % with every category reported? Recommendation: the median, with each category's number in the README.
-2. The kill date 2026-12-19 was set for three tasks in pi. Does the claim keep that date for ten tasks in two hosts, or get a new one?
+1. The median saving over the ten tasks, each task's saving the mean of its two runs; every category's number in the README, none left out.
+2. The date stays 2026-12-19 ([kill criteria](../hypothesis.md#kill-criteria)); a task not measured by then counts as not shown.
