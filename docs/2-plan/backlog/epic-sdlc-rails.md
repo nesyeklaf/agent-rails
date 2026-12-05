@@ -3,6 +3,7 @@
 - Milestone: [M13 Autopilot release](../../../ROADMAP.md#m13-autopilot-release), both hosts
 - Outcome: someone who builds and runs software finds a ready autopilot rail for ten routine procedures, from interviews to incidents, sets it up for their repository without editing `rail.js`, and runs it in pi or Claude Code.
 - Stories: one per rail, below; each rail is also a task of the [SDLC bench](epic-sdlc-bench.md), so the rail people install is the rail that was measured.
+- Before the first rail: [rails carry their skills](story-rail-bundled-skills.md) ([ADR-0006](../decisions/0006-a-rail-carries-its-skills.md)), so each rail runs whatever skills the session has loaded.
 - Exit criteria: all ten rails ship in `rails/`, each passes its check on held-out fixture B in both hosts, and `/rail check <name>` shows every setting and role binding.
 
 ## The rails, by category
