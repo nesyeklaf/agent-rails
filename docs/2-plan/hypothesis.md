@@ -1,0 +1,21 @@
+# Hypothesis
+
+We believe developers who run long, multi-step skills in pi (first the owner) will run their routine tasks as autopilot rails, because code-made tool and model calls keep the course exact and cost far fewer tokens than model turns over the whole session ([problem](../1-discover/problem.md), [interview 1](../1-discover/interviews/interview-1.md)).
+
+## Success metric
+Tokens per routine task in pi (input, output and cache reads, subagents included), same result by a check outside the rail: from the M8 baseline (measured first, [epic](backlog/epic-baseline-bench.md)) to ≥ 70 % fewer by 2026-12-19, on 3 routine tasks with both holdouts green.
+
+## Unit economics
+Cost per task, from the pi probes of 2026-12-05 with haiku: one carrier turn per stretch of code steps (about 80 output tokens on a cached prefix of about 18k), one `think` call about 840 tokens, one small spawned agent about $0.0004. The plain-`drive` cost per task is what M8 measures. Price: free, MIT. Value per user: the tokens saved and the calls the owner can see and refuse.
+
+## Kill criteria
+Stop on 2026-12-19 if the tracer, measured against the M8 baseline on the same task with the same result, saves less than 50 % of the tokens. Then the savings goal is dropped: the README makes no token claim, `tool` and `think` stay only if the owner uses them for control, and the stages 100x and 1000x leave the roadmap. Between 50 % and 70 %: keep building, drop the 70 % claim. Decided before building; changing it needs a written reason.
+
+## Pre-mortem
+It is 2026-12-19 and this failed. Why?
+- The baseline was never measured, so nothing could be compared → the bench comes first, before any autopilot code ([ROADMAP](../../ROADMAP.md#now), epic order).
+- The carrier turn ate the savings: with codemode on, each `rail_step` costs two turns → the bench counts carrier turns, and option B of [ADR-0003](decisions/0003-rail-step-is-a-lease.md) stays ready.
+- The bench tasks were picked to win → two holdout tasks are fixed before the tracer runs and never tuned for.
+- A code-made call slipped past a guard, so the owner stopped trusting it → a saboteur test per invariant ([harden epic](backlog/epic-harden-autopilot.md)).
+- Replay ran a write twice after an interruption → the tracer's contract tests include an interrupted write that must pause.
+- The work drifted to Claude Code or to the compiler before pi was done → Now is pi only; everything else is Next or Later.

@@ -130,9 +130,9 @@ Using rails never breaks the prompt cache. Everything agent-rails adds to the pr
 
 ## Development
 
-Where the project stands and where it goes, per host: [docs/roadmap](docs/roadmap/README.md).
+Where the project stands and where it goes: [ROADMAP.md](ROADMAP.md), with one roadmap per host. How the project is run, from problem to release: [PDLC.md](PDLC.md); rules for coding agents: [AGENTS.md](AGENTS.md).
 
-`pnpm install && pnpm test` runs the unit and hook tests. How a journey runs inside, the end-to-end cache check, the UX recordings and the demo recording are in [docs/development.md](docs/development.md).
+`pnpm install && scripts/check.sh` runs the typecheck and the unit and hook tests, as CI does. How a journey runs inside, the end-to-end cache check, the UX recordings and the demo recording are in [docs/development.md](docs/development.md).
 
 ## License
 

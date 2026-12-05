@@ -1,8 +1,8 @@
 # Roadmap in pi
 
-How agent-rails reaches each milestone of the [base roadmap](README.md) in pi. Same milestones, same headings; the other host: [Claude Code roadmap](claude-code.md).
+How agent-rails reaches each milestone of the [base roadmap](../../ROADMAP.md) (Now-Next-Later) in pi. Same milestones, same headings; the other host: [Claude Code roadmap](claude-code.md).
 
-Status as of 2026-12-05, commit `d417af1`, pi 1.8.0. Legend: ✅ done · 🔶 partly · ⬜ open · ➖ not applicable, by decision · 📍 here
+Status as of 2026-12-05, branch `autopilot`, pi 1.8.0. Legend: ✅ done · 🔶 partly · ⬜ open · ➖ not applicable, by decision · 📍 here
 
 ## What pi gives us
 
@@ -20,63 +20,65 @@ Status as of 2026-12-05, commit `d417af1`, pi 1.8.0. Legend: ✅ done · 🔶 pa
 ## Stage 1x: Rails
 
 ### M0 Engine
-✅ · [Base](README.md#m0-engine) · [Claude Code](claude-code.md#m0-engine)
+✅ · [Base](../../ROADMAP.md#m0-engine) · [Claude Code](claude-code.md#m0-engine)
 
 The engine runs in the extension process (`src/journey.ts`, `src/session.ts`). `drive` sends its brief with `sendUserMessage`; the `tool_call` handler blocks tools outside the station's list and writes outside the working directory. `rail_submit` and `rail_board` are registered at start; `pnpm e2e` proves the cache against a real pi.
 
 ### M1 Owner experience
-✅ · [Base](README.md#m1-owner-experience) · [Claude Code](claude-code.md#m1-owner-experience)
+✅ · [Base](../../ROADMAP.md#m1-owner-experience) · [Claude Code](claude-code.md#m1-owner-experience)
 
 The ask dialog (`src/ask-dialog.ts`), the progress widget above the editor (`src/progress.ts`), the UX recorder and smoke rails in `ux/`.
 
 ### M2 Rail library
-✅ · [Base](README.md#m2-rail-library) · [Claude Code](claude-code.md#m2-rail-library)
+✅ · [Base](../../ROADMAP.md#m2-rail-library) · [Claude Code](claude-code.md#m2-rail-library)
 
 All seven rails run in pi. `spawn` starts a child pi; extensions it needs come through `RAILS_SPAWN_EXTENSIONS`.
 
 ### M3 Second host
-✅ · [Base](README.md#m3-second-host) · [Claude Code](claude-code.md#m3-second-host)
+✅ · [Base](../../ROADMAP.md#m3-second-host) · [Claude Code](claude-code.md#m3-second-host)
 
 Nothing to do in pi: it was the first host. The rename kept `/rail` and the `.pi/rails` folders.
 
 ### M4 Claude Code native UI
-➖ · [Base](README.md#m4-claude-code-native-ui) · [Claude Code](claude-code.md#m4-claude-code-native-ui)
+➖ · [Base](../../ROADMAP.md#m4-claude-code-native-ui) · [Claude Code](claude-code.md#m4-claude-code-native-ui)
 
 Claude Code only. The pi counterpart of its logbook pane is open in [M6](#m6-close-1x).
 
 ### M5 Hardening after 0.2.0
-⬜ · [Base](README.md#m5-hardening-after-020) · [Claude Code](claude-code.md#m5-hardening-after-020)
+⬜ · [Base](../../ROADMAP.md#m5-hardening-after-020) · [Claude Code](claude-code.md#m5-hardening-after-020)
 
 Not ported yet; moved to [M6](#m6-close-1x).
 
 > 📍 **pi is here.** 1x complete for what was built in pi; the Claude Code hardening of M5 is missing.
 
 ### M6 Close 1x
-⬜ · [Base](README.md#m6-close-1x) · [Claude Code](claude-code.md#m6-close-1x)
+⬜ · [Base](../../ROADMAP.md#m6-close-1x) · [Claude Code](claude-code.md#m6-close-1x)
 
 - **Stall pause:** a station whose tool limit blocked 3 calls pauses with the denied tools in the reason, as in Claude Code.
 - **Asides:** what the owner types while a station waits is the owner's turn: no tool limit, no nudge, `/rail resume` hands the brief over again.
-- **`gated()` in the engine**, shared with Claude Code.
+- **`gated()` in the engine** as `drive`'s done check (was M11), shared with Claude Code.
 - **Logbook view:** `/rail log` as a navigable view, if pi's TUI allows it without new prompt parts.
-- **Native subagents:** spawn stations run through the active subagent plugin ([pi-subagents](https://github.com/nicobailon/pi-subagents) first, its structured delegation API); a child pi stays the fallback when none is loaded. See [PLAN.md](../../PLAN.md).
+- **Native subagents:** spawn stations run through the active subagent plugin ([pi-subagents](https://github.com/nicobailon/pi-subagents) first, its structured delegation API); a child pi stays the fallback when none is loaded. In Now: [epic](../2-plan/backlog/epic-autopilot-tracer.md), [ADR-0004](../2-plan/decisions/0004-spawn-picks-its-adapter-at-session-start.md).
 
 ### M7 Host probes
-⬜ · [Base](README.md#m7-host-probes) · [Claude Code](claude-code.md#m7-host-probes)
+🔶 1 to 3 done 2026-12-05, 4 open · [Base](../../ROADMAP.md#m7-host-probes) · [Claude Code](claude-code.md#m7-host-probes)
 
 1. A carrier tool calls `read`, an MCP tool and a tool our `tool_call` guard refuses through `ctx.executeTool`; record what comes back and what the session shows.
 2. Our guard sees nested calls with `parentToolCallId`: confirm it can tell the code's calls from the model's.
 3. A tool-less model call with the session's model and login (`getApiKeyAndHeaders` plus pi-ai); record tokens and whether a JSON schema is honoured.
+Results: [development.md](../development.md#autopilot-in-pi-what-the-probes-found).
+
 4. Is there any way to call the model over the session's own context so the prefix comes from the cache? If not, record it as a gap to [Claude Code's `$.model.fork`](claude-code.md#m10-think-primitive).
 
 ### M8 Baseline bench
-⬜ · [Base](README.md#m8-baseline-bench) · [Claude Code](claude-code.md#m8-baseline-bench)
+⬜ · [Base](../../ROADMAP.md#m8-baseline-bench) · [Claude Code](claude-code.md#m8-baseline-bench)
 
 Run through RPC like `e2e/run.ts`, with a real model. Tokens from the provider usage on each assistant message, cache reads included.
 
 ### M9 Tool primitive
-⬜ · [Base](README.md#m9-tool-primitive) · [Claude Code](claude-code.md#m9-tool-primitive)
+⬜ · [Base](../../ROADMAP.md#m9-tool-primitive) · [Claude Code](claude-code.md#m9-tool-primitive)
 
-Two designs to decide after M7:
+Two designs, decided after M7 for A ([ADR-0003](../2-plan/decisions/0003-rail-step-is-a-lease.md)): one `rail_step` call carries every step up to the next `drive`. B waits for the bench.
 
 - **A. A carrier tool `rail_step`,** registered at start (cache safe). When the journey reaches a `tool` step, the agent gets a one-line brief to call `rail_step`; its `execute()` runs the code's tool calls until the next `agent`, `think` or `ask`. Cost: one short model turn per stretch of tool steps.
 - **B. Ride on the calls we already have.** The code after a `drive` runs inside that station's `rail_submit` call, and the start inside `rail_board`. No extra turn; a journey started by `/rail` still needs one carrier call for its first stretch.
@@ -84,70 +86,70 @@ Two designs to decide after M7:
 Both: the code's calls go through our own `tool_call` guard and every other extension's; results are written to the logbook before the next step, so a resume replays them and never runs a write twice.
 
 ### M10 Think primitive
-⬜ · [Base](README.md#m10-think-primitive) · [Claude Code](claude-code.md#m10-think-primitive)
+⬜ · [Base](../../ROADMAP.md#m10-think-primitive) · [Claude Code](claude-code.md#m10-think-primitive)
 
 A direct call with the session's model and login, outside the transcript, no tools. Schema through the provider's structured output where it has one, and `schema.ts` either way. The session-context option depends on M7 probe 4.
 
 ### M11 Agent primitive
-⬜ · [Base](README.md#m11-agent-primitive) · [Claude Code](claude-code.md#m11-agent-primitive)
+➖ merged into [M6](#m6-close-1x), [ADR-0002](../2-plan/decisions/0002-tool-and-think-are-station-kinds.md) · [Base](../../ROADMAP.md#m11-agent-primitive) · [Claude Code](claude-code.md#m11-agent-primitive)
 
-`drive` with a `done` check run in the extension after `rail_submit`; a failed check answers `rail_submit` with the reason and the agent keeps going.
+No separate primitive: `drive` with `gated()` in the engine as its done check is part of M6.
 
 ### M12 Visibility
-⬜ · [Base](README.md#m12-visibility) · [Claude Code](claude-code.md#m12-visibility)
+⬜ · [Base](../../ROADMAP.md#m12-visibility) · [Claude Code](claude-code.md#m12-visibility)
 
 Nested calls are not in the transcript, so the carrier reports each through `onUpdate` and `details`, and the progress widget shows them as it shows a station's tool calls today.
 
 ### M13 Autopilot release
-⬜ · [Base](README.md#m13-autopilot-release) · [Claude Code](claude-code.md#m13-autopilot-release)
+⬜ · [Base](../../ROADMAP.md#m13-autopilot-release) · [Claude Code](claude-code.md#m13-autopilot-release)
 
 Bench in pi against M8. Count the carrier turns of design A in the result.
 
 ## Stage 100x: Compiler with approval
 
 ### M14 Trace format
-⬜ · [Base](README.md#m14-trace-format) · [Claude Code](claude-code.md#m14-trace-format)
+⬜ · [Base](../../ROADMAP.md#m14-trace-format) · [Claude Code](claude-code.md#m14-trace-format)
 
 Import from rail logbooks and pi session JSONL. Nested calls have no results in the session, so traces of code-made calls come from the logbook.
 
 ### M15 Profiler
-⬜ · [Base](README.md#m15-profiler) · [Claude Code](claude-code.md#m15-profiler)
+⬜ · [Base](../../ROADMAP.md#m15-profiler) · [Claude Code](claude-code.md#m15-profiler)
 
 Host independent once traces are imported.
 
 ### M16 Compiler proposals
-⬜ · [Base](README.md#m16-compiler-proposals) · [Claude Code](claude-code.md#m16-compiler-proposals)
+⬜ · [Base](../../ROADMAP.md#m16-compiler-proposals) · [Claude Code](claude-code.md#m16-compiler-proposals)
 
 Proposals as `/rail` subcommand output; pi skills turn into rails the same way.
 
 ### M17 Proof before approval
-⬜ · [Base](README.md#m17-proof-before-approval) · [Claude Code](claude-code.md#m17-proof-before-approval)
+⬜ · [Base](../../ROADMAP.md#m17-proof-before-approval) · [Claude Code](claude-code.md#m17-proof-before-approval)
 
 Replay runs on the RPC harness of `e2e/`; approval in the ask dialog.
 
 ### M18 Independent check
-⬜ · [Base](README.md#m18-independent-check) · [Claude Code](claude-code.md#m18-independent-check)
+⬜ · [Base](../../ROADMAP.md#m18-independent-check) · [Claude Code](claude-code.md#m18-independent-check)
 
 The reviewer runs as a `spawn` with another model family.
 
 ## Stage 1000x: JIT
 
 ### M19 Guards
-⬜ · [Base](README.md#m19-guards) · [Claude Code](claude-code.md#m19-guards)
+⬜ · [Base](../../ROADMAP.md#m19-guards) · [Claude Code](claude-code.md#m19-guards)
 
 Host independent: checks in the engine around each compiled step.
 
 ### M20 Deoptimization
-⬜ · [Base](README.md#m20-deoptimization) · [Claude Code](claude-code.md#m20-deoptimization)
+⬜ · [Base](../../ROADMAP.md#m20-deoptimization) · [Claude Code](claude-code.md#m20-deoptimization)
 
 The fallback `agent` step uses the same brief path as `drive`; no tool or prompt part changes, so the cache holds.
 
 ### M21 Hot paths
-⬜ · [Base](README.md#m21-hot-paths) · [Claude Code](claude-code.md#m21-hot-paths)
+⬜ · [Base](../../ROADMAP.md#m21-hot-paths) · [Claude Code](claude-code.md#m21-hot-paths)
 
 Budgets and rules in pi's settings for the extension.
 
 ### M22 Journey record
-⬜ · [Base](README.md#m22-journey-record) · [Claude Code](claude-code.md#m22-journey-record)
+⬜ · [Base](../../ROADMAP.md#m22-journey-record) · [Claude Code](claude-code.md#m22-journey-record)
 
 Signed from the logbook; the same format in both hosts.

@@ -21,6 +21,12 @@ The agent in the session. Drives the train (does the work, uses judgement) but c
 **Station**
 One step of a Rail. Has an input, a **brief** for the driver (prose, written like skill content) and an output. The driver decides only inside a station.
 
+**Station kind**
+Who does a station's work. `drive`: the driver, with the station's tools. `spawn`: a fresh agent. `run`: a shell command. `ask`: a person. Planned: `tool`, the code calls one host tool with fixed arguments; `think`, one model call without tools that returns a checked value ([ADR-0002](2-plan/decisions/0002-tool-and-think-are-station-kinds.md)).
+
+**Carrier**
+A tool the driver calls only so the code can run inside it, where the host lets code call tools. In pi, `rail_step` carries every `tool` step up to the next `drive` ([ADR-0003](2-plan/decisions/0003-rail-step-is-a-lease.md)).
+
 **Junction**
 A branch between routes (A or B). Decided by code, from station outputs and checks, never by the driver.
 

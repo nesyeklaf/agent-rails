@@ -2,6 +2,7 @@
 Status: Review
 Author: falk.eysen
 Date: 2026-12-03
+Moved from `docs/design/` on 2026-12-05. Its `AGENTS.md` pointer now lives in [AGENTS.md](../../../AGENTS.md#invariants); the guards of its implementation plan that were never built are in the [harden epic](../backlog/epic-harden-autopilot.md).
 
 ## Summary
 
@@ -27,7 +28,7 @@ Success: 5 of 5 invariants are guarded, and the doc-check test passes. In a fres
 
 ## Design
 
-From here on, the doc describes the existing plugin as reference. The change adds no runtime behaviour. Terms are defined in [domain-model.md](../domain-model.md). References name functions and test titles, which survive edits.
+From here on, the doc describes the existing plugin as reference. The change adds no runtime behaviour. Terms are defined in [domain-model.md](../../domain-model.md). References name functions and test titles, which survive edits.
 
 ```mermaid
 flowchart LR
@@ -58,7 +59,7 @@ flowchart LR
 **Pointer.** pi loads `AGENTS.md` from the working directory and its parents, trusted or not (pi docs configuration.md "Context files", security.md). The file reads:
 
 ```text
-Before changing src/, test/ or e2e/, read docs/design/pi-rails-a-pi-extension-that-runs-skills-as-prog.md.
+Before changing src/, test/ or e2e/, read docs/2-plan/rfcs/pi-rails-a-pi-extension-that-runs-skills-as-prog.md.
 If a change would break or remove an invariant there, stop and ask aemon. Only the "Enforced in" column may follow a rename.
 Check: npm test, npm run typecheck, PI_CLI="$PWD/node_modules/@earendil-works/pi-coding-agent/dist/cli.js" npm run e2e.
 ```
@@ -67,7 +68,7 @@ Check: npm test, npm run typecheck, PI_CLI="$PWD/node_modules/@earendil-works/pi
 
 ## Data model
 
-No change. The record shapes are in [src/journal.ts](../../src/journal.ts).
+No change. The record shapes are in [src/journal.ts](../../../src/journal.ts).
 
 ## Interfaces
 

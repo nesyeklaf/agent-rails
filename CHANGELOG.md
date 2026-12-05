@@ -1,0 +1,40 @@
+# Changelog
+
+Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Each entry names the toggle and the rollback for new behaviour ([release rules](docs/4-release/release.md)). Entries up to 0.2.0 are reconstructed from the git history; there are no git tags yet.
+
+## [Unreleased]
+### Added
+- Claude Code: a station its tool limit blocks pauses the journey with the denied tools in the reason, instead of failing (#13).
+- Claude Code: the owner's own turns during a rail are asides, without the station's tool limit (#14).
+- Claude Code: spawn stations run as native background subagents (#15).
+- The `implement-this` rail: an idea to a pull request in one round (#16).
+- `scripts/check.sh`, the one command CI and agents run; a test that every relative Markdown link and anchor resolves; `pnpm north-star` counts journeys per week and host.
+- `scripts/version.ts` sets the version in `package.json` and `.claude-plugin/plugin.json` together.
+- The PDLC layout: [PDLC.md](PDLC.md), [ROADMAP.md](ROADMAP.md), discovery, hypothesis, backlog and decision records under `docs/`.
+### Changed
+- Claude Code: `hook.ts` prints its usage and exits 2 on an unknown command (#17).
+- The roadmap moved from `docs/roadmap/README.md` to [ROADMAP.md](ROADMAP.md) as Now-Next-Later; M11 merged into M6.
+### Removed
+
+## [0.2.0] - 2026-12-04
+### Added
+- Claude Code hooks module: the journey in the status line, a band above the prompt, toasts and a notification at a question (#7, #9).
+- Claude Code: a rail's `ask` in Claude Code's own dialog, the question as a Markdown card (#8).
+- Claude Code: the next station as a prompt from the plugin, rail calls as cards (#10).
+- Claude Code: `list`, `check` and `log` answer without the model; the logbook in a pane (#11).
+- A README for a first run and a demo GIF (#4, #5).
+### Changed
+- Code Mode: `REPL` and `Poll` pass the tool limit, since each call inside them is checked by name (#6).
+- Claude Code: the journey's end no longer shows as a Stop hook problem (#12).
+
+## [0.1.1] - 2026-12-04
+### Changed
+- Version bump only: Claude Code caches plugins by version, so `/plugin update` fetches new code only when the version changes (#3).
+- Claude Code: stations find skills in installed plugins too (#2).
+
+## [0.1.0] - 2026-12-04
+### Added
+- pi extension (first commit 2026-12-03): `rail.js` with `drive`, `spawn`, `run`, `ask`; logbook with replay and resume; schema check on every answer; tool limits by blocking; no prompt-cache cost, proven by `pnpm e2e`; `/rail:<name>`, Tab completion, `rail_board`; the authoring guide.
+- Rails: `design-doc`, `rfc`, and four ported from Dan McAteer's skills (`move-37`, `be-delusional`, `be-ambitious`, `be-superintelligent`).
+- Owner experience: the question dialog with descriptions, the progress widget, writes only inside the working directory, flow tests, the screen recorder for UX checks.
+- Claude Code plugin: the same `rail.js` and engine through hooks (#1). Renamed from pi-rails to agent-rails.
