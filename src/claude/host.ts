@@ -130,9 +130,14 @@ type GiveUpRecord = { t: "giveup"; journey: string; seq: number; error: string; 
 type DeniedRecord = { t: "denied"; journey: string; seq: number; tool: string; at: string };
 type StallRecord = { t: "stall"; journey: string; seq: number; reason: string; at: string };
 type ResumeRecord = { t: "resume"; journey: string; seq: number; at: string };
+/**
+ * The owner wrote something of their own while the journey waited at this step (not an answer, not the module's
+ * prompt, not /rails:rail): until the step goes on, the turns are the owner's, so no tool limit, nudge or failure.
+ */
+type AsideRecord = { t: "aside"; journey: string; seq: number; at: string };
 /** The end of a journey left to the rails-ui module's prompt, and that prompt's arrival. */
 type HeldRecord = { t: "held" | "told"; journey: string; at: string };
-type LogRecord = JournalRecord | ShownRecord | NudgeRecord | GiveUpRecord | HeldRecord | DeniedRecord | StallRecord | ResumeRecord;
+type LogRecord = JournalRecord | ShownRecord | NudgeRecord | GiveUpRecord | HeldRecord | DeniedRecord | StallRecord | ResumeRecord | AsideRecord;
 
 /**
  * A station whose tool limit blocked this many calls and that ends without its value pauses instead of failing: the
@@ -142,9 +147,9 @@ type LogRecord = JournalRecord | ShownRecord | NudgeRecord | GiveUpRecord | Held
 export const STALL_AFTER = 3;
 
 type Waiting =
-	| { kind: "drive"; journey: string; station: string; seq: number; prompt: string; tools: string[]; output?: JsonSchema; shown: boolean; nudged: boolean; denied: string[]; stalled?: string }
-	| { kind: "ask"; journey: string; station: string; seq: number; title: string; question: AskQuestion; shown: boolean }
-	| { kind: "run" | "spawn"; journey: string; station: string; seq: number };
+	| { kind: "drive"; journey: string; station: string; seq: number; prompt: string; tools: string[]; output?: JsonSchema; shown: boolean; nudged: boolean; denied: string[]; stalled?: string; aside: boolean; asides: number }
+	| { kind: "ask"; journey: string; station: string; seq: number; title: string; question: AskQuestion; shown: boolean; aside: boolean; asides: number }
+	| { kind: "run" | "spawn"; journey: string; station: string; seq: number; aside: boolean; asides: number };
 type State = { kind: "none" } | { kind: "ended"; rail: Rail; end: EndRecord } | Waiting;
 
 type PreOutput = { hookSpecificOutput: { hookEventName: "PreToolUse"; permissionDecision: "allow" | "deny"; permissionDecisionReason: string } };
@@ -208,6 +213,12 @@ export function createHost(input: HookInput, env: Env) {
 			const at = mine.findLastIndex((r) => r.t === "resume" && r.seq === seq);
 			return mine.slice(at + 1).filter((r) => "seq" in r && r.seq === seq);
 		};
+		/** Whether the owner's own turns hold this step (an aside since the step was last handed over), and how many asides it had. */
+		const asideOf = (seq: number) => {
+			const own = mine.filter((r) => "seq" in r && r.seq === seq);
+			const last = own.findLastIndex((r) => r.t === "shown" || r.t === "resume");
+			return { aside: own.slice(last + 1).some((r) => r.t === "aside"), asides: own.filter((r) => r.t === "aside").length };
+		};
 		let waiting: Waiting | undefined;
 		let end: EndRecord | undefined;
 		const wait = (w: Waiting): never => {
@@ -223,14 +234,14 @@ export function createHost(input: HookInput, env: Env) {
 				const recent = live(info.seq);
 				const denied = recent.filter((r): r is DeniedRecord => r.t === "denied").map((r) => r.tool);
 				const stalled = recent.findLast((r): r is StallRecord => r.t === "stall")?.reason;
-				return wait({ kind: "drive", journey: info.journey, station: info.station, seq: info.seq, prompt, tools: station.tools, output: station.output, shown: has("shown", info.seq), nudged: has("nudge", info.seq), denied, ...(stalled ? { stalled } : {}) });
+				return wait({ kind: "drive", journey: info.journey, station: info.station, seq: info.seq, prompt, tools: station.tools, output: station.output, shown: has("shown", info.seq), nudged: has("nudge", info.seq), denied, ...(stalled ? { stalled } : {}), ...asideOf(info.seq) });
 			},
 			async spawn(station: SpawnStation, info, vars) {
-				if (!execute) return wait({ kind: "spawn", journey: info.journey, station: info.station, seq: info.seq });
+				if (!execute) return wait({ kind: "spawn", journey: info.journey, station: info.station, seq: info.seq, ...asideOf(info.seq) });
 				return spawnStation(rail, station, info, vars, skills);
 			},
 			async run(station, info, args) {
-				if (!execute) return wait({ kind: "run", journey: info.journey, station: info.station, seq: info.seq });
+				if (!execute) return wait({ kind: "run", journey: info.journey, station: info.station, seq: info.seq, ...asideOf(info.seq) });
 				const mode = sandboxMode();
 				const argv = sandboxed([...expandArgv(station.argv, rail.dir), ...args], { cwd: env.project, net: station.net, mode });
 				const result = spawnSync(argv[0], argv.slice(1), { cwd: env.project, encoding: "utf8", timeout: station.timeout * 1000, maxBuffer: 1 << 26 });
@@ -240,7 +251,7 @@ export function createHost(input: HookInput, env: Env) {
 			},
 			async ask(station, info, question) {
 				if (!question.choices?.length) throw new Error(`station ${info.station} asks a question without choices`);
-				return wait({ kind: "ask", journey: info.journey, station: info.station, seq: info.seq, title: station.title, question, shown: has("shown", info.seq) });
+				return wait({ kind: "ask", journey: info.journey, station: info.station, seq: info.seq, title: station.title, question, shown: has("shown", info.seq), ...asideOf(info.seq) });
 			},
 			today: () => now().slice(0, 10),
 			now,
@@ -456,7 +467,7 @@ export function createHost(input: HookInput, env: Env) {
 
 	/** Where an open journey stands, for the owner: rail, journey, station and what it waits for. */
 	function whereText(state: Waiting): string {
-		const what = state.kind === "drive" ? (state.stalled ? `it is paused (${state.stalled})` : "the agent works on it") : state.kind === "ask" ? "it waits for the owner's answer" : `it ${state.kind}s when the agent's turn ends`;
+		const what = state.kind === "drive" ? (state.stalled ? `it is paused (${state.stalled})` : state.aside ? "it waits while the owner talks to the agent" : "the agent works on it") : state.kind === "ask" ? "it waits for the owner's answer" : `it ${state.kind}s when the agent's turn ends`;
 		return `journey ${state.journey} is at station ${state.station}; ${what}`;
 	}
 
@@ -473,6 +484,7 @@ export function createHost(input: HookInput, env: Env) {
 			else if (r.t === "nudge") lines.push(`  #${r.seq} nudged for its value`);
 			else if (r.t === "stall") lines.push(`  #${r.seq} paused: ${r.reason}`);
 			else if (r.t === "resume") lines.push(`  #${r.seq} resumed`);
+			else if (r.t === "aside") lines.push(`  #${r.seq} the owner wrote in between`);
 			else if (r.t === "end") end = r;
 		}
 		lines.push(end ? `  ${end.outcome}${end.error ? `: ${end.error}` : ""}` : "  open");
@@ -529,11 +541,11 @@ export function createHost(input: HookInput, env: Env) {
 				const rail = findRail(env.project, open()?.start.rail ?? "", true, roots);
 				const changed = rail.hash !== open()?.start.hash ? ` The rail changed since the journey started (${open()?.start.hash} → ${rail.hash}); it resumes on the new version.` : "";
 				// A paused station goes on as an ordinary one: the resume record below lifts the pause.
-				const going = state.kind === "drive" && state.stalled ? { ...state, stalled: undefined } : state;
+				const going = state.kind === "drive" && (state.stalled || state.aside) ? { ...state, stalled: undefined, aside: false } : state;
 				const resumed = `The owner resumed rail ${rail.name}: ${whereText(going)}.${changed}`;
 				if (state.kind === "drive") {
 					if (!state.shown) add({ t: "shown", journey: state.journey, seq: state.seq, at: now() });
-					if (state.stalled) add({ t: "resume", journey: state.journey, seq: state.seq, at: now() });
+					if (state.stalled || state.aside) add({ t: "resume", journey: state.journey, seq: state.seq, at: now() });
 					trace(`brief ${state.station} #${state.seq} (resume)`);
 					return context(`${resumed} Work on it now:\n\n${state.prompt}`);
 				}
@@ -584,6 +596,8 @@ export function createHost(input: HookInput, env: Env) {
 		if (state.kind === "none" || state.kind === "ended" || ALWAYS.has(name)) return undefined;
 		// A paused journey holds no limits: the owner may need the agent's help to fix what blocked the station.
 		if (state.kind === "drive" && state.stalled) return undefined;
+		// Nor do the owner's own turns: the limits keep the rail's agent on its step, not the owner from their session.
+		if (state.aside) return undefined;
 		if (state.kind === "drive" && state.shown) {
 			const allowed = claudeTools(state.tools);
 			if (!allowed.includes(name)) {
@@ -648,6 +662,8 @@ export function createHost(input: HookInput, env: Env) {
 				}
 				// The owner decides how a paused journey goes on; until then every turn may end.
 				if (state.stalled) return undefined;
+				// The turn was the owner's; the station waits for /rails:rail resume instead of a nudge.
+				if (state.aside) return { systemMessage: `[rail ${open()?.start.rail} · journey ${state.journey}] waits at station ${state.station}. /rails:rail resume continues it, /rails:rail abort ends it.` };
 				const said = lastAssistant().text;
 				if (!state.output) {
 					add({ t: "call", journey: state.journey, seq: state.seq, kind: "drive", station: state.station, value: { said }, at: now() });
@@ -677,9 +693,8 @@ export function createHost(input: HookInput, env: Env) {
 			if (state.kind === "ask") {
 				if (!state.shown) add({ t: "shown", journey: state.journey, seq: state.seq, at: now() });
 				trace(`ask ${state.station}${existsSync(drawn) ? " (drawn)" : ""}`);
-				// The rails-ui module shows the question as a card and opens the dialog once the turn is over. Claude Code's
-				// dialog takes at most four options; a longer question stays in the chat.
-				if (existsSync(drawn) && state.question.choices.length <= 4) return undefined;
+				// The rails-ui module shows the question as a card and opens the dialog once the turn is over.
+				if (existsSync(drawn)) return undefined;
 				return { systemMessage: `${askText(state)}\nAnswer with your next message.` };
 			}
 			throw new Error(`station ${state.station} did not run`);
@@ -703,12 +718,18 @@ export function createHost(input: HookInput, env: Env) {
 			trace(`brief ${state.station} #${state.seq} (with a prompt)`);
 			return { hookSpecificOutput: { hookEventName: "UserPromptSubmit", additionalContext: `The rail continues with the next station:\n\n${state.prompt}` } };
 		}
-		if (state.kind !== "ask" || !state.shown) return undefined;
+		if (state.kind === "none" || state.kind === "ended") return undefined;
 		const said = String(input.prompt ?? "").trim();
-		const labels = state.question.choices.map((c) => (typeof c === "string" ? c : String(c.label)));
+		const labels = state.kind === "ask" ? state.question.choices.map((c) => (typeof c === "string" ? c : String(c.label))) : [];
 		const number = /^(\d+)\b/.exec(said)?.[1];
 		const choice = (number ? labels[Number(number) - 1] : undefined) ?? labels.find((label) => said.toLowerCase().startsWith(label.toLowerCase()));
-		if (!choice) return { decision: "block", reason: `${askText(state)}\nStart your answer with one of the choices (or its number).` };
+		if (state.kind !== "ask" || !state.shown || !choice) {
+			// The module's own prompt between steps is not the owner talking.
+			if (MODULE_PROMPT.test(said)) return undefined;
+			add({ t: "aside", journey: state.journey, seq: state.seq, at: now() });
+			trace(`aside at ${state.station}`);
+			return { hookSpecificOutput: { hookEventName: "UserPromptSubmit", additionalContext: asideText(state, open()?.start.rail ?? "") } };
+		}
 		const skip = number && labels[Number(number) - 1] === choice ? number.length : choice.length;
 		const comment = said.slice(skip).replace(/^[\s:,.—-]+/, "");
 		add({ t: "call", journey: state.journey, seq: state.seq, kind: "ask", station: state.station, value: state.question.comment ? { choice, comment } : choice, at: now() });
@@ -757,7 +778,7 @@ export function createHost(input: HookInput, env: Env) {
 		const since = mine.reduce((latest, r) => ("at" in r && r.at > latest ? r.at : latest), start.at);
 		const order = Object.keys(findRail(env.project, start.rail, true, roots).stations);
 		const place = { index: order.indexOf(state.station) + 1, total: order.length };
-		const at = { kind: state.kind, ...base, station: state.station, seq: state.seq, since, place };
+		const at = { kind: state.kind, ...base, station: state.station, seq: state.seq, since, place, ...(state.asides ? { asides: state.asides } : {}), ...(state.aside ? { aside: true as const } : {}) };
 		if (state.kind === "spawn") {
 			const activity = spawnActivity();
 			return activity ? { ...at, activity } : at;
@@ -808,6 +829,17 @@ function tally(tools: string[]): string {
 	const counts = new Map<string, number>();
 	for (const tool of tools) counts.set(tool, (counts.get(tool) ?? 0) + 1);
 	return [...counts].sort((a, b) => b[1] - a[1]).map(([tool, n]) => (n > 1 ? `${tool} ×${n}` : tool)).join(", ");
+}
+
+/** The prompts the rails-ui module submits between steps; everything else the owner types is their own. */
+const MODULE_PROMPT = /^(Next station: \S+ › \S+|Rail \S+ done)$/;
+
+/** What the agent is told when the owner writes something of their own while a journey waits. */
+function asideText(state: Waiting, rail: string): string {
+	const head = `The owner wrote this themselves while rail ${rail} is at station ${state.station}. This turn is theirs: no station tool limits apply, so skills and any tool work.`;
+	if (state.kind === "ask") return `${head} Answer the owner's message. Do not answer the rail's question for them: it is put to them again when your turn ends.`;
+	if (state.kind === "drive") return `${head} If the message is about the station's work, go on with it and finish with ${SUBMIT}; otherwise just answer the owner. The station waits until the owner runs /rails:rail resume.`;
+	return `${head} Answer the owner; the rail ${state.kind === "run" ? "runs its command" : "starts its subagent"} when your turn ends.`;
 }
 
 function askText(state: Extract<Waiting, { kind: "ask" }>): string {

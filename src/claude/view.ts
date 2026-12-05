@@ -25,6 +25,10 @@ export type View =
 			shown?: boolean;
 			/** drive: the station stalled on its tool limit and waits for the owner's /rails:rail resume or abort. */
 			paused?: string;
+			/** The owner wrote in between this many times at this step; the module puts a question again after each. */
+			asides?: number;
+			/** The owner's own turns hold this step: no tool limits, and a drive station waits for /rails:rail resume. */
+			aside?: true;
 			/** ask: the station's title, a short question. */
 			title?: string;
 			/** ask: the question as the owner should see it. With comment, every choice but the first takes an optional note. */

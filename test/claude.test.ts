@@ -106,7 +106,8 @@ test("a journey with every station kind runs to its end through the hooks", asyn
 	assert.match(readFileSync(join(base, "child-prompt"), "utf8"), /Review NOTES\.md\./);
 	assert.deepEqual(await hook("stop"), asked, "a second stop while the owner thinks repeats the question");
 
-	assert.match(reasonOf(await hook("prompt", { prompt: "maybe" })), /Start your answer with one of the choices/);
+	assert.match(reasonOf(await hook("prompt", { prompt: "maybe" })), /The owner wrote this themselves[^]*Do not answer the rail's question for them/, "a message that is no choice goes to the agent");
+	assert.match(reasonOf(await hook("stop")), /Review: three lines\n1\. ship\n2\. redo/, "after it the question is put again");
 	const answered = await hook("prompt", { prompt: "1: looks good" });
 	assert.match(reasonOf(answered), /answered the rail's question \(approve\): "ship"\. The rail continues[\s\S]*Wrap up: ship\./);
 
@@ -277,7 +278,7 @@ test("with the rails-ui module attached, the next brief goes with the module's p
 	assert.deepEqual(waiting.kind === "drive" && { station: waiting.station, shown: waiting.shown }, { station: "plan", shown: false });
 	assert.match(reasonOf(await hook("prompt", { prompt: "Next station: proto › plan" })), /^The rail continues with the next station:\n\n[^]*plan/);
 	assert.equal((await view(input, env) as { shown?: boolean }).shown, true);
-	assert.equal(await hook("prompt", { prompt: "and another thing" }), undefined, "a brief goes once");
+	assert.doesNotMatch(reasonOf(await hook("prompt", { prompt: "and another thing" })), /continues with the next station/, "a brief goes once");
 	await tool(SUBMIT, { value: { steps: ["boil"] } });
 	assert.equal(await hook("stop"), undefined, "the next brief waits for the module too");
 });
@@ -298,7 +299,7 @@ test("with the rails-ui module attached, the result goes with the module's promp
 	assert.equal(await hook("stop"), undefined);
 });
 
-test("with the rails-ui module attached, a question of more than four choices stays in the chat", async () => {
+test("with the rails-ui module attached, the module asks a question of any number of choices", async () => {
 	const { env, hook, tool, project } = setup();
 	mkdirSync(join(project, ".claude", "rails", "five"), { recursive: true });
 	writeFileSync(
@@ -307,8 +308,50 @@ test("with the rails-ui module attached, a question of more than four choices st
 	);
 	await view({ session_id: "s1", cwd: project }, env, "attach");
 	await tool(BOARD, { rail: "five", input: {} });
-	const said = await hook("stop");
-	assert.match(said && "systemMessage" in said ? String(said.systemMessage) : "", /5\. e[^]*Answer with your next message/);
+	assert.equal(await hook("stop"), undefined, "no plain-text question in the chat");
+	const asking = await view({ session_id: "s1", cwd: project }, env);
+	assert.deepEqual(asking.kind === "ask" && asking.question?.choices.map((c) => c.label), ["a", "b", "c", "d", "e"]);
+});
+
+test("the owner's own message at a station is an aside: skills and tools work, nothing fails, resume goes on", async () => {
+	const { hook, tool } = setup();
+	await tool(BOARD, { rail: "proto", input: { topic: "tea" } });
+	await hook("stop");
+	assert.match(reasonOf(await tool("Skill", { skill: "bro" })), /does not allow Skill/, "the rail's own turn keeps its limits");
+	assert.match(reasonOf(await hook("prompt", { prompt: "/bro" })), /The owner wrote this themselves while rail proto is at station plan[^]*skills and any tool work[^]*\/rails:rail resume/);
+	assert.equal(await tool("Skill", { skill: "bro" }), undefined, "a skill runs in the owner's turn");
+	assert.equal(await tool("Write", { file_path: "SCRATCH.md" }), undefined);
+	const waits = await hook("stop", { last_assistant_message: "Plain words: the rail plans tea." });
+	assert.match(reasonOf(waits), /\[rail proto · journey j-\w+\] waits at station plan\. \/rails:rail resume continues it/, "no nudge");
+	assert.match(reasonOf(await hook("stop", { last_assistant_message: "still talking" })), /waits at station plan/, "and no failure");
+	assert.match(reasonOf(await hook("prompt", { prompt: "/rails:rail log" })), /#0 the owner wrote in between/);
+	assert.match(reasonOf(await hook("prompt", { prompt: "/rails:rail resume" })), /is at station plan; the agent works on it\. Work on it now:[^]*Plan tea\./);
+	assert.match(reasonOf(await tool("Write", { file_path: "PLAN.txt" })), /does not allow Write/, "after resume the limits are back");
+	assert.equal(decision(await tool(SUBMIT, { value: { steps: ["boil"] } })), "allow");
+	assert.match(reasonOf(await hook("stop")), /station write/);
+});
+
+test("an aside about the station's work may still finish it", async () => {
+	const { hook, tool } = setup();
+	await tool(BOARD, { rail: "proto", input: { topic: "tea" } });
+	await hook("stop");
+	await hook("prompt", { prompt: "plan green tea, not black" });
+	assert.equal(decision(await tool(SUBMIT, { value: { steps: ["green"] } })), "allow");
+	assert.match(reasonOf(await hook("stop")), /station write[\s\S]*Write NOTES\.md/, "the rail goes on as usual");
+	assert.match(reasonOf(await tool("Bash")), /does not allow Bash/, "the next station has its limits");
+});
+
+test("an aside while a command waits lets the agent answer, then the rail goes on", async () => {
+	const { hook, tool, project } = setup();
+	await tool(BOARD, { rail: "proto", input: { topic: "tea" } });
+	await hook("stop");
+	await tool(SUBMIT, { value: { steps: ["boil"] } });
+	await hook("stop");
+	await tool(SUBMIT, { value: { path: "NOTES.md" } });
+	assert.match(reasonOf(await tool("Read")), /continues when your turn ends/);
+	assert.match(reasonOf(await hook("prompt", { prompt: "what is in NOTES.md?" })), /runs its command when your turn ends/);
+	assert.equal(await tool("Read", { file_path: join(project, "NOTES.md") }), undefined);
+	assert.match(reasonOf(await hook("stop")), /Review: three lines/, "the stop runs the command and the subagent as before");
 });
 
 test("list, check, log and abort come as data for the rails-ui module", async () => {
