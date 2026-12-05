@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { existsSync, mkdtempSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { spawnSync } from "node:child_process";
 import { test } from "node:test";
 import { render, sections, yaml } from "../src/brief.ts";
 import { describeRail, loadRail, preflight, railSkills, skillStatus } from "../src/define.ts";
@@ -472,6 +473,19 @@ test("a bundle must be plain files: a linked or non-file SKILL.md, a link anywhe
 	assert.throws(() => loadRail(dir, "x"), new RegExp(`${join(dir, "skills", "tea", "references", ".x.md")} is a link`));
 	dir = bundle((s) => (mkdirSync(join(s, 'te"a')), writeFileSync(join(s, 'te"a', "SKILL.md"), "Tea.\n")));
 	assert.throws(() => loadRail(dir, "x"), /skill folder te"a: a name is letters, digits, _ \. and -/);
+});
+
+test("a bundle walk rejects a FIFO under skills/ without reading it: the rail does not load and differs gives the reason, both naming the path", () => {
+	const dir = railDir('export default rail({ description: "x", stations: { a: drive("a", { skills: ["tea"] }) }, async run() {} });');
+	mkdirSync(join(dir, "skills", "tea"), { recursive: true });
+	writeFileSync(join(dir, "skills", "tea", "SKILL.md"), "Tea.\n");
+	assert.equal(spawnSync("mkfifo", [join(dir, "skills", "tea", ".notes")]).status, 0);
+	assert.throws(() => loadRail(dir, "x"), new RegExp(`${join(dir, "skills", "tea", ".notes")} is not a regular file or directory`));
+	const plain = railDir('export default rail({ description: "x", stations: { a: drive("a", { skills: ["tea"] }) }, async run() {} });');
+	mkdirSync(join(plain, "skills", "tea"), { recursive: true });
+	writeFileSync(join(plain, "skills", "tea", "SKILL.md"), "Tea.\n");
+	const installed = new Map([["tea", { name: "tea", filePath: join(dir, "skills", "tea", "SKILL.md"), baseDir: join(dir, "skills", "tea") }]]);
+	assert.match(skillStatus(loadRail(plain, "x"), "tea", installed).reason ?? "", new RegExp(`${join(dir, "skills", "tea", ".notes")} is not a regular file or directory`));
 });
 
 test("pi's session skills never include a rail's skills/, whether the rail is in the project, the user's folder or shipped in this package", async () => {

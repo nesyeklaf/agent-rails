@@ -2,7 +2,7 @@
 // for spawn stations; the real hooks in real Claude Code are checked by hand (see the PR) and in e2e.
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { appendFileSync, chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { appendFileSync, chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { test } from "node:test";
@@ -798,6 +798,46 @@ test("a rail that changes mid-journey (bundled SKILL.md or briefs.md) pauses bef
 	assert.match(next, /paused before station pour/);
 	assert.match(reasonOf(await hook("prompt", { prompt: "/rails:rail resume" })), /Pour NEW\./);
 	assert.match(reasonOf(await hook("stop", { last_assistant_message: "poured" })), /done\. Result:/);
+});
+
+test("resume of a changed-rail pause whose new version cannot render the station says why and leaves the journey open; resume after the fix goes on; abort still closes such a pause", async () => {
+	const { hook, project } = setup();
+	const rail = join(project, ".claude", "rails", "steep");
+	mkdirSync(rail, { recursive: true });
+	writeFileSync(join(rail, "rail.js"), `export default rail({ description: "Ask, then brew.", input: {}, stations: { pick: ask("Pick"), brew: drive("brew", { skills: ["tea"] }) }, async run(j) { await j.ask("pick", { text: "Go?", choices: ["go"] }); return await j.drive("brew"); } });\n`);
+	writeFileSync(join(rail, "briefs.md"), "## brew\n\nBrew.\n");
+	skillAt(join(rail, "skills"), "tea", "OLD tea.");
+	const pauseWithoutTea = async () => {
+		await hook("prompt", { prompt: "/rails:rail steep" });
+		assert.match(reasonOf(await hook("stop")), /Go\?/);
+		rmSync(join(rail, "skills", "tea", "SKILL.md"));
+		assert.match(reasonOf(await hook("prompt", { prompt: "1" })), /paused before station brew/);
+	};
+	await pauseWithoutTea();
+	assert.match(reasonOf(await hook("prompt", { prompt: "/rails:rail resume" })), /cannot resume rail steep on its new version: station brew: skill tea is not installed[\s\S]*stays paused/);
+	assert.match(reasonOf(await hook("stop")), /paused before station brew/, "the journey is still open");
+	writeFileSync(join(rail, "skills", "tea", "SKILL.md"), "NEW tea.\n");
+	assert.match(reasonOf(await hook("prompt", { prompt: "/rails:rail resume" })), /NEW tea\./);
+	assert.match(reasonOf(await hook("stop", { last_assistant_message: "brewed" })), /done\. Result:/);
+	await pauseWithoutTea();
+	assert.match(reasonOf(await hook("prompt", { prompt: "/rails:rail abort" })), /Journey j-\w+ of rail steep closed/);
+	assert.equal(await hook("stop"), undefined);
+});
+
+test("a rail edited between its start record and its first handoff pauses before the first station instead of sending text the start hash does not cover", async () => {
+	const { hook, project, env } = setup();
+	const rail = join(project, ".claude", "rails", "steep");
+	mkdirSync(rail, { recursive: true });
+	writeFileSync(join(rail, "rail.js"), `export default rail({ description: "Brew.", input: {}, stations: { brew: drive("brew", { skills: ["tea"] }) }, async run(j) { return await j.drive("brew"); } });\n`);
+	writeFileSync(join(rail, "briefs.md"), "## brew\n\nBrew.\n");
+	skillAt(join(rail, "skills"), "tea", "OLD tea.");
+	env.trace = (line) => {
+		if (line.startsWith("board steep")) writeFileSync(join(rail, "skills", "tea", "SKILL.md"), "NEW tea.\n");
+	};
+	const started = reasonOf(await hook("prompt", { prompt: "/rails:rail steep" }));
+	assert.doesNotMatch(started, /tea\./);
+	assert.match(started, /paused before station brew: rail steep changed since this journey started/);
+	assert.match(reasonOf(await hook("prompt", { prompt: "/rails:rail resume" })), /NEW tea\./);
 });
 
 test("Claude Code's skill list never includes a rail's skills/, whether the rail is in the project, the user's folder or shipped with the plugin", () => {

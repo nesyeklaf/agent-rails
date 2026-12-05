@@ -220,9 +220,9 @@ export function createHost(input: HookInput, env: Env) {
 
 	/**
 	 * Replays the open journey up to where it waits. With execute false, run and spawn stations wait instead of running.
-	 * With write false, nothing goes into the logbook, not even the end the replay reaches.
+	 * With write false, nothing goes into the logbook, not even the end the replay reaches. With accept, the replay takes that rail hash as accepted.
 	 */
-	async function advance(execute: boolean, write = true): Promise<State> {
+	async function advance(execute: boolean, write = true, accept?: string): Promise<State> {
 		const current = open();
 		if (!current) return { kind: "none" };
 		const { start, mine } = current;
@@ -249,7 +249,7 @@ export function createHost(input: HookInput, env: Env) {
 		};
 		const skills = railSkills(rail, installed());
 		// The rail's briefs and skills are read on every hook: a station not yet handed over waits while they differ from the version the owner started or resumed on.
-		const accepted = acceptedHash(start, mine);
+		const accepted = accept ?? acceptedHash(start, mine);
 		const changed = rail.hash === accepted ? undefined : `rail ${rail.name} changed since this journey started (${accepted} → ${rail.hash})`;
 		const spawns: SpawnBrief[] = [];
 		/** What the module needs to start the station's subagent, the attempt it is at, and its agent once started. */
@@ -267,10 +267,12 @@ export function createHost(input: HookInput, env: Env) {
 			async drive(station: DriveStation, info: StationInfo, vars) {
 				const failed = gaveUp(info.seq);
 				if (failed) throw new Error(failed.error);
-				const prompt = stationPrompt(rail, station, info, vars, { skills, answerBy: "tool", cwd: env.project });
 				const recent = live(info.seq);
 				const denied = recent.filter((r): r is DeniedRecord => r.t === "denied").map((r) => r.tool);
-				const stalled = recent.findLast((r): r is StallRecord => r.t === "stall")?.reason ?? (has("shown", info.seq) ? undefined : changed);
+				const held = has("shown", info.seq) ? undefined : changed;
+				const stalled = recent.findLast((r): r is StallRecord => r.t === "stall")?.reason ?? held;
+				// A station held for a changed rail builds no prompt: the new version may not render it, which must not end the journey.
+				const prompt = held ? "" : stationPrompt(rail, station, info, vars, { skills, answerBy: "tool", cwd: env.project });
 				return wait({ kind: "drive", journey: info.journey, station: info.station, seq: info.seq, prompt, tools: station.tools, output: station.output, shown: has("shown", info.seq), nudged: has("nudge", info.seq), denied, ...(stalled ? { stalled } : {}), ...asideOf(info.seq) });
 			},
 			async spawn(station: SpawnStation, info, vars) {
@@ -596,12 +598,19 @@ export function createHost(input: HookInput, env: Env) {
 			if (word === "log") return show(logText(rest[0]));
 			if (word === "abort") return show(abort());
 			if (word === "resume") {
-				const state = await advance(false);
+				let state = await advance(false);
 				if (state.kind === "none" || state.kind === "ended") return show("No unfinished journey to resume.");
 				const current = open();
 				const rail = findRail(env.project, current?.start.rail ?? "", true, roots);
 				const accepted = current ? acceptedHash(current.start, current.mine) : rail.hash;
 				const changed = rail.hash !== accepted ? ` The rail changed since the journey started (${accepted} → ${rail.hash}); it resumes on the new version.` : "";
+				if (state.kind === "drive" && !state.shown && changed) {
+					// The held station is built on the new version without writing anything: if that fails, the journey stays paused.
+					const fresh = await advance(false, false, rail.hash);
+					if (fresh.kind === "ended")
+						return show(`rails: cannot resume rail ${rail.name} on its new version: ${fresh.end.error ?? `it ends the journey (${fresh.end.outcome})`}. The journey stays paused; fix the rail and run /rails:rail resume again, or /rails:rail abort ends it.`);
+					if (fresh.kind !== "none") state = fresh;
+				}
 				// A paused station goes on as an ordinary one: the resume record below lifts the pause.
 				const going = state.kind === "drive" && (state.stalled || state.aside) ? { ...state, stalled: undefined, aside: false } : state;
 				const resumed = `The owner resumed rail ${rail.name}: ${whereText(going)}.${changed}`;
@@ -630,6 +639,7 @@ export function createHost(input: HookInput, env: Env) {
 			const journey = begin(rail, value);
 			const next = await advance(false);
 			const started = `The owner started rail ${rail.name} (journey ${journey}).`;
+			if (next.kind === "drive" && next.stalled) return context(`${started} ${pausedText(next)}`);
 			if (next.kind === "drive") {
 				add({ t: "shown", journey: next.journey, seq: next.seq, at: now() });
 				trace(`brief ${next.station} #${next.seq} (command)`);

@@ -74,14 +74,19 @@ function evaluate(code: string, filename: string): Raw {
 	return value;
 }
 
-/** A hash of the files under dir. Dotfiles count only with all, and in a rail's skills/ folder: a rail without one keeps the hash it had before bundles. */
+/**
+ * A hash of the files under dir. Dotfiles count only with all, and in a rail's skills/ folder: a rail without one keeps the hash it had before bundles.
+ * With all, an entry that is neither a file nor a folder (a FIFO, socket or device) is an error, not something to read.
+ */
 function hashDir(dir: string, all = false): string {
 	const hash = createHash("sha256");
 	const walk = (path: string, all: boolean) => {
 		for (const name of readdirSync(path).sort()) {
 			if (name.startsWith(".") && !all) continue;
 			const full = join(path, name);
-			if (statSync(full).isDirectory()) walk(full, all || (path === dir && name === "skills"));
+			const stat = statSync(full);
+			if (stat.isDirectory()) walk(full, all || (path === dir && name === "skills"));
+			else if (all && !stat.isFile()) throw new Error(`${full} is not a regular file or directory`);
 			else hash.update(relative(dir, full)).update("\0").update(readFileSync(full)).update("\0");
 		}
 	};
@@ -91,20 +96,21 @@ function hashDir(dir: string, all = false): string {
 
 const SKILL_FOLDER = /^[A-Za-z0-9_][A-Za-z0-9_.-]*$/;
 
-/** The rail's skills/<name>/SKILL.md bundles, their text read now like the briefs. A bundle is plain files: no links, a regular SKILL.md. */
+/** The rail's skills/<name>/SKILL.md bundles, their text read now like the briefs. A bundle is plain files: regular files and folders, no links. */
 function bundledSkills(dir: string): Map<string, SkillRef> {
 	const root = join(dir, "skills");
 	const found = new Map<string, SkillRef>();
 	if (!existsSync(root) || !lstatSync(root).isDirectory()) return found;
-	const noLinks = (path: string) => {
+	const plainFiles = (path: string) => {
 		for (const name of readdirSync(path)) {
 			const full = join(path, name);
 			const stat = lstatSync(full);
 			if (stat.isSymbolicLink()) throw new Error(`a bundled skill is plain files: ${full} is a link`);
-			if (stat.isDirectory()) noLinks(full);
+			if (stat.isDirectory()) plainFiles(full);
+			else if (!stat.isFile()) throw new Error(`a bundled skill is plain files: ${full} is not a regular file or directory`);
 		}
 	};
-	noLinks(root);
+	plainFiles(root);
 	for (const name of readdirSync(root).sort()) {
 		if (name.startsWith(".") || !lstatSync(join(root, name)).isDirectory()) continue;
 		if (!SKILL_FOLDER.test(name)) throw new Error(`skill folder ${name}: a name is letters, digits, _ . and -, not starting with . or -`);
