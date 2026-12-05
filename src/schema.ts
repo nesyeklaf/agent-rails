@@ -51,6 +51,23 @@ function convert(shape: Shape): { schema: JsonSchema; optional: boolean } {
 	throw new Error(`bad shape ${JSON.stringify(shape)}`);
 }
 
+/** A schema back in the shape words a rail wrote it in: { todos: [{ file: text, kind: bug | feature }], note: text? }. */
+export function shapeText(schema: JsonSchema): string {
+	if (schema.enum) return schema.enum.join(" | ");
+	if (schema.type === "array" && schema.items) {
+		const item = shapeText(schema.items);
+		if (schema.items.type === "object" || schema.items.type === "array") return `[${item}]`;
+		return schema.items.enum ? `(${item})[]` : `${item}[]`;
+	}
+	if (schema.type === "object") {
+		const fields = Object.entries(schema.properties ?? {}).map(([key, sub]) => `${key}: ${shapeText(sub)}${schema.required?.includes(key) ? "" : "?"}`);
+		return fields.length ? `{ ${fields.join(", ")} }` : "{}";
+	}
+	if (schema.type === "string") return "text";
+	if (schema.type === "boolean") return "bool";
+	return schema.type ?? "value";
+}
+
 function kindOf(value: unknown): string {
 	if (Array.isArray(value)) return "array";
 	if (value === null) return "null";
@@ -60,6 +77,8 @@ function kindOf(value: unknown): string {
 export function check(value: unknown, schema: JsonSchema, at = "value"): string | undefined {
 	const kind = kindOf(value);
 	if (schema.type && schema.type !== kind) return `${at} must be ${schema.type === "string" ? "text" : schema.type}, got ${kind}`;
+	// JSON has no Infinity: it would be stored as null.
+	if (kind === "number" && !Number.isFinite(value)) return `${at} must be a finite number`;
 	if (schema.enum && !schema.enum.includes(value as string)) return `${at} must be one of ${schema.enum.join(", ")}`;
 	if (kind === "object" && schema.properties) {
 		const object = value as Record<string, unknown>;

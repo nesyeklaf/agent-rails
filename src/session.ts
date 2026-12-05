@@ -3,6 +3,7 @@ import type { JsonSchema } from "./schema.ts";
 import { check, coerce, parseAnswer } from "./schema.ts";
 import { SUBMIT } from "./prompt.ts";
 import { Paused } from "./journey.ts";
+import type { ThinkRegistry } from "./think.ts";
 
 export type Ui = {
 	select(title: string, options: string[], opts?: { signal?: AbortSignal }): Promise<string | undefined>;
@@ -28,13 +29,21 @@ export type Ctx = {
 	isIdle(): boolean;
 	hasPendingMessages(): boolean;
 	abort(): void;
-	model?: { provider: string; id: string };
+	model?: { provider: string; id: string; api?: string };
+	modelRegistry?: ThinkRegistry;
 	sessionManager: { getBranch(): readonly { type?: string; customType?: string; data?: unknown }[] };
 	isProjectTrusted?(): boolean;
 	getSystemPromptOptions?(): { skills?: { name: string; filePath: string; baseDir: string }[] };
 };
 
+/** pi.events: the bus extensions talk to each other on. */
+export type EventBus = {
+	on(event: string, handler: (data: unknown) => void): () => void;
+	emit(event: string, data: unknown): void;
+};
+
 export type Pi = {
+	events?: EventBus;
 	on(event: string, handler: (event: any, ctx: Ctx) => unknown): void;
 	registerTool(tool: Record<string, unknown>): void;
 	registerCommand(
@@ -56,7 +65,7 @@ export type Pi = {
 		args: string[],
 		options?: { cwd?: string; timeout?: number; signal?: AbortSignal },
 	): Promise<{ stdout: string; stderr: string; code: number; killed?: boolean }>;
-	getAllTools(): { name: string }[];
+	getAllTools(): { name: string; exposure?: string }[];
 	getActiveTools(): string[];
 	getThinkingLevel(): string;
 };
@@ -86,7 +95,8 @@ export function inside(cwd: string, path: string): boolean {
 	return rel === "" || (!rel.startsWith("..") && !isAbsolute(rel));
 }
 
-export function installSession(pi: Pi, isJourneyActive: () => boolean) {
+/** toolStation: the station whose tool steps run in the open rail_step call, if one is open. */
+export function installSession(pi: Pi, isJourneyActive: () => boolean, toolStation: () => string | undefined = () => undefined) {
 	let step: Step | undefined;
 	let lastText = "";
 	let lastError = "";
@@ -117,9 +127,10 @@ export function installSession(pi: Pi, isJourneyActive: () => boolean) {
 		if (step && name !== "codemode" && !step.allowed.has(name))
 			return { block: true, reason: `Station ${step.station} does not allow ${event.toolName}. Allowed: ${[...step.allowed].join(", ") || "none"}.` };
 		// A station writes into the project the rail runs for, also when the code it reads lives elsewhere.
+		const station = step?.station ?? toolStation();
 		const target = event.input?.path;
-		if (step && ctx?.cwd && (name === "write" || name === "edit") && typeof target === "string" && !inside(ctx.cwd, target))
-			return { block: true, reason: `Station ${step.station} writes only inside the working directory ${ctx.cwd}; ${target} is outside it. Use a path relative to it.` };
+		if (station && ctx?.cwd && (name === "write" || name === "edit") && typeof target === "string" && !inside(ctx.cwd, target))
+			return { block: true, reason: `Station ${station} writes only inside the working directory ${ctx.cwd}; ${target} is outside it. Use a path relative to it.` };
 		return undefined;
 	});
 

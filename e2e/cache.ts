@@ -84,7 +84,7 @@ export async function compareInstalled(): Promise<ReturnType<typeof additions>> 
 if (process.argv[1]?.endsWith("cache.ts")) {
 	const added = await compareInstalled();
 	console.log(`installing adds the tools ${added.tools.join(", ")} and ${added.lines.length} system prompt lines; it removes or changes nothing else`);
-	assert.deepEqual(added.tools.sort(), ["rail_board", "rail_submit"]);
+	assert.deepEqual(added.tools.sort(), ["rail_board", "rail_step", "rail_submit"]);
 	assert.deepEqual(added.removedLines, []);
 	assert.deepEqual(added.otherKeys, []);
 	assert.ok(added.lines.includes("<rails>") && added.lines.some((line) => line.includes("docs/authoring.md")), "the rails section with the path to the guide is in the prompt");

@@ -1,0 +1,4 @@
+{
+	"input": { "path": "src" },
+	"answers": [{ "question": "Fix these TODOs?", "choice": "Fix all" }]
+}

@@ -49,11 +49,15 @@ export type View =
 
 /** A rail as `/rails:rail list` shows it. `mayStart`: the agent may board it (modelInvocation, and it can run). */
 export type ListedRail = { name: string; scope: string; dir: string; description: string; loads: boolean; mayStart: boolean; problems: string[] };
-/** A station as `/rails:rail check` shows it; a skill says whether it is installed. */
+/** A station's skill as `/rails:rail check` shows it: SkillStatus in define.ts. differs: the folder of an installed namesake whose files are not the bundled copy's; reason: why the two could not be compared. */
+export type CheckedSkill = { name: string; status: "bundled" | "installed" | "missing" | "not known yet"; differs?: string; reason?: string };
+/** A station as `/rails:rail check` shows it; a skill says where it comes from. */
 export type CheckedStation =
-	| { id: string; kind: "drive" | "spawn"; tools: string[]; skills: { name: string; installed: boolean }[]; output: boolean }
+	| { id: string; kind: "drive" | "spawn"; tools: string[]; skills: CheckedSkill[]; output: boolean }
 	| { id: string; kind: "run"; argv: string[]; net: boolean }
-	| { id: string; kind: "ask"; title: string };
+	| { id: string; kind: "ask"; title: string }
+	| { id: string; kind: "tool"; tool: string }
+	| { id: string; kind: "think" };
 export type CheckedRail = { name: string; hash: string; dir: string; description: string; mayStart: boolean; input: { name: string; required: boolean }[]; stations: CheckedStation[] };
 /** One step of a journey in its logbook, with the value it recorded. */
 export type LogStep = { seq: number; kind: string; station: string; at: string; value: unknown; nudged: boolean };

@@ -1,0 +1,38 @@
+{
+  "host": "pi",
+  "task": "release-prep",
+  "rail": "autopilot",
+  "addedTools": [
+    "grep"
+  ],
+  "model": "anthropic/claude-haiku-5-5",
+  "thinking": "high",
+  "thinkingObserved": "high",
+  "thinkingObservedFrom": "session log 2026-12-05T12-54-39-529Z_01a24645-58a8-701a-afb8-0afb67c8b195.jsonl, backfilled 2026-12-05",
+  "piVersion": "1.8.0",
+  "startedAt": "2026-12-05T12:54:38.843Z",
+  "seconds": 50.655,
+  "outcome": "done",
+  "usage": {
+    "input": 46,
+    "output": 9111,
+    "cacheRead": 92431,
+    "cacheWrite": 20204
+  },
+  "subagentUsage": {
+    "input": 18,
+    "output": 5523,
+    "cacheRead": 18002,
+    "cacheWrite": 8931
+  },
+  "answers": [
+    {
+      "question": "[release-prep] Release 1.5.0?\n\nFixed for the failing tests:\n- src/parse.js: parseLedger now splits lines on /\\r?\\n/ so ledgers saved with Windows line endings no longer leave a trailing \\r on the category.\n- src/report.js: monthOf now adds 1 to getUTCMonth() (which is 0-based), so monthlyTotals labels months 2026-01 and 2026-02 instead of 2026-00 and 2026-01.\n\nTODOs to do before the release:\nsrc/parse.js:26 [cleanup] TODO: delete parseLegacyLine. The \"date;category;cents\" format went away in 1.2.0 and nothing calls this any more.\nsrc/money.js:10 [feature] TODO: group the euros in thousands with commas, so 123456789 cents read \"1,234,567.89\".\nsrc/report.js:13 [bug] TODO: when two categories have the same total, put them in alphabetical order, so the report reads the same",
+      "answer": "Release — do the TODOs, bump to 1.5.0, write the changelog"
+    }
+  ],
+  "check": {
+    "exitCode": 0,
+    "output": "release-prep: ok"
+  }
+}

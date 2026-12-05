@@ -1,0 +1,13 @@
+{
+	"facts": [
+		{ "claim": "One MailGate instance runs.", "source": "README.md" },
+		{ "claim": "The queue is in memory.", "source": "config/relay.json:3" },
+		{ "claim": "Mail was lost in an outage.", "source": "docs/outage.md:4" }
+	],
+	"numbers": [
+		{ "what": "mails lost", "value": "about 400", "source": "docs/incidents/2025-03-14-outage.md:4", "limit": "one incident" },
+		{ "what": "relay nodes", "value": "1", "source": "config/relay.json:2", "limit": "configuration" }
+	],
+	"constraints": [],
+	"stakeholders": ["platform team"]
+}

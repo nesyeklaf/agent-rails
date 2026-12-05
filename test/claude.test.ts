@@ -2,12 +2,12 @@
 // for spawn stations; the real hooks in real Claude Code are checked by hand (see the PR) and in e2e.
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { appendFileSync, chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { agents, answer, type Env, type HookEvent, type HookInput, type HookOutput, handle, view } from "../src/claude/host.ts";
+import { agents, answer, claudeSkills, type Env, type HookEvent, type HookInput, type HookOutput, handle, view } from "../src/claude/host.ts";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 process.env.RAILS_SANDBOX = "off";
@@ -232,6 +232,92 @@ test("with native subagents, the stop leaves a spawn station to the module, whic
 	assert.match(reasonOf(await hook("prompt", { prompt: "Next station: proto › approve" })), /End your turn now/);
 	assert.equal(await hook("stop"), undefined, "the module asks the question");
 	assert.match(reasonOf(await hook("prompt", { prompt: "/rails:rail log" })), /#3 spawn review → \{"ok":true,"why":"three lines"\}/);
+	const book = readFileSync(join(env.dataDir, "journeys", "s1.jsonl"), "utf8");
+	assert.doesNotMatch(book, /"t":"begin"/, "the replays that reach the waiting spawn step add nothing to the logbook");
+});
+
+/** Claude Code's id of a call a plugin makes ($.agent.spawn included); the model's own calls have toolu_01… ids. */
+const PLUGIN_ID = "toolu_plugin_45ce1b6ef0ab4e9695ede57b48e670bc";
+const MODEL_ID = "toolu_01C9HCS13XLtmCtQqX9aTmXU";
+
+/** A journey of the proto rail waiting at its spawn station (#3 review), with native subagents on. */
+async function atSpawn() {
+	const { env, hook, tool, project } = setup();
+	const input = { session_id: "s1", cwd: project };
+	const call = (command: "spawns" | "spawned" | "spawn-done" | "native", args: unknown = {}) => agents({ ...input, args: JSON.stringify(args) }, env, command);
+	await view(input, env, "attach");
+	await call("native", { on: true });
+	await tool(BOARD, { rail: "proto", input: { topic: "tea" } });
+	await hook("stop");
+	await hook("prompt", { prompt: "Next station: proto › plan" });
+	await tool(SUBMIT, { value: { steps: ["boil"] } });
+	await hook("stop");
+	await hook("prompt", { prompt: "Next station: proto › write" });
+	await tool(SUBMIT, { value: { path: "NOTES.md" } });
+	await hook("stop");
+	/** An Agent call as PreToolUse sees it: the module's has a toolu_plugin_ id, the model's a toolu_01 one. */
+	const agentCall = (prompt: string, id: string | undefined, subagent_type = "rails:station") =>
+		hook("pre", { tool_name: "Agent", tool_input: { description: "proto › review", prompt, subagent_type }, ...(id ? { tool_use_id: id } : {}) });
+	return { env, hook, call, agentCall };
+}
+
+test("with native subagents, the guard lets the module's Agent call through by its plugin id while the station waits, and denies the model's own", async () => {
+	const { env, call, agentCall } = await atSpawn();
+	const [brief] = (await call("spawns")) as { seq: number; prompt: string }[];
+	const prompt = brief?.prompt ?? "";
+	assert.match(prompt, /^\[rail proto · station review · journey j-\w+\]\n/, "the brief's first line names the journey and the station");
+	assert.match(reasonOf(await agentCall(prompt, MODEL_ID)), /continues when your turn ends/, "the model's own call with a copy of the module's prompt");
+	assert.match(reasonOf(await agentCall(prompt, MODEL_ID, "general-purpose")), /continues when your turn ends/, "the model's own call of another agent");
+	assert.match(reasonOf(await agentCall(prompt, undefined)), /continues when your turn ends/, "without a tool_use_id (an older Claude Code) the call is refused, so the stop runs claude -p");
+	assert.match(reasonOf(await agentCall(prompt.replace(/journey j-\w+/, "journey j-000000"), PLUGIN_ID)), /continues when your turn ends/, "a plugin's call for another journey");
+	assert.match(reasonOf(await agentCall("Review NOTES.md.", PLUGIN_ID)), /continues when your turn ends/, "a plugin's call that names no station");
+
+	assert.equal(await agentCall(prompt, PLUGIN_ID), undefined, "the module's call goes through");
+	await call("spawned", { seq: 3, agent: "a1", attempt: 1 });
+	const records = readFileSync(join(env.dataDir, "journeys", "s1.jsonl"), "utf8").split("\n").filter(Boolean).map((line) => JSON.parse(line));
+	assert.deepEqual(records.filter((r) => r.t === "agent").map((r) => [r.seq, r.agent, r.attempt]), [[3, "a1", 1]]);
+	assert.match(reasonOf(await agentCall(prompt, PLUGIN_ID)), /continues when your turn ends/, "once the station started, a second call for it is denied");
+	assert.equal(existsSync(join(env.dataDir, "journeys", "s1.tokens")), false, "no authorization state on disk");
+});
+
+test("with native subagents, after an aside and a resume the module's call goes through again, the model's copy still not", async () => {
+	const { hook, call, agentCall } = await atSpawn();
+	const [brief] = (await call("spawns")) as { prompt: string }[];
+	const prompt = brief?.prompt ?? "";
+	assert.match(reasonOf(await hook("prompt", { prompt: "what is this rail doing?" })), /This turn is theirs/);
+	assert.equal(await agentCall(prompt, PLUGIN_ID), undefined, "the module's call during the aside");
+	await call("spawned", { seq: 3, agent: "a1", attempt: 1 });
+	assert.match(reasonOf(await hook("prompt", { prompt: "/rails:rail resume" })), /End your turn now/);
+	assert.match(reasonOf(await agentCall(prompt, MODEL_ID)), /continues when your turn ends/, "after the resume the model's copy of the old call is denied");
+	assert.equal(await agentCall(prompt, PLUGIN_ID), undefined, "the resume starts the station again: the module's new call goes through");
+	await call("spawned", { seq: 3, agent: "b1", attempt: 1 });
+	assert.match(reasonOf(await agentCall(prompt, PLUGIN_ID)), /continues when your turn ends/, "and only until its agent started");
+});
+
+test("with native subagents, the module's calls for two parallel stations go through, each until its agent started", async () => {
+	const { env, hook, tool, project } = setup();
+	const input = { session_id: "s1", cwd: project };
+	const call = (command: "spawns" | "spawned" | "native", args: unknown = {}) => agents({ ...input, args: JSON.stringify(args) }, env, command);
+	mkdirSync(join(project, ".claude", "rails", "pair"), { recursive: true });
+	writeFileSync(
+		join(project, ".claude", "rails", "pair", "rail.js"),
+		`export default rail({ description: "Two lenses.", modelInvocation: true, input: {}, stations: { a: spawn("a", { tools: ["read"] }), b: spawn("b", { tools: ["read"] }) }, async run(j) { return await Promise.all([j.spawn("a"), j.spawn("b")]); } });\n`,
+	);
+	writeFileSync(join(project, ".claude", "rails", "pair", "briefs.md"), "## a\n\nLens a.\n\n## b\n\nLens b.\n");
+	await view(input, env, "attach");
+	await call("native", { on: true });
+	await tool(BOARD, { rail: "pair", input: {} });
+	await hook("stop");
+	const agentCall = (prompt: string, id: string) => hook("pre", { tool_name: "Agent", tool_input: { description: "pair", prompt, subagent_type: "rails:station" }, tool_use_id: id });
+	const [a, b] = ((await call("spawns")) as { prompt: string }[]).map((brief) => brief.prompt);
+	assert.match(reasonOf(await agentCall(a ?? "", MODEL_ID)), /continues when your turn ends/);
+	assert.equal(await agentCall(a ?? "", PLUGIN_ID), undefined);
+	assert.equal(await agentCall(b ?? "", `${PLUGIN_ID}0`), undefined);
+	await call("spawned", { seq: 0, agent: "x", attempt: 1 });
+	assert.match(reasonOf(await agentCall(a ?? "", PLUGIN_ID)), /continues when your turn ends/, "a started");
+	assert.equal(await agentCall(b ?? "", PLUGIN_ID), undefined, "b still waits");
+	await call("spawned", { seq: 1, agent: "y", attempt: 1 });
+	assert.match(reasonOf(await agentCall(b ?? "", PLUGIN_ID)), /continues when your turn ends/, "b started");
 });
 
 test("with native subagents, resume starts a station's subagent again, and the old one's answer no longer counts", async () => {
@@ -484,7 +570,7 @@ test("list, check, log and abort come as data for the rails-ui module", async ()
 	const check = said("check skilled");
 	assert.ok(check.kind === "check");
 	assert.deepEqual(check.rail.input, [{ name: "topic", required: true }]);
-	assert.deepEqual(check.rail.stations[0], { id: "brew", kind: "drive", tools: [], skills: [{ name: "tea", installed: false }, { name: "milk", installed: false }], output: false });
+	assert.deepEqual(check.rail.stations[0], { id: "brew", kind: "drive", tools: [], skills: [{ name: "tea", status: "missing" }, { name: "milk", status: "missing" }], output: false });
 	const nope = said("check nope");
 	assert.match(nope.kind === "said" ? nope.text : "", /^rails: no rail nope in /);
 
@@ -535,6 +621,37 @@ test("the hook process answers on stdout (view too), stays silent in a subagent,
 	assert.match(broken.stderr, /^rails: /);
 });
 
+test("the hook process denies a tool call when the guard fails while a journey is open, and only then", () => {
+	const { base, project } = setup();
+	const run = (event: string, input: object) =>
+		spawnSync(process.execPath, ["--experimental-strip-types", "--no-warnings", join(ROOT, "src/claude/hook.ts"), event], {
+			input: JSON.stringify(input),
+			encoding: "utf8",
+			env: { ...process.env, CLAUDE_PROJECT_DIR: project, CLAUDE_PLUGIN_DATA: join(base, "data") },
+		});
+	const pre = (session: string, tool_name: string) => JSON.parse(run("pre", { session_id: session, tool_name, tool_input: {}, tool_use_id: "toolu_01C9HCS13XLtmCtQqX9aTmXU" }).stdout || "{}");
+	const book = (session: string) => join(base, "data", "journeys", `${session}.jsonl`);
+
+	mkdirSync(join(base, "data", "journeys"), { recursive: true });
+	writeFileSync(book("free"), "{");
+	assert.match(pre("free", "Read").systemMessage, /^rails: /, "without an open journey a failure is a message, and the call passes");
+
+	run("pre", { session_id: "torn", tool_name: BOARD, tool_input: { rail: "one" } });
+	appendFileSync(book("torn"), '{"t":"ca');
+	const torn = pre("torn", "Agent").hookSpecificOutput;
+	assert.equal(torn?.permissionDecision, "deny", "a torn logbook while a journey is open denies the call");
+	assert.match(torn?.permissionDecisionReason, /^rails: .*\/rails:rail abort/);
+	assert.match(JSON.parse(run("prompt", { session_id: "torn", prompt: "/rails:rail abort" }).stdout).hookSpecificOutput.additionalContext, /closed/, "the owner can abort a journey whose logbook is torn");
+	assert.equal(pre("torn", "Read").hookSpecificOutput?.permissionDecision, undefined, "after the abort the call passes (the torn line still shows as a message)");
+	assert.match(readFileSync(book("torn"), "utf8"), /\n\{"t":"end"/, "the end record starts on its own line, after the torn one");
+
+	run("pre", { session_id: "gone", tool_name: BOARD, tool_input: { rail: "one" } });
+	writeFileSync(join(project, ".claude", "rails", "one", "rail.js"), "broken(");
+	assert.equal(pre("gone", "Read").hookSpecificOutput?.permissionDecision, "deny", "a rail that no longer loads denies the call while its journey is open");
+	assert.match(JSON.parse(run("prompt", { session_id: "gone", prompt: "/rails:rail abort" }).stdout).hookSpecificOutput.additionalContext, /closed/, "the owner can abort it");
+	assert.equal(run("pre", { session_id: "gone", tool_name: "Read", tool_input: {} }).stdout, "", "after the abort the call passes");
+});
+
 test("the hook process answers an unknown command with a usage line and exit 2, before it reads stdin", () => {
 	const run = (args: string[], input = "{}") =>
 		spawnSync(process.execPath, ["--experimental-strip-types", "--no-warnings", join(ROOT, "src/claude/hook.ts"), ...args], { input, encoding: "utf8" });
@@ -583,6 +700,7 @@ test("the owner starts a rail the agent may not, and a station gets its skill fr
 	writeFileSync(join(rail, "briefs.md"), "## brew\n\nBrew.\n");
 	assert.match(reasonOf(await hook("prompt", { prompt: "/rails:rail list" })), /skilled \(project\) Owner only, with a skill\.\n.*\n  cannot run: station brew: skill tea is not installed/);
 	assert.match(reasonOf(await hook("prompt", { prompt: "/rails:rail skilled" })), /rails: rail skilled cannot run here: station brew: skill tea is not installed\. Install the skills/);
+	assert.doesNotMatch(reasonOf(await hook("prompt", { prompt: "/rails:rail check skilled" })), /cannot run here/, "check of a rail without tool or think stations shows what it showed before");
 	mkdirSync(join(project, ".claude", "skills", "tea"), { recursive: true });
 	writeFileSync(join(project, ".claude", "skills", "tea", "SKILL.md"), "---\nname: tea\n---\nSteep four minutes.\n");
 	const started = reasonOf(await hook("prompt", { prompt: "/rails:rail skilled" }));
@@ -622,6 +740,118 @@ test("a station gets its skill from an installed plugin, and .claude/skills wins
 	assert.match(started, /<skill name="tea" location="[^"]*\/\.claude\/skills\/tea\/SKILL\.md">[\s\S]*Local tea\./);
 	assert.match(started, /<skill name="milk" location="[^"]*\/cache\/kettle\/skills\/milk\/SKILL\.md">[\s\S]*Plugin milk\./);
 	assert.doesNotMatch(started, /Someone else's tea/);
+});
+
+const skillAt = (dir: string, name: string, body: string) => {
+	mkdirSync(join(dir, name), { recursive: true });
+	writeFileSync(join(dir, name, "SKILL.md"), `---\nname: ${name}\n---\n${body}\n`);
+};
+
+test("a rail brings its skills in Claude Code: a bundled skill starts the rail and wins over .claude/skills, and check says where each comes from and changes no file", async () => {
+	const { hook, project, env, base } = setup();
+	const rail = join(project, ".claude", "rails", "bundled");
+	mkdirSync(rail, { recursive: true });
+	writeFileSync(join(rail, "rail.js"), `export default rail({ description: "Brings skills.", input: {}, stations: { brew: drive("brew", { skills: ["tea", "milk", "sugar"] }) }, async run(j) { return await j.drive("brew"); } });\n`);
+	writeFileSync(join(rail, "briefs.md"), "## brew\n\nBrew.\n");
+	skillAt(join(rail, "skills"), "tea", "Bundled tea.");
+	skillAt(join(rail, "skills"), "sugar", "Bundled sugar.");
+	skillAt(join(project, ".claude", "skills"), "tea", "Local tea.");
+	skillAt(join(project, ".claude", "skills"), "milk", "Local milk.");
+	const files = () => readdirSync(base, { recursive: true, encoding: "utf8" }).sort().map((file) => `${file} ${statSync(join(base, file)).mtimeMs}`);
+	const before = files();
+	const check = answer({ session_id: "s1", cwd: project, args: "check bundled" }, env);
+	assert.ok(check.kind === "check");
+	assert.deepEqual(check.rail.stations[0], {
+		id: "brew",
+		kind: "drive",
+		tools: [],
+		skills: [{ name: "tea", status: "bundled", differs: join(project, ".claude", "skills", "tea") }, { name: "milk", status: "installed" }, { name: "sugar", status: "bundled" }],
+		output: false,
+	});
+	assert.match(reasonOf(await hook("prompt", { prompt: "/rails:rail check bundled" })), /brew: drive tools=none skills=tea \(bundled; differs from [^)]*\/\.claude\/skills\/tea\),milk \(installed\),sugar \(bundled\)/);
+	assert.deepEqual(files(), before, "check changes no file");
+	const started = reasonOf(await hook("prompt", { prompt: "/rails:rail bundled" }));
+	assert.match(started, new RegExp(`<skill name="tea" location="${rail}/skills/tea/SKILL\\.md">\nReferences are relative to ${rail}/skills/tea\\.\n\nBundled tea\\.`));
+	assert.doesNotMatch(started, /Local tea/);
+	assert.match(started, /Local milk\.[\s\S]*Bundled sugar\./);
+});
+
+test("a rail that changes mid-journey (bundled SKILL.md or briefs.md) pauses before its next station is handed over; resume goes on with the new version", async () => {
+	const { hook, project } = setup();
+	const rail = join(project, ".claude", "rails", "steep");
+	mkdirSync(rail, { recursive: true });
+	writeFileSync(join(rail, "rail.js"), `export default rail({ description: "Ask, then brew.", input: {}, stations: { pick: ask("Pick"), brew: drive("brew", { skills: ["tea"] }), pour: drive("pour") }, async run(j) { await j.ask("pick", { text: "Go?", choices: ["go"] }); await j.drive("brew"); return await j.drive("pour"); } });\n`);
+	writeFileSync(join(rail, "briefs.md"), "## brew\n\nBrew.\n\n## pour\n\nPour.\n");
+	skillAt(join(rail, "skills"), "tea", "OLD tea.");
+	await hook("prompt", { prompt: "/rails:rail steep" });
+	assert.match(reasonOf(await hook("stop")), /Go\?/);
+	writeFileSync(join(rail, "skills", "tea", "SKILL.md"), "NEW tea.\n");
+	const answered = reasonOf(await hook("prompt", { prompt: "1" }));
+	assert.doesNotMatch(answered, /tea\./, "no skill text the start hash does not cover");
+	assert.match(answered, /paused before station brew: rail steep changed since this journey started \(\w+ → \w+\)/);
+	assert.match(reasonOf(await hook("stop")), /paused before station brew/);
+	const resumed = reasonOf(await hook("prompt", { prompt: "/rails:rail resume" }));
+	assert.match(resumed, /The rail changed since the journey started[\s\S]*NEW tea\./);
+	writeFileSync(join(rail, "briefs.md"), "## brew\n\nBrew.\n\n## pour\n\nPour NEW.\n");
+	const next = reasonOf(await hook("stop", { last_assistant_message: "brewed" }));
+	assert.doesNotMatch(next, /Pour NEW/, "a briefs.md edit is held back the same way");
+	assert.match(next, /paused before station pour/);
+	assert.match(reasonOf(await hook("prompt", { prompt: "/rails:rail resume" })), /Pour NEW\./);
+	assert.match(reasonOf(await hook("stop", { last_assistant_message: "poured" })), /done\. Result:/);
+});
+
+test("resume of a changed-rail pause whose new version cannot render the station says why and leaves the journey open; resume after the fix goes on; abort still closes such a pause", async () => {
+	const { hook, project } = setup();
+	const rail = join(project, ".claude", "rails", "steep");
+	mkdirSync(rail, { recursive: true });
+	writeFileSync(join(rail, "rail.js"), `export default rail({ description: "Ask, then brew.", input: {}, stations: { pick: ask("Pick"), brew: drive("brew", { skills: ["tea"] }) }, async run(j) { await j.ask("pick", { text: "Go?", choices: ["go"] }); return await j.drive("brew"); } });\n`);
+	writeFileSync(join(rail, "briefs.md"), "## brew\n\nBrew.\n");
+	skillAt(join(rail, "skills"), "tea", "OLD tea.");
+	const pauseWithoutTea = async () => {
+		await hook("prompt", { prompt: "/rails:rail steep" });
+		assert.match(reasonOf(await hook("stop")), /Go\?/);
+		rmSync(join(rail, "skills", "tea", "SKILL.md"));
+		assert.match(reasonOf(await hook("prompt", { prompt: "1" })), /paused before station brew/);
+	};
+	await pauseWithoutTea();
+	assert.match(reasonOf(await hook("prompt", { prompt: "/rails:rail resume" })), /cannot resume rail steep on its new version: station brew: skill tea is not installed[\s\S]*stays paused/);
+	assert.match(reasonOf(await hook("stop")), /paused before station brew/, "the journey is still open");
+	writeFileSync(join(rail, "skills", "tea", "SKILL.md"), "NEW tea.\n");
+	assert.match(reasonOf(await hook("prompt", { prompt: "/rails:rail resume" })), /NEW tea\./);
+	assert.match(reasonOf(await hook("stop", { last_assistant_message: "brewed" })), /done\. Result:/);
+	await pauseWithoutTea();
+	assert.match(reasonOf(await hook("prompt", { prompt: "/rails:rail abort" })), /Journey j-\w+ of rail steep closed/);
+	assert.equal(await hook("stop"), undefined);
+});
+
+test("a rail edited between its start record and its first handoff pauses before the first station instead of sending text the start hash does not cover", async () => {
+	const { hook, project, env } = setup();
+	const rail = join(project, ".claude", "rails", "steep");
+	mkdirSync(rail, { recursive: true });
+	writeFileSync(join(rail, "rail.js"), `export default rail({ description: "Brew.", input: {}, stations: { brew: drive("brew", { skills: ["tea"] }) }, async run(j) { return await j.drive("brew"); } });\n`);
+	writeFileSync(join(rail, "briefs.md"), "## brew\n\nBrew.\n");
+	skillAt(join(rail, "skills"), "tea", "OLD tea.");
+	env.trace = (line) => {
+		if (line.startsWith("board steep")) writeFileSync(join(rail, "skills", "tea", "SKILL.md"), "NEW tea.\n");
+	};
+	const started = reasonOf(await hook("prompt", { prompt: "/rails:rail steep" }));
+	assert.doesNotMatch(started, /tea\./);
+	assert.match(started, /paused before station brew: rail steep changed since this journey started/);
+	assert.match(reasonOf(await hook("prompt", { prompt: "/rails:rail resume" })), /NEW tea\./);
+});
+
+test("Claude Code's skill list never includes a rail's skills/, whether the rail is in the project, the user's folder or shipped with the plugin", () => {
+	const { env, project, base } = setup();
+	const plugin = join(base, "cache", "rails");
+	skillAt(join(project, ".claude", "rails", "r", "skills"), "in-project-rail", "x");
+	skillAt(join(env.home, ".claude", "rails", "r", "skills"), "in-user-rail", "x");
+	skillAt(join(plugin, "rails", "r", "skills"), "in-shipped-rail", "x");
+	skillAt(join(plugin, "skills"), "plugin-skill", "x");
+	mkdirSync(join(env.home, ".claude", "plugins"), { recursive: true });
+	writeFileSync(join(env.home, ".claude", "plugins", "installed_plugins.json"), JSON.stringify({ version: 2, plugins: { "rails@shop": [{ scope: "user", installPath: plugin }] } }));
+	assert.deepEqual([...claudeSkills(env).keys()], ["plugin-skill"]);
+	const manifest = JSON.parse(readFileSync(join(ROOT, ".claude-plugin", "plugin.json"), "utf8"));
+	assert.ok(!("skills" in manifest), "Claude Code then takes the plugin's skills from its root skills/ only, never from rails/");
 });
 
 test("resume hands the open station over again, abort ends the journey and frees the session", async () => {
@@ -683,4 +913,25 @@ test("Claude Code installs the plugin without an npm install and without a warni
 	// Next to pnpm-lock.yaml, any of these fields makes the install say "packages … were not installed … parts of it may not work".
 	const manifest = JSON.parse(readFileSync(join(ROOT, "package.json"), "utf8"));
 	for (const field of ["dependencies", "optionalDependencies", "peerDependencies", "workspaces"]) assert.equal(manifest[field], undefined, field);
+});
+
+test("Claude Code lists tool and think stations as not supported and refuses to start such a rail", async () => {
+	const { env, hook, project, tool } = setup();
+	const rail = join(project, ".claude", "rails", "auto");
+	mkdirSync(rail, { recursive: true });
+	writeFileSync(
+		join(rail, "rail.js"),
+		`export default rail({ description: "Autopilot.", modelInvocation: true, stations: { find: tool("grep"), sort: think(["sort"], { output: { labels: "text[]" } }) }, async run(j) { return await j.tool("find", {}); } });\n`,
+	);
+	writeFileSync(join(rail, "briefs.md"), "## sort\n\nSort.\n");
+	const check = reasonOf(await hook("prompt", { prompt: "/rails:rail check auto" }));
+	assert.match(check, /find: tool grep[\s\S]*sort: think → \{ labels: text\[\] \}[\s\S]*station find: tool stations are not supported in Claude Code[\s\S]*station sort: think stations are not supported in Claude Code/);
+	const data = answer({ session_id: "s1", cwd: project, args: "check auto" }, env);
+	assert.ok(data.kind === "check");
+	assert.equal(data.rail.mayStart, false);
+	assert.deepEqual(data.rail.stations[0], { id: "find", kind: "tool", tool: "grep" });
+	const started = reasonOf(await hook("prompt", { prompt: "/rails:rail auto" }));
+	assert.match(started, /rail auto cannot run here: station find: tool stations are not supported in Claude Code/);
+	assert.doesNotMatch(started, /Install the skills/);
+	assert.match(reasonOf(await tool(BOARD, { rail: "auto", input: {} })), /not supported in Claude Code/);
 });

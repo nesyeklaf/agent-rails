@@ -1,0 +1,27 @@
+{
+  "host": "pi",
+  "task": "timeout-ms",
+  "rail": "timeout-ms",
+  "model": "anthropic/claude-opus-5-5",
+  "piVersion": "1.8.0",
+  "startedAt": "2026-12-05T11:06:03.164Z",
+  "seconds": 10.684,
+  "outcome": "done",
+  "usage": {
+    "input": 10,
+    "output": 896,
+    "cacheRead": 14498,
+    "cacheWrite": 3204
+  },
+  "subagentUsage": {
+    "input": 0,
+    "output": 0,
+    "cacheRead": 0,
+    "cacheWrite": 0
+  },
+  "answers": [],
+  "check": {
+    "exitCode": 0,
+    "output": "timeout-ms: ok"
+  }
+}

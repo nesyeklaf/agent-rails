@@ -141,6 +141,81 @@ test("a rail whose tool or skill is missing does not start and says what is miss
 	}
 });
 
+test("a rail brings the skills its stations name: a bundled skill starts the rail and wins over an installed one, and /rail check says where each comes from", async () => {
+	const rails = all({
+		bundled: {
+			rail: 'export default rail({ description: "Brings a skill.", stations: { a: drive("a", { output: { done: "text" }, skills: ["magic", "spell", "other"] }) }, async run(j) { return await j.drive("a"); } });',
+			briefs: "# bundled\n\n## a\n\nGo.\n",
+			files: { "skills/magic/SKILL.md": "---\nname: magic\n---\nBUNDLED-magic, see references/a.md\n", "skills/magic/references/a.md": "a\n", "skills/spell/SKILL.md": "BUNDLED-spell\n" },
+		},
+	});
+	const h = await harness({ rails, skills: ["magic", "other"], agent: submit("ok") });
+	const magic = join(h.root, "agent", "rails", "bundled", "skills", "magic");
+	try {
+		await h.type("/rail check bundled");
+		assert.equal(
+			h.notices.at(-1)!.text.split("\n")[1],
+			`  a: drive tools=none skills=magic (bundled; differs from ${join(h.root, "skills", "magic")}),spell (bundled),other (installed) → value`,
+		);
+		assert.equal(h.journal().length, 0, "check starts nothing");
+		await h.type("/rail bundled");
+		await h.ended();
+		assert.match(h.prompts[0], new RegExp(`<skill name="magic" location="${magic}/SKILL\\.md">\nReferences are relative to ${magic}\\.\n\nBUNDLED-magic`));
+		assert.doesNotMatch(h.prompts[0], /SKILL-magic/, "the installed namesake stays out");
+		assert.match(h.prompts[0], /BUNDLED-spell[\s\S]*SKILL-other/);
+	} finally {
+		h.restore();
+	}
+});
+
+test("pi's empty skill list is a known list: a rail whose later station names a skill neither bundled nor installed does not start", async () => {
+	const rails = all({
+		later: {
+			rail: 'export default rail({ description: "Later skill.", stations: { a: drive("a", { skills: ["tea"] }), b: drive("b", { skills: ["milk"] }) }, async run(j) { await j.drive("a"); await j.drive("b"); return {}; } });',
+			briefs: "# later\n\n## a\n\nA.\n\n## b\n\nB.\n",
+			files: { "skills/tea/SKILL.md": "Tea.\n" },
+		},
+	});
+	const h = await harness({ rails, skills: [] });
+	try {
+		await h.type("/rail later");
+		assert.match(h.notices.at(-1)!.text, /cannot start[\s\S]*station b: skill milk is not installed/);
+		assert.equal(h.journal().length, 0);
+		assert.equal(h.prompts.length, 0);
+	} finally {
+		h.restore();
+	}
+	const unknown = await harness({ rails, skills: null });
+	try {
+		await unknown.type("/rail check later");
+		assert.deepEqual(unknown.notices.at(-1)!.text.split("\n").slice(1), ["  a: drive tools=none skills=tea (bundled)", "  b: drive tools=none skills=milk (not known yet)"]);
+	} finally {
+		unknown.restore();
+	}
+});
+
+test("a station gets the bundled skill text the journey's start hash covers, also when SKILL.md changes while the journey runs", async () => {
+	const rails = all({
+		steep: {
+			rail: 'export default rail({ description: "Ask, then brew.", stations: { pick: ask("Pick"), brew: drive("brew", { skills: ["tea"] }) }, async run(j) { await j.ask("pick", { text: "Go?", choices: ["go"] }); return await j.drive("brew"); } });',
+			briefs: "# steep\n\n## brew\n\nBrew.\n",
+			files: { "skills/tea/SKILL.md": "OLD tea.\n" },
+		},
+	});
+	const h = await harness({ rails, skills: [], agent: (turn) => turn.say("done") });
+	try {
+		await h.type("/rail steep");
+		await h.until(() => h.dialogs.length === 1, "the dialog");
+		writeFileSync(join(h.root, "agent", "rails", "steep", "skills", "tea", "SKILL.md"), "NEW tea.\n");
+		h.dialogs[0].answer("go");
+		await h.ended();
+		assert.match(h.prompts[0], /OLD tea\./);
+		assert.doesNotMatch(h.prompts[0], /NEW tea/);
+	} finally {
+		h.restore();
+	}
+});
+
 test("a tool that exists but is not active is named, and its station goes without it", async () => {
 	const h = await harness({ rails: all(), activeTools: ["read", "rail_submit", "rail_board"], agent: submit("ok") });
 	try {

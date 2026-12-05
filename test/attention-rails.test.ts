@@ -61,6 +61,8 @@ async function ride(name: string, input: object, script: Script) {
 			assert.ok(answer !== undefined, `no scripted answer for ${info.station}`);
 			return answer;
 		},
+		tool: () => Promise.reject(new Error("no tool station in this rail")),
+		think: () => Promise.reject(new Error("no think station in this rail")),
 		today: () => "2026-12-04",
 		now: () => "2026-12-04T10:00:00Z",
 	};

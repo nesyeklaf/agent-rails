@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { chmodSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import rails from "../src/index.ts";
 
 export type Tool = { name: string; execute(id: string, params: any, signal?: unknown, update?: unknown, ctx?: unknown): Promise<any> };
@@ -37,12 +37,15 @@ export type Options = {
 	input?: (title: string) => string | undefined | Promise<string | undefined>;
 	allTools?: string[];
 	activeTools?: string[];
-	skills?: string[];
+	/** pi's skill list; null: pi has not supplied one yet. */
+	skills?: string[] | null;
 	/** Journal entries of an earlier pi run in the same session. */
 	entries?: { type: string; customType: string; data: unknown }[];
+	/** pi.events, the bus other extensions such as pi-subagents listen on. */
+	events?: { on(event: string, handler: (data: any) => void): () => void; emit(event: string, data: unknown): void };
 };
 
-const TOOLS = ["read", "write", "edit", "bash", "grep", "find", "ls", "rail_submit", "rail_board"];
+const TOOLS = ["read", "write", "edit", "bash", "grep", "find", "ls", "rail_submit", "rail_board", "rail_step"];
 
 function writeRails(root: string, all: Rails = {}) {
 	for (const [name, rail] of Object.entries(all)) {
@@ -50,7 +53,10 @@ function writeRails(root: string, all: Rails = {}) {
 		mkdirSync(dir, { recursive: true });
 		writeFileSync(join(dir, "rail.js"), rail.rail);
 		writeFileSync(join(dir, "briefs.md"), rail.briefs ?? `# ${name}\n`);
-		for (const [file, text] of Object.entries(rail.files ?? {})) writeFileSync(join(dir, file), text);
+		for (const [file, text] of Object.entries(rail.files ?? {})) {
+			mkdirSync(dirname(join(dir, file)), { recursive: true });
+			writeFileSync(join(dir, file), text);
+		}
 	}
 }
 
@@ -63,7 +69,8 @@ const args = process.argv.slice(2);
 const prompt = fs.readFileSync(args[args.indexOf("--append-system-prompt") + 1], "utf8");
 const reply = (/REPLY<<([\\s\\S]*?)>>/.exec(prompt) || [, "{}"])[1];
 const emit = (event) => process.stdout.write(JSON.stringify(event) + "\\n");
-const say = (text, extra = {}) => emit({ type: "message_end", message: { role: "assistant", content: [{ type: "text", text }], ...extra } });
+const usage = { input: 100, output: 20, cacheRead: 50, cacheWrite: 5, cost: { total: 0.001 } };
+const say = (text, extra = {}) => emit({ type: "message_end", message: { role: "assistant", content: [{ type: "text", text }], usage, ...extra } });
 emit({ type: "turn_start" });
 emit({ type: "tool_execution_start", toolName: "read", args: { path: "notes.md" } });
 emit({ type: "tool_execution_end", toolName: "read" });
@@ -162,6 +169,7 @@ export async function harness(options: Options = {}) {
 		getAllTools: () => (options.allTools ?? TOOLS).map((name) => ({ name })),
 		getActiveTools: () => options.activeTools ?? options.allTools ?? TOOLS,
 		getThinkingLevel: () => "off",
+		events: options.events,
 	};
 	const mode = options.mode ?? "tui";
 	const ui = {
@@ -205,7 +213,7 @@ export async function harness(options: Options = {}) {
 		model: { provider: "test", id: "model" },
 		isProjectTrusted: () => options.trusted !== false,
 		sessionManager: { getBranch: () => entries },
-		getSystemPromptOptions: () => ({ skills }),
+		getSystemPromptOptions: () => ({ skills: options.skills === null ? undefined : skills }),
 	};
 
 	rails(pi as never);

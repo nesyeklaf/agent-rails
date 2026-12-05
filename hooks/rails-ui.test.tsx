@@ -399,7 +399,7 @@ const CHECK = {
     name: 'rfc', hash: 'a1b2c3', dir: '/p/.claude/rails/rfc', description: 'Write an RFC.', mayStart: false,
     input: [{ name: 'decision', required: true }, { name: 'context', required: false }],
     stations: [
-      { id: 'frame', kind: 'drive', tools: ['Read', 'Grep'], skills: [{ name: 'grill', installed: false }], output: true },
+      { id: 'frame', kind: 'drive', tools: ['Read', 'Grep'], skills: [{ name: 'grill', status: 'missing' }, { name: 'unslop', status: 'bundled', differs: '/home/me/.claude/skills/unslop' }, { name: 'tea', status: 'installed' }], output: true },
       { id: 'pick', kind: 'ask', title: 'Which option?' },
       { id: 'test', kind: 'run', argv: ['npm', 'test'], net: false },
     ],
@@ -448,7 +448,7 @@ test('list and check are answered without the model: badges, missing skills on o
       'rfc (a1b2c3)',
       'Write an RFC.',
       'input: decision*, context',
-      '├─ frame  drive · tools: Read, Grep · skills: grill ✗ missing · → value',
+      '├─ frame  drive · tools: Read, Grep · skills: grill ✗ missing, unslop ✓ bundled (differs from /home/me/.claude/skills/unslop), tea ✓ · → value',
       '├─ pick   ask · Which option?',
       '└─ test   run · npm test',
     ].join('\n'),

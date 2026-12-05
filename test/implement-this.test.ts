@@ -97,6 +97,8 @@ function scripted(work: string, log: string[], options: Options = {}): Executors
 			log.push(`ask ${info.station}`);
 			return answers[info.station]?.shift();
 		},
+		tool: () => Promise.reject(new Error("no tool station in this rail")),
+		think: () => Promise.reject(new Error("no think station in this rail")),
 		today: () => "2026-12-05",
 		now: () => "2026-12-05T10:00:00Z",
 	};

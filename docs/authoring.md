@@ -12,12 +12,21 @@ Use a rail when the order of steps matters and must be checkable afterwards. Use
   briefs.md                one "## <brief>" section per drive or spawn station
   principles.md            optional: put in front of every drive and spawn prompt
   <other>.md               more briefs, referenced as "<other>.md#<brief>"
+  skills/<skill>/SKILL.md  optional: a skill the rail carries, with its whole folder
   <anything else>          files run stations call, referenced as $rail/<file>
 ```
 
 Claude Code looks in `.claude/rails/<name>/` and `~/.claude/rails/<name>/` first, then in the two pi folders, then in the rails the plugin ships. A station's `tools` use pi's names in both; in Claude Code `read` means Read, `bash` Bash, `edit` Edit, MultiEdit and NotebookEdit, `write` Write, `grep` Grep, `find` and `ls` Glob, and any other name (an MCP tool, say) passes as it is. Skills a station names come from `.claude/skills/<name>/SKILL.md` and `~/.claude/skills/<name>/SKILL.md`.
 
 `/rail new <name>` creates a starting point in `.pi/rails/<name>`. `/rail check <name>` lists every station, its tools, skills and commands before anything runs.
+
+### Skills the rail carries
+
+A rail can bring the skills its stations name: copy the skill's whole folder to `skills/<skill>/` in the rail's folder. A station then gets that copy, in pi and in Claude Code, also when the session has the skill switched off or a different version installed: the rail's copy wins over an installed skill of the same name. Its references are relative to `skills/<skill>/` in the rail. A bundle is plain files: a link anywhere under `skills/` keeps the rail from loading. Neither host loads a rail's `skills/` as session skills, and every file in it counts toward the rail's hash, so a changed copy is a changed rail.
+
+`/rail check <name>` (`/rails:rail check <name>` in Claude Code) shows each skill as bundled, installed or missing, and for a bundled skill whose installed namesake has other files, that installed copy's folder. Nothing updates the copy; you do that by hand.
+
+A bundled copy keeps its source's license notice. Bundling copies the skill's text into the rail: publishing the rail publishes the skill, also one from a private source.
 
 ## rail.js
 
@@ -60,7 +69,7 @@ For editor checks, start `rail.js` with `// @ts-check` and `/// <reference path=
 | Declared with | Called as | What happens |
 |---|---|---|
 | `drive(brief, { tools, skills, output })` | `await j.drive(name, vars)` | One turn of this session's agent. Calls to tools outside `tools` are blocked, and so are `write` and `edit` outside the working directory. With `output`, the agent answers through `rail_submit`, which checks the value against it; one reminder, then the station fails. In Claude Code, a station whose limit blocked 3 calls pauses instead: the owner fixes the cause and runs `/rails:rail resume` or `/rails:rail abort`. Tool limits bind the rail's turns, not the owner's: when the owner writes something of their own in between, that turn has no limits, and the station waits for `/rails:rail resume`. Without `output` you get `{ said }`. |
-| `spawn(brief, { tools, skills, output })` | `await j.spawn(name, vars)` | In Claude Code, a native subagent in the background when the session has background agents: the session stays free while it works, and `Promise.all` spawns run side by side. Otherwise, and in pi, a fresh process with only `tools`, no extensions and no session. Extensions the provider call needs, such as pi-claude-code-use for an Anthropic subscription, go in `RAILS_SPAWN_EXTENSIONS` (paths, separated like `PATH`). Answers JSON like a drive station. Independent spawns can run together with `Promise.all`. |
+| `spawn(brief, { tools, skills, output })` | `await j.spawn(name, vars)` | In Claude Code, a native subagent in the background when the session has background agents: the session stays free while it works, and `Promise.all` spawns run side by side. In pi, a pi-subagents runtime agent with only `tools` when pi-subagents is loaded (`RAILS_SPAWN_VIA=child` turns that off). Otherwise, a fresh process with only `tools`, no extensions and no session. Extensions the provider call needs, such as pi-claude-code-use for an Anthropic subscription, go in `RAILS_SPAWN_EXTENSIONS` (paths, separated like `PATH`). Answers JSON like a drive station. Independent spawns can run together with `Promise.all`. |
 | `run(argv, { net, timeout })` | `await j.run(name, args)` | A command without a shell, in the project folder. `args` are appended as separate words, so a value can never become shell code. Returns `{ ok, code, stdout, stderr }`. Sandboxed with bubblewrap when installed; network only with `net: true`. |
 | `ask(title)` | `await j.ask(name, { text, choices, comment })` | A question to the person. A choice is a label or `{ label, description }`; the description says in a few words what picking it does. Returns the label. With `comment: true` it returns `{ choice, comment }` and asks for a comment on every choice but the first. |
 | | `await j.today()` | Today's date, recorded so it replays. |

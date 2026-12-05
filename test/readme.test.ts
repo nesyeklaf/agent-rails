@@ -28,6 +28,8 @@ function scripted(testsPass: boolean, calls: string[]): Executors {
 		async spawn(_s, info) { calls.push("spawn " + info.station); return { findings: ["looks fine"] }; },
 		async run(_s, info) { calls.push("run " + info.station); return { ok: testsPass, code: testsPass ? 0 : 1, stdout: "", stderr: "" }; },
 		async ask(_s, info, q) { calls.push("ask " + info.station + ": " + q.text); return "ship"; },
+		tool: () => Promise.reject(new Error("no tool station in this rail")),
+		think: () => Promise.reject(new Error("no think station in this rail")),
 		today: () => "2026-12-04",
 		now: () => "",
 	};

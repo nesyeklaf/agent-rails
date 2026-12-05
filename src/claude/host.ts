@@ -12,7 +12,7 @@ import { spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { appendFileSync, closeSync, existsSync, mkdirSync, openSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { type DriveStation, describeRail, parseRailInput, preflight, type Rail, type SpawnStation } from "../define.ts";
+import { checkListsProblems, type DriveStation, describeRail, parseRailInput, preflight, type Rail, railSkills, type SpawnStation, skillStatus } from "../define.ts";
 import { expandArgv, sandboxed, sandboxMode } from "../exec.ts";
 import type { CallRecord, EndRecord, JournalRecord, StartRecord } from "../journal.ts";
 import { type AskQuestion, createJourney, type Executors, handoffOf, Paused, type StationInfo } from "../journey.ts";
@@ -36,6 +36,8 @@ export type HookInput = {
 	tool_input?: Record<string, unknown>;
 	/** PreToolUse inside a subagent: its id. */
 	agent_id?: string;
+	/** PreToolUse: the call's id. Claude Code gives a call a plugin makes (`$.agent.spawn` included) a `toolu_plugin_` id, which the model's own calls never have. */
+	tool_use_id?: string;
 	last_assistant_message?: string;
 	/** `hook.ts answer`: what followed /rails:rail, such as `check rfc`. */
 	args?: string;
@@ -131,7 +133,8 @@ type GiveUpRecord = { t: "giveup"; journey: string; seq: number; error: string; 
  */
 type DeniedRecord = { t: "denied"; journey: string; seq: number; tool: string; at: string };
 type StallRecord = { t: "stall"; journey: string; seq: number; reason: string; at: string };
-type ResumeRecord = { t: "resume"; journey: string; seq: number; at: string };
+/** hash: the rail's version the owner resumed on, when it had changed. */
+type ResumeRecord = { t: "resume"; journey: string; seq: number; hash?: string; at: string };
 /**
  * The owner wrote something of their own while the journey waited at this step (not an answer, not the module's
  * prompt, not /rails:rail): until the step goes on, the turns are the owner's, so no tool limit, nudge or failure.
@@ -166,6 +169,11 @@ type PromptOutput = { decision: "block"; reason: string } | { hookSpecificOutput
 type SessionOutput = { hookSpecificOutput: { hookEventName: "SessionStart"; additionalContext: string } };
 export type HookOutput = PreOutput | StopOutput | PromptOutput | SessionOutput | undefined;
 
+/** The rail version the journey goes on with: the one it started on, or the latest the owner resumed on. */
+function acceptedHash(start: StartRecord, mine: LogRecord[]): string {
+	return mine.findLast((r): r is ResumeRecord => r.t === "resume" && Boolean(r.hash))?.hash ?? start.hash;
+}
+
 /** The owner's /rails:rail command; Claude Code shows plugin commands namespaced, typed short when unambiguous. */
 const COMMAND = /^\/(?:rails:)?rail(?:\s+([\s\S]*))?$/;
 
@@ -185,8 +193,11 @@ export function createHost(input: HookInput, env: Env) {
 	const roots = claudeRoots(env);
 	let skillCache: Map<string, SkillRef> | undefined;
 	const installed = () => (skillCache ??= env.skills ?? claudeSkills(env));
-	/** What keeps a rail from starting here: skills its stations name that Claude Code does not have. */
-	const missing = (rail: Rail) => preflight(rail, { skills: new Set(installed().keys()) });
+	/** What keeps a rail from starting here: tool and think stations, and skills its stations name that Claude Code does not have. */
+	const missing = (rail: Rail) => [
+		...Object.entries(rail.stations).flatMap(([id, station]) => (station.kind === "tool" || station.kind === "think" ? [`station ${id}: ${station.kind} stations are not supported in Claude Code`] : [])),
+		...preflight(rail, { skills: new Set(installed().keys()) }),
+	];
 
 	const read = (): LogRecord[] =>
 		existsSync(book)
@@ -209,9 +220,9 @@ export function createHost(input: HookInput, env: Env) {
 
 	/**
 	 * Replays the open journey up to where it waits. With execute false, run and spawn stations wait instead of running.
-	 * With write false, nothing goes into the logbook, not even the end the replay reaches.
+	 * With write false, nothing goes into the logbook, not even the end the replay reaches. With accept, the replay takes that rail hash as accepted.
 	 */
-	async function advance(execute: boolean, write = true): Promise<State> {
+	async function advance(execute: boolean, write = true, accept?: string): Promise<State> {
 		const current = open();
 		if (!current) return { kind: "none" };
 		const { start, mine } = current;
@@ -236,7 +247,10 @@ export function createHost(input: HookInput, env: Env) {
 			waiting = w;
 			throw new Paused(`station ${w.station} waits`);
 		};
-		const skills = installed();
+		const skills = railSkills(rail, installed());
+		// The rail's briefs and skills are read on every hook: a station not yet handed over waits while they differ from the version the owner started or resumed on.
+		const accepted = accept ?? acceptedHash(start, mine);
+		const changed = rail.hash === accepted ? undefined : `rail ${rail.name} changed since this journey started (${accepted} → ${rail.hash})`;
 		const spawns: SpawnBrief[] = [];
 		/** What the module needs to start the station's subagent, the attempt it is at, and its agent once started. */
 		const spawnBrief = (rail: Rail, station: SpawnStation, info: StationInfo, vars: Record<string, unknown>, skills: Map<string, SkillRef>): SpawnBrief => {
@@ -253,10 +267,12 @@ export function createHost(input: HookInput, env: Env) {
 			async drive(station: DriveStation, info: StationInfo, vars) {
 				const failed = gaveUp(info.seq);
 				if (failed) throw new Error(failed.error);
-				const prompt = stationPrompt(rail, station, info, vars, { skills, answerBy: "tool", cwd: env.project });
 				const recent = live(info.seq);
 				const denied = recent.filter((r): r is DeniedRecord => r.t === "denied").map((r) => r.tool);
-				const stalled = recent.findLast((r): r is StallRecord => r.t === "stall")?.reason;
+				const held = has("shown", info.seq) ? undefined : changed;
+				const stalled = recent.findLast((r): r is StallRecord => r.t === "stall")?.reason ?? held;
+				// A station held for a changed rail builds no prompt: the new version may not render it, which must not end the journey.
+				const prompt = held ? "" : stationPrompt(rail, station, info, vars, { skills, answerBy: "tool", cwd: env.project });
 				return wait({ kind: "drive", journey: info.journey, station: info.station, seq: info.seq, prompt, tools: station.tools, output: station.output, shown: has("shown", info.seq), nudged: has("nudge", info.seq), denied, ...(stalled ? { stalled } : {}), ...asideOf(info.seq) });
 			},
 			async spawn(station: SpawnStation, info, vars) {
@@ -279,6 +295,12 @@ export function createHost(input: HookInput, env: Env) {
 				trace(`run ${info.station} exit ${result.status} (${mode})`);
 				return { ok: result.status === 0, code: result.status ?? -1, stdout: clip(result.stdout ?? ""), stderr: clip(result.stderr ?? (result.error?.message ?? "")), sandbox: mode };
 			},
+			tool: async () => {
+				throw new Error("tool stations are not supported in Claude Code");
+			},
+			think: async () => {
+				throw new Error("think stations are not supported in Claude Code");
+			},
 			async ask(station, info, question) {
 				if (!question.choices?.length) throw new Error(`station ${info.station} asks a question without choices`);
 				return wait({ kind: "ask", journey: info.journey, station: info.station, seq: info.seq, title: station.title, question, shown: has("shown", info.seq), ...asideOf(info.seq) });
@@ -293,7 +315,8 @@ export function createHost(input: HookInput, env: Env) {
 			replay,
 			executors,
 			record: (r) => {
-				if (r.t === "pause") return;
+				// Claude Code replays to a waiting step on every hook and keeps its own records of a step in progress.
+				if (r.t === "pause" || r.t === "begin") return;
 				if (write) add(r);
 				if (r.t === "end") end = r;
 			},
@@ -415,18 +438,19 @@ export function createHost(input: HookInput, env: Env) {
 		});
 	}
 
+	/** Aborting reads the logbook leniently, so a torn line cannot keep the owner from ending the journey; its end record starts on a line of its own. */
 	function abort(): string {
-		const current = open();
-		if (!current) return "Nothing to abort.";
-		add({ t: "end", journey: current.start.journey, outcome: "aborted", error: "aborted with /rails:rail abort", at: now() });
-		trace(`abort ${current.start.journey}`);
-		return `Journey ${current.start.journey} of rail ${current.start.rail} closed. Its tool limits no longer apply.`;
+		const start = openStart(book);
+		if (!start) return "Nothing to abort.";
+		if (!readFileSync(book, "utf8").endsWith("\n")) appendFileSync(book, "\n");
+		add({ t: "end", journey: start.journey, outcome: "aborted", error: "aborted with /rails:rail abort", at: now() });
+		trace(`abort ${start.journey}`);
+		return `Journey ${start.journey} of rail ${start.rail} closed. Its tool limits no longer apply.`;
 	}
 
-	/** A rail's stations and input for `/rails:rail check`, each skill marked installed or not. */
+	/** A rail's stations and input for `/rails:rail check`, each skill marked bundled, installed or missing. */
 	function checked(name: string): CheckedRail {
 		const rail = findRail(env.project, name, true, roots);
-		const skills = new Set(installed().keys());
 		const required = new Set(rail.input.required ?? []);
 		return {
 			name: rail.name,
@@ -440,8 +464,12 @@ export function createHost(input: HookInput, env: Env) {
 					? { id, kind: "run", argv: Array.from(station.argv), net: station.net }
 					: station.kind === "ask"
 						? { id, kind: "ask", title: station.title }
+						: station.kind === "tool"
+							? { id, kind: "tool", tool: station.tool }
+							: station.kind === "think"
+								? { id, kind: "think" }
 						// The rail's arrays come from its vm context; Array.from makes them plain arrays of this one.
-						: { id, kind: station.kind, tools: Array.from(station.tools), skills: Array.from(station.skills, (skill) => ({ name: skill, installed: skills.has(skill) })), output: Boolean(station.output) },
+						: { id, kind: station.kind, tools: Array.from(station.tools), skills: Array.from(station.skills, (skill) => skillStatus(rail, skill, installed())), output: Boolean(station.output) },
 			),
 		};
 	}
@@ -562,20 +590,33 @@ export function createHost(input: HookInput, env: Env) {
 						: "No rails. Put one in .claude/rails/<name>/rail.js or ~/.claude/rails/<name>/rail.js.",
 				);
 			}
-			if (word === "check") return show(describeRail(findRail(env.project, rest[0] ?? "", true, roots)));
+			if (word === "check") {
+				const rail = findRail(env.project, rest[0] ?? "", true, roots);
+				const problems = checkListsProblems(rail) ? missing(rail) : [];
+				return show(`${describeRail(rail, installed())}${problems.length ? `\ncannot run here:\n- ${problems.join("\n- ")}` : ""}`);
+			}
 			if (word === "log") return show(logText(rest[0]));
 			if (word === "abort") return show(abort());
 			if (word === "resume") {
-				const state = await advance(false);
+				let state = await advance(false);
 				if (state.kind === "none" || state.kind === "ended") return show("No unfinished journey to resume.");
-				const rail = findRail(env.project, open()?.start.rail ?? "", true, roots);
-				const changed = rail.hash !== open()?.start.hash ? ` The rail changed since the journey started (${open()?.start.hash} → ${rail.hash}); it resumes on the new version.` : "";
+				const current = open();
+				const rail = findRail(env.project, current?.start.rail ?? "", true, roots);
+				const accepted = current ? acceptedHash(current.start, current.mine) : rail.hash;
+				const changed = rail.hash !== accepted ? ` The rail changed since the journey started (${accepted} → ${rail.hash}); it resumes on the new version.` : "";
+				if (state.kind === "drive" && !state.shown && changed) {
+					// The held station is built on the new version without writing anything: if that fails, the journey stays paused.
+					const fresh = await advance(false, false, rail.hash);
+					if (fresh.kind === "ended")
+						return show(`rails: cannot resume rail ${rail.name} on its new version: ${fresh.end.error ?? `it ends the journey (${fresh.end.outcome})`}. The journey stays paused; fix the rail and run /rails:rail resume again, or /rails:rail abort ends it.`);
+					if (fresh.kind !== "none") state = fresh;
+				}
 				// A paused station goes on as an ordinary one: the resume record below lifts the pause.
 				const going = state.kind === "drive" && (state.stalled || state.aside) ? { ...state, stalled: undefined, aside: false } : state;
 				const resumed = `The owner resumed rail ${rail.name}: ${whereText(going)}.${changed}`;
 				if (state.kind === "drive") {
 					if (!state.shown) add({ t: "shown", journey: state.journey, seq: state.seq, at: now() });
-					if (state.stalled || state.aside) add({ t: "resume", journey: state.journey, seq: state.seq, at: now() });
+					if (state.stalled || state.aside || changed) add({ t: "resume", journey: state.journey, seq: state.seq, ...(changed ? { hash: rail.hash } : {}), at: now() });
 					trace(`brief ${state.station} #${state.seq} (resume)`);
 					return context(`${resumed} Work on it now:\n\n${state.prompt}`);
 				}
@@ -591,10 +632,14 @@ export function createHost(input: HookInput, env: Env) {
 			const rail = findRail(env.project, word, true, roots);
 			const value = parseRailInput(rail, tail);
 			const problems = missing(rail);
-			if (problems.length) return show(`rails: rail ${rail.name} cannot run here: ${problems.join("; ")}. Install the skills in .claude/skills/<name>/SKILL.md or ~/.claude/skills/<name>/SKILL.md, or install a plugin that brings them.`);
+			const skillHint = problems.some((problem) => problem.includes(" skill "))
+				? " Install the skills in .claude/skills/<name>/SKILL.md or ~/.claude/skills/<name>/SKILL.md, or install a plugin that brings them."
+				: "";
+			if (problems.length) return show(`rails: rail ${rail.name} cannot run here: ${problems.join("; ")}.${skillHint}`);
 			const journey = begin(rail, value);
 			const next = await advance(false);
 			const started = `The owner started rail ${rail.name} (journey ${journey}).`;
+			if (next.kind === "drive" && next.stalled) return context(`${started} ${pausedText(next)}`);
 			if (next.kind === "drive") {
 				add({ t: "shown", journey: next.journey, seq: next.seq, at: now() });
 				trace(`brief ${next.station} #${next.seq} (command)`);
@@ -637,6 +682,14 @@ export function createHost(input: HookInput, env: Env) {
 		if (state.kind === "none" || state.kind === "ended" || ALWAYS.has(name)) return undefined;
 		// A paused journey holds no limits: the owner may need the agent's help to fix what blocked the station.
 		if (state.kind === "drive" && state.stalled) return undefined;
+		// The module's native subagent reaches this guard as an Agent call of the main loop, also in the owner's turns.
+		if (state.kind === "spawn" && name === "Agent") {
+			const brief = moduleSpawn(state.spawns ?? [], args.prompt);
+			if (brief) {
+				trace(`agent call for #${brief.seq}`);
+				return undefined;
+			}
+		}
 		// Nor do the owner's own turns: the limits keep the rail's agent on its step, not the owner from their session.
 		if (state.aside) return undefined;
 		if (state.kind === "drive" && state.shown) {
@@ -690,6 +743,7 @@ export function createHost(input: HookInput, env: Env) {
 				return told;
 			}
 			if (state.kind === "drive") {
+				if (!state.shown && state.stalled) return { systemMessage: pausedText(state) };
 				if (!state.shown) {
 					// The rails-ui module hands the brief over as a prompt once the turn is over, which prompt() fills in;
 					// a blocked stop would show as "Stop hook reported a problem".
@@ -745,6 +799,11 @@ export function createHost(input: HookInput, env: Env) {
 		return { systemMessage: "rails: the journey took more than 200 steps in one stop" };
 	}
 
+	/** A station held back before its brief went out, because the rail changed under the journey. */
+	function pausedText(state: Extract<Waiting, { kind: "drive" }>): string {
+		return `[rail ${open()?.start.rail} · journey ${state.journey}] paused before station ${state.station}: ${state.stalled}. /rails:rail resume continues on the new version, /rails:rail abort ends the journey.`;
+	}
+
 	async function prompt(): Promise<HookOutput> {
 		const asked = COMMAND.exec(String(input.prompt ?? "").trim());
 		if (asked) return command(asked[1] ?? "");
@@ -755,7 +814,7 @@ export function createHost(input: HookInput, env: Env) {
 			return { hookSpecificOutput: { hookEventName: "UserPromptSubmit", additionalContext: "reason" in told ? told.reason : told.systemMessage } };
 		}
 		const state = await advance(false);
-		if (state.kind === "drive" && !state.shown) {
+		if (state.kind === "drive" && !state.shown && !state.stalled) {
 			// A brief nobody has handed over yet (the module's prompt, or the owner's own) goes with this prompt.
 			add({ t: "shown", journey: state.journey, seq: state.seq, at: now() });
 			trace(`brief ${state.station} #${state.seq} (with a prompt)`);
@@ -780,7 +839,8 @@ export function createHost(input: HookInput, env: Env) {
 		const next = await advance(false);
 		const answered = `The owner answered the rail's question (${state.station}): "${choice}".`;
 		let context = `${answered} End your turn now; the rail continues.`;
-		if (next.kind === "drive" && !next.shown) {
+		if (next.kind === "drive" && !next.shown && next.stalled) context = `${answered} ${pausedText(next)}`;
+		else if (next.kind === "drive" && !next.shown) {
 			add({ t: "shown", journey: next.journey, seq: next.seq, at: now() });
 			trace(`brief ${next.station} #${next.seq} (after answer)`);
 			context = `${answered} The rail continues with the next station:\n\n${next.prompt}`;
@@ -877,6 +937,17 @@ export function createHost(input: HookInput, env: Env) {
 		return state.kind === "spawn" ? (state.spawns ?? []) : [];
 	}
 
+	/**
+	 * The waiting spawn station an Agent call starts, if it is the module's: Claude Code ids it `toolu_plugin_…`, which the
+	 * model cannot produce, and its prompt's first line, the brief's header, names this journey and a station not yet started.
+	 * Without a tool_use_id (an older Claude Code) no call is the module's: its spawn is refused and the stop runs claude -p.
+	 */
+	function moduleSpawn(spawns: SpawnBrief[], prompt: unknown): SpawnBrief | undefined {
+		if (!input.tool_use_id?.startsWith("toolu_plugin_") || typeof prompt !== "string") return undefined;
+		const head = prompt.split("\n", 1)[0];
+		return spawns.find((brief) => !brief.agent && brief.prompt.split("\n", 1)[0] === head);
+	}
+
 	/** The module started a station's subagent. */
 	async function started(args: { seq: number; agent: string; attempt: number }) {
 		const current = open();
@@ -958,6 +1029,43 @@ function askText(state: Extract<Waiting, { kind: "ask" }>): string {
 export async function handle(event: HookEvent, input: HookInput, env: Env): Promise<HookOutput> {
 	const host = createHost(input, env);
 	return host[event]();
+}
+
+/**
+ * What a hook answers when it threw. The guard denies the call while a journey may be open, since letting it through would
+ * lift the station's limits; other hooks, and the guard without a journey, tell the owner and let the session go on.
+ */
+export function failed(event: HookEvent, input: HookInput, env: Env, error: Error): HookOutput {
+	const message = `rails: ${error.message}`;
+	if (event !== "pre" || !mayBeOpen(input, env)) return { systemMessage: message };
+	const reason = `${message}. The rail's guard failed, so it denies tool calls while the journey is open; the owner can end the journey with /rails:rail abort.`;
+	return { hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: reason } };
+}
+
+/** The start record of the logbook's open journey, if any, skipping lines it cannot read. Only for closing a journey, never for replay. */
+function openStart(book: string): { journey: string; rail?: string } | undefined {
+	if (!existsSync(book)) return undefined;
+	const records = readFileSync(book, "utf8")
+		.split("\n")
+		.flatMap((line): { t?: string; journey?: string; rail?: string }[] => {
+			try {
+				return [JSON.parse(line)];
+			} catch {
+				return [];
+			}
+		});
+	const start = records.findLast((r) => r?.t === "start");
+	if (!start?.journey || records.some((r) => r?.t === "end" && r.journey === start.journey)) return undefined;
+	return { journey: start.journey, rail: start.rail };
+}
+
+/** Whether the session's logbook may hold an open journey: lines it cannot read are skipped, and a logbook it cannot read at all counts as open. */
+function mayBeOpen(input: HookInput, env: Env): boolean {
+	try {
+		return openStart(createHost(input, env).book) !== undefined;
+	} catch {
+		return true;
+	}
 }
 
 export type { View } from "./view.ts";

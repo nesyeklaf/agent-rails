@@ -131,6 +131,8 @@ function scripted(work: string, log: Log, frame: object, answers: Record<string,
 			log.calls.push(`ask ${info.station}`);
 			return answers[info.station].shift();
 		},
+		tool: () => Promise.reject(new Error("no tool station in this rail")),
+		think: () => Promise.reject(new Error("no think station in this rail")),
 		today: () => "2026-12-03",
 		now: () => "2026-12-03T10:00:00Z",
 	};

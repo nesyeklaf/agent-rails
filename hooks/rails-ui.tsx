@@ -5,7 +5,7 @@
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register } from 'claude-code'
 
-import type { Answer, CheckedRail, JourneyLog, ListedRail, SpawnBrief, SpawnDone, View } from '../src/claude/view.ts'
+import type { Answer, CheckedRail, CheckedSkill, JourneyLog, ListedRail, SpawnBrief, SpawnDone, View } from '../src/claude/view.ts'
 import type { Band, LogPage } from './state'
 
 /** A journey at a station; at an ask, the view carries the question. */
@@ -197,7 +197,14 @@ function foldProblems(problems: string[]): string[] {
   return [...(skills.size ? [`skill${skills.size === 1 ? '' : 's'} missing: ${[...skills].join(', ')}`] : []), ...other]
 }
 
-/** `/rails:rail check <name>`: the rail's input and its stations as a tree, each skill marked installed or missing. */
+function skillText(skill: CheckedSkill): string {
+  if (skill.status === 'missing') return `${skill.name} ✗ missing`
+  if (skill.status === 'installed') return `${skill.name} ✓`
+  if (skill.status === 'not known yet') return `${skill.name} ? not known yet`
+  return `${skill.name} ✓ bundled${skill.differs ? ` (differs from ${skill.differs}${skill.reason ? `: ${skill.reason}` : ''})` : ''}`
+}
+
+/** `/rails:rail check <name>`: the rail's input and its stations as a tree, each skill marked bundled, installed or missing. */
 function checkText(rail: CheckedRail): string {
   const width = Math.max(...rail.stations.map(station => station.id.length))
   const rows = rail.stations.map((station, i) => {
@@ -205,9 +212,11 @@ function checkText(rail: CheckedRail): string {
     let what: string
     if (station.kind === 'run') what = `run · ${station.argv.join(' ')}${station.net ? ' · network' : ''}`
     else if (station.kind === 'ask') what = `ask · ${station.title}`
+    else if (station.kind === 'tool') what = `tool · ${station.tool} · not supported in Claude Code`
+    else if (station.kind === 'think') what = 'think · → value · not supported in Claude Code'
     else {
       const parts = [station.kind, `tools: ${station.tools.join(', ') || 'none'}`]
-      if (station.skills.length) parts.push(`skills: ${station.skills.map(skill => `${skill.name} ${skill.installed ? '✓' : '✗ missing'}`).join(', ')}`)
+      if (station.skills.length) parts.push(`skills: ${station.skills.map(skillText).join(', ')}`)
       if (station.output) parts.push('→ value')
       what = parts.join(' · ')
     }
@@ -419,6 +428,7 @@ async function startSpawns($: EngineInterface): Promise<void> {
   try {
     for (const brief of (await engine<SpawnBrief[]>($, 'spawns')) ?? []) {
       if (brief.agent) continue
+      // The engine's guard knows this Agent call as ours by its toolu_plugin_ id and the brief's first line, which names the station.
       const started = await $.agent.spawn({ prompt: brief.prompt, description: `${brief.rail} › ${brief.station}`, subagentType: native.type })
       if (!started.agentId) {
         $.ui.log(`rails spawn refused: ${'deny' in started ? started.deny : 'no agent'}`, { to: 'debug' })

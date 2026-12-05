@@ -1,0 +1,28 @@
+{
+  "host": "pi",
+  "task": "timeout-ms",
+  "rail": "timeout-ms",
+  "model": "anthropic/claude-haiku-5-5",
+  "thinking": "high",
+  "piVersion": "1.8.0",
+  "startedAt": "2026-12-05T12:58:16.372Z",
+  "seconds": 9.792,
+  "outcome": "done",
+  "usage": {
+    "input": 10,
+    "output": 1472,
+    "cacheRead": 14986,
+    "cacheWrite": 4084
+  },
+  "subagentUsage": {
+    "input": 0,
+    "output": 0,
+    "cacheRead": 0,
+    "cacheWrite": 0
+  },
+  "answers": [],
+  "check": {
+    "exitCode": 0,
+    "output": "timeout-ms: ok"
+  }
+}

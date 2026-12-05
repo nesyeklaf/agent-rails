@@ -1,0 +1,35 @@
+{
+  "host": "pi",
+  "task": "release-prep",
+  "rail": "release-prep",
+  "model": "anthropic/claude-haiku-5-5",
+  "thinking": "high",
+  "thinkingObserved": "high",
+  "thinkingObservedFrom": "session log 2026-12-05T12-53-47-066Z_01a24644-8bb8-7191-a656-320ab9a90ae3.jsonl, backfilled 2026-12-05",
+  "piVersion": "1.8.0",
+  "startedAt": "2026-12-05T12:53:46.305Z",
+  "seconds": 65.263,
+  "outcome": "done",
+  "usage": {
+    "input": 64,
+    "output": 10205,
+    "cacheRead": 332384,
+    "cacheWrite": 25960
+  },
+  "subagentUsage": {
+    "input": 0,
+    "output": 0,
+    "cacheRead": 0,
+    "cacheWrite": 0
+  },
+  "answers": [
+    {
+      "question": "[release-prep] Release 1.5.0?\n\nFixed for the failing tests:\n- src/parse.js: parseLedger now splits the text on /\\r?\\n/ instead of \\n, so Windows (CRLF) line endings no longer leave a stray \\r in the categories.\n- src/report.js: monthOf now adds 1 to getUTCMonth() (which is 0-based), so months are labelled 01-12 instead of 00-11 in monthlyTotals and the summary.\n\nTODOs to do before the release:\nsrc/report.js:13 [bug] when two categories have the same total, put them in alphabetical order, so the report reads the same whatever order the ledger lists them in. (Comment continues on line 14.)\nsrc/money.js:10 [feature] group the euros in thousands with commas, so 123456789 cents read \"1,234,567.89\".\nsrc/parse.js:26 [cleanup] delete parseLegacyLine. The \"date;category;cents\" format went away in 1.2.0 and nothing calls this any more.",
+      "answer": "Release — do the TODOs, bump to 1.5.0, write the changelog"
+    }
+  ],
+  "check": {
+    "exitCode": 0,
+    "output": "release-prep: ok"
+  }
+}
