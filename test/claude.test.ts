@@ -2,7 +2,7 @@
 // for spawn stations; the real hooks in real Claude Code are checked by hand (see the PR) and in e2e.
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { appendFileSync, chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { test } from "node:test";
@@ -236,7 +236,12 @@ test("with native subagents, the stop leaves a spawn station to the module, whic
 	assert.doesNotMatch(book, /"t":"begin"/, "the replays that reach the waiting spawn step add nothing to the logbook");
 });
 
-test("with native subagents, the guard lets the module's Agent call through once by its token, and denies the model's own", async () => {
+/** Claude Code's id of a call a plugin makes ($.agent.spawn included); the model's own calls have toolu_01… ids. */
+const PLUGIN_ID = "toolu_plugin_45ce1b6ef0ab4e9695ede57b48e670bc";
+const MODEL_ID = "toolu_01C9HCS13XLtmCtQqX9aTmXU";
+
+/** A journey of the proto rail waiting at its spawn station (#3 review), with native subagents on. */
+async function atSpawn() {
 	const { env, hook, tool, project } = setup();
 	const input = { session_id: "s1", cwd: project };
 	const call = (command: "spawns" | "spawned" | "spawn-done" | "native", args: unknown = {}) => agents({ ...input, args: JSON.stringify(args) }, env, command);
@@ -250,22 +255,69 @@ test("with native subagents, the guard lets the module's Agent call through once
 	await hook("prompt", { prompt: "Next station: proto › write" });
 	await tool(SUBMIT, { value: { path: "NOTES.md" } });
 	await hook("stop");
-	const agentCall = (prompt: string, subagent_type = "rails:station") => tool("Agent", { description: "proto › review", prompt, subagent_type });
-	assert.match(reasonOf(await agentCall("Review NOTES.md.")), /continues when your turn ends/, "before the module asks for its briefs, no call is the module's");
+	/** An Agent call as PreToolUse sees it: the module's has a toolu_plugin_ id, the model's a toolu_01 one. */
+	const agentCall = (prompt: string, id: string | undefined, subagent_type = "rails:station") =>
+		hook("pre", { tool_name: "Agent", tool_input: { description: "proto › review", prompt, subagent_type }, ...(id ? { tool_use_id: id } : {}) });
+	return { env, hook, call, agentCall };
+}
 
-	const [brief] = (await call("spawns")) as { seq: number; prompt: string; token?: string }[];
-	assert.match(brief?.token ?? "", /^[0-9a-f]{32}$/, "each station still to start gets a one-time token");
-	assert.match(reasonOf(await agentCall(brief?.prompt ?? "")), /continues when your turn ends/, "the model's own call with the station's brief and rails:station");
-	assert.match(reasonOf(await agentCall("Review NOTES.md.", "general-purpose")), /continues when your turn ends/, "the model's own call of another agent");
-	assert.match(reasonOf(await agentCall(`[rails spawn ${"0".repeat(32)}]\n${brief?.prompt}`)), /continues when your turn ends/, "a made-up token");
+test("with native subagents, the guard lets the module's Agent call through by its plugin id while the station waits, and denies the model's own", async () => {
+	const { env, call, agentCall } = await atSpawn();
+	const [brief] = (await call("spawns")) as { seq: number; prompt: string }[];
+	const prompt = brief?.prompt ?? "";
+	assert.match(prompt, /^\[rail proto · station review · journey j-\w+\]\n/, "the brief's first line names the journey and the station");
+	assert.match(reasonOf(await agentCall(prompt, MODEL_ID)), /continues when your turn ends/, "the model's own call with a copy of the module's prompt");
+	assert.match(reasonOf(await agentCall(prompt, MODEL_ID, "general-purpose")), /continues when your turn ends/, "the model's own call of another agent");
+	assert.match(reasonOf(await agentCall(prompt, undefined)), /continues when your turn ends/, "without a tool_use_id (an older Claude Code) the call is refused, so the stop runs claude -p");
+	assert.match(reasonOf(await agentCall(prompt.replace(/journey j-\w+/, "journey j-000000"), PLUGIN_ID)), /continues when your turn ends/, "a plugin's call for another journey");
+	assert.match(reasonOf(await agentCall("Review NOTES.md.", PLUGIN_ID)), /continues when your turn ends/, "a plugin's call that names no station");
 
-	const sent = `[rails spawn ${brief?.token}]\n${brief?.prompt}`;
-	assert.equal(await agentCall(sent), undefined, "the module's call with its token goes through");
-	assert.match(reasonOf(await agentCall(sent)), /continues when your turn ends/, "the token is used up");
+	assert.equal(await agentCall(prompt, PLUGIN_ID), undefined, "the module's call goes through");
 	await call("spawned", { seq: 3, agent: "a1", attempt: 1 });
 	const records = readFileSync(join(env.dataDir, "journeys", "s1.jsonl"), "utf8").split("\n").filter(Boolean).map((line) => JSON.parse(line));
 	assert.deepEqual(records.filter((r) => r.t === "agent").map((r) => [r.seq, r.agent, r.attempt]), [[3, "a1", 1]]);
-	assert.equal(((await call("spawns")) as { token?: string }[])[0]?.token, undefined, "a started station gets no token");
+	assert.match(reasonOf(await agentCall(prompt, PLUGIN_ID)), /continues when your turn ends/, "once the station started, a second call for it is denied");
+	assert.equal(existsSync(join(env.dataDir, "journeys", "s1.tokens")), false, "no authorization state on disk");
+});
+
+test("with native subagents, after an aside and a resume the module's call goes through again, the model's copy still not", async () => {
+	const { hook, call, agentCall } = await atSpawn();
+	const [brief] = (await call("spawns")) as { prompt: string }[];
+	const prompt = brief?.prompt ?? "";
+	assert.match(reasonOf(await hook("prompt", { prompt: "what is this rail doing?" })), /This turn is theirs/);
+	assert.equal(await agentCall(prompt, PLUGIN_ID), undefined, "the module's call during the aside");
+	await call("spawned", { seq: 3, agent: "a1", attempt: 1 });
+	assert.match(reasonOf(await hook("prompt", { prompt: "/rails:rail resume" })), /End your turn now/);
+	assert.match(reasonOf(await agentCall(prompt, MODEL_ID)), /continues when your turn ends/, "after the resume the model's copy of the old call is denied");
+	assert.equal(await agentCall(prompt, PLUGIN_ID), undefined, "the resume starts the station again: the module's new call goes through");
+	await call("spawned", { seq: 3, agent: "b1", attempt: 1 });
+	assert.match(reasonOf(await agentCall(prompt, PLUGIN_ID)), /continues when your turn ends/, "and only until its agent started");
+});
+
+test("with native subagents, the module's calls for two parallel stations go through, each until its agent started", async () => {
+	const { env, hook, tool, project } = setup();
+	const input = { session_id: "s1", cwd: project };
+	const call = (command: "spawns" | "spawned" | "native", args: unknown = {}) => agents({ ...input, args: JSON.stringify(args) }, env, command);
+	mkdirSync(join(project, ".claude", "rails", "pair"), { recursive: true });
+	writeFileSync(
+		join(project, ".claude", "rails", "pair", "rail.js"),
+		`export default rail({ description: "Two lenses.", modelInvocation: true, input: {}, stations: { a: spawn("a", { tools: ["read"] }), b: spawn("b", { tools: ["read"] }) }, async run(j) { return await Promise.all([j.spawn("a"), j.spawn("b")]); } });\n`,
+	);
+	writeFileSync(join(project, ".claude", "rails", "pair", "briefs.md"), "## a\n\nLens a.\n\n## b\n\nLens b.\n");
+	await view(input, env, "attach");
+	await call("native", { on: true });
+	await tool(BOARD, { rail: "pair", input: {} });
+	await hook("stop");
+	const agentCall = (prompt: string, id: string) => hook("pre", { tool_name: "Agent", tool_input: { description: "pair", prompt, subagent_type: "rails:station" }, tool_use_id: id });
+	const [a, b] = ((await call("spawns")) as { prompt: string }[]).map((brief) => brief.prompt);
+	assert.match(reasonOf(await agentCall(a ?? "", MODEL_ID)), /continues when your turn ends/);
+	assert.equal(await agentCall(a ?? "", PLUGIN_ID), undefined);
+	assert.equal(await agentCall(b ?? "", `${PLUGIN_ID}0`), undefined);
+	await call("spawned", { seq: 0, agent: "x", attempt: 1 });
+	assert.match(reasonOf(await agentCall(a ?? "", PLUGIN_ID)), /continues when your turn ends/, "a started");
+	assert.equal(await agentCall(b ?? "", PLUGIN_ID), undefined, "b still waits");
+	await call("spawned", { seq: 1, agent: "y", attempt: 1 });
+	assert.match(reasonOf(await agentCall(b ?? "", PLUGIN_ID)), /continues when your turn ends/, "b started");
 });
 
 test("with native subagents, resume starts a station's subagent again, and the old one's answer no longer counts", async () => {
@@ -567,6 +619,34 @@ test("the hook process answers on stdout (view too), stays silent in a subagent,
 	const broken = run("view", { session_id: "p1" });
 	assert.equal(broken.status, 1, "a view that fails exits non-zero, for the module to show");
 	assert.match(broken.stderr, /^rails: /);
+});
+
+test("the hook process denies a tool call when the guard fails while a journey is open, and only then", () => {
+	const { base, project } = setup();
+	const run = (event: string, input: object) =>
+		spawnSync(process.execPath, ["--experimental-strip-types", "--no-warnings", join(ROOT, "src/claude/hook.ts"), event], {
+			input: JSON.stringify(input),
+			encoding: "utf8",
+			env: { ...process.env, CLAUDE_PROJECT_DIR: project, CLAUDE_PLUGIN_DATA: join(base, "data") },
+		});
+	const pre = (session: string, tool_name: string) => JSON.parse(run("pre", { session_id: session, tool_name, tool_input: {}, tool_use_id: "toolu_01C9HCS13XLtmCtQqX9aTmXU" }).stdout || "{}");
+	const book = (session: string) => join(base, "data", "journeys", `${session}.jsonl`);
+
+	mkdirSync(join(base, "data", "journeys"), { recursive: true });
+	writeFileSync(book("free"), "{");
+	assert.match(pre("free", "Read").systemMessage, /^rails: /, "without an open journey a failure is a message, and the call passes");
+
+	run("pre", { session_id: "torn", tool_name: BOARD, tool_input: { rail: "one" } });
+	appendFileSync(book("torn"), '{"t":"ca');
+	const torn = pre("torn", "Agent").hookSpecificOutput;
+	assert.equal(torn?.permissionDecision, "deny", "a torn logbook while a journey is open denies the call");
+	assert.match(torn?.permissionDecisionReason, /^rails: .*\/rails:rail abort/);
+
+	run("pre", { session_id: "gone", tool_name: BOARD, tool_input: { rail: "one" } });
+	writeFileSync(join(project, ".claude", "rails", "one", "rail.js"), "broken(");
+	assert.equal(pre("gone", "Read").hookSpecificOutput?.permissionDecision, "deny", "a rail that no longer loads denies the call while its journey is open");
+	assert.match(JSON.parse(run("prompt", { session_id: "gone", prompt: "/rails:rail abort" }).stdout).hookSpecificOutput.additionalContext, /closed/, "the owner can abort it");
+	assert.equal(run("pre", { session_id: "gone", tool_name: "Read", tool_input: {} }).stdout, "", "after the abort the call passes");
 });
 
 test("the hook process answers an unknown command with a usage line and exit 2, before it reads stdin", () => {

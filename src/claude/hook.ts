@@ -4,7 +4,7 @@ import { appendFileSync, mkdirSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { agents, answer, type Env, handle, view } from "./host.ts";
+import { agents, answer, type Env, failed, handle, view } from "./host.ts";
 
 // Checked before stdin is read: a mistyped command gets a usage line, not a confusing message from deep inside.
 const commands = ["pre", "stop", "prompt", "session", "view", "attach", "asking", "answer", "spawns", "spawned", "spawn-done", "native"] as const;
@@ -56,6 +56,6 @@ if (event === "spawns" || event === "spawned" || event === "spawn-done" || event
 		if (output) process.stdout.write(JSON.stringify(output));
 	} catch (error) {
 		trace?.(`error ${(error as Error).stack?.split("\n").slice(0, 3).join(" | ")}`);
-		// A hook that fails would end the turn without a word; the owner sees why instead.
-		process.stdout.write(JSON.stringify({ systemMessage: `rails: ${(error as Error).message}` }));
+		// A hook that fails would end the turn without a word; the owner sees why instead, and the guard denies the call.
+		process.stdout.write(JSON.stringify(failed(event, input, env, error as Error)));
 	}

@@ -22,7 +22,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Each entry nam
 - The roadmap moved from `docs/roadmap/README.md` to [ROADMAP.md](ROADMAP.md) as Now-Next-Later; M11 merged into M6.
 ### Removed
 ### Fixed
-- Claude Code: the tool guard lets the rails-ui module's `Agent` call through, so a spawn station runs as a native subagent again instead of falling back to `claude -p`; `hook.ts spawns` hands the module a one-time token per station, which the module puts in the call's prompt and the guard uses up. The model's own `Agent` calls at a spawn step, `rails:station` included, stay denied.
+- Claude Code: the tool guard lets the rails-ui module's `Agent` call through, so a spawn station runs as a native subagent again instead of falling back to `claude -p`. The guard knows the call by the `toolu_plugin_` id Claude Code gives a plugin's calls and by the brief's first line, which names the journey and a station not yet started. The model's own `Agent` calls at a spawn step, `rails:station` and copies of the brief included, stay denied. A Claude Code that sends no `tool_use_id` falls back to `claude -p`. A guard that throws while a journey is open now denies the call; before, the call went through.
 - pi: a spawn station run as a child pi (without pi-subagents, or with `RAILS_SPAWN_VIA=child`) logs the child's token usage, so `/rail log` and the bench's `subagentUsage` count it; before, it logged none.
 - A value with a number JSON cannot hold (such as `1e999`) is refused instead of stored as null.
 

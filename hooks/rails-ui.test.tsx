@@ -247,7 +247,7 @@ function nativeScene(on: On, view: View) {
     const args = JSON.parse(e.init?.stdin ?? '{}').args
     if (command !== 'view' && command !== 'attach') seen.calls.push(`${command} ${args ?? ''}`.trim())
     const reply =
-      command === 'spawns' ? [{ seq: 2, rail: 'move-37', station: 'judge', prompt: 'Judge it.', tools: ['Read'], attempt: 1, token: 't1' }]
+      command === 'spawns' ? [{ seq: 2, rail: 'move-37', station: 'judge', prompt: 'Judge it.', tools: ['Read'], attempt: 1 }]
       : command === 'spawn-done' ? ((state.view = { ...DRIVE, station: 'write', seq: 3 }), { kind: 'done' })
       : command === 'native' || command === 'spawned' ? {}
       : state.view
@@ -285,7 +285,7 @@ test('with background agents, a spawn station starts as a native subagent; one r
   expect(seen.calls).toEqual(['native {"on":true}'])
   expect(await bandText($)).toContain('1 subagent in the background')
   await $.turn.complete(TURN)
-  expect(seen.spawned).toEqual([{ prompt: '[rails spawn t1]\nJudge it.', description: 'move-37 › judge' }])
+  expect(seen.spawned).toEqual([{ prompt: 'Judge it.', description: 'move-37 › judge' }])
   expect(seen.calls.slice(1)).toEqual(['spawns', 'native {"on":false}'])
   expect(seen.submitted).toEqual(['Next station: move-37 › judge'])
 })
