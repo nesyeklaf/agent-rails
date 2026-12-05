@@ -36,5 +36,6 @@ Public suites ask whether an agent can solve a task once: SWE-bench Pro and Deep
 
 ## How the claim is judged (owner, 2026-12-05)
 
-1. The median saving over the ten tasks, each task's saving the mean of its two runs; every category's number in the README, none left out.
+1. The median saving over the ten tasks, each task's saving 1 − the mean agreed count of its autopilot runs over the mean of its plain runs; every category's number in the README, none left out.
+   A task counts only with at least two runs per rail on the suite's model, thinking (as asked for and as pi logged it) and registered fixture, every such run not excluded passing its check; otherwise it is not shown.
 2. The date stays 2026-12-19 ([kill criteria](../hypothesis.md#kill-criteria)); a task not measured by then counts as not shown.

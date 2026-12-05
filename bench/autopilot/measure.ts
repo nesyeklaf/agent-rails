@@ -2,7 +2,7 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { join, relative, sep } from "node:path";
 import { records } from "../../src/journal.ts";
-import type { Suite } from "./suite.ts";
+import { resultPath, type Suite, type SuiteTask } from "./suite.ts";
 
 export type Usage = { input: number; output: number; cacheRead: number; cacheWrite: number };
 
@@ -22,14 +22,19 @@ export type RunResult = {
 	/** Tools added to pi's default tools for the rail's tool stations; the rail pays for declaring them. */
 	addedTools?: string[];
 	model: string;
-	/** The thinking level the run's pi used: --thinking, else the owner's default level, else "pi default"; older result files lack it. */
+	/** The thinking level the bench asked pi for: --thinking, else the owner's default level, else "pi default"; older result files lack it. */
 	thinking?: string;
+	/** The thinking levels pi's session file logged, in order and joined by ", " (see observedThinking); a run counts for
+	 * the claim only when this is the suite's level. Older result files lack it. */
+	thinkingObserved?: string;
+	/** Where thinkingObserved came from when it was added to the result file later, from the run's session log. */
+	thinkingObservedFrom?: string;
 	piVersion: string;
 	startedAt: string;
 	seconds: number;
 	/** done, failed, paused or aborted: what the journey's notice said; "no outcome" when pi gave none. */
 	outcome: string;
-	/** The session's assistant messages plus the subagents. */
+	/** The session's assistant messages and compactions plus the subagents. */
 	usage: Usage;
 	subagentUsage: Usage;
 	/** Dollars, summed over `stations`; older result files lack both. */
@@ -76,34 +81,68 @@ export function subagentUsage(entries: readonly unknown[]): Usage {
 	return total;
 }
 
-type SessionEntry = { type?: string; message?: { role?: string; usage?: Partial<Usage> & { cost?: { total?: number } } } };
+type PaidUsage = Partial<Usage> & { cost?: { total?: number } };
+type SessionEntry = { type?: string; thinkingLevel?: string; usage?: PaidUsage; message?: { role?: string; thinkingLevel?: string; usage?: PaidUsage } };
 
-/** Usage per station from the session file's entries in order: the assistant messages since the previous call record go to
- * that record's station; a think or spawn record's own usage is an entry of its own. Messages after the last call
- * record go to station "(none)". */
+/** The usage pi's compaction entries carry: the model calls that wrote their summaries, in no assistant message. */
+function compactionUsage(entries: readonly unknown[]): Usage {
+	const total = zero();
+	for (const entry of entries as SessionEntry[]) if (entry.type === "compaction" && entry.usage) add(total, entry.usage);
+	return total;
+}
+
+/** A run's usage: the assistant messages of pi's RPC events, the compactions and the subagents of its session file. */
+export function runUsage(events: readonly unknown[], entries: readonly unknown[]): Usage {
+	return addUsage(addUsage(sessionUsage(events), compactionUsage(entries)), subagentUsage(entries));
+}
+
+/** The thinking levels pi used, from the session file's thinking_level_change entries and its assistant messages, each
+ * level once in the order first seen and joined by ", "; undefined when none is logged. */
+export function observedThinking(entries: readonly unknown[]): string | undefined {
+	const levels: string[] = [];
+	for (const entry of entries as SessionEntry[]) {
+		const level = entry.type === "thinking_level_change" ? entry.thinkingLevel : entry.type === "message" && entry.message?.role === "assistant" ? entry.message.thinkingLevel : undefined;
+		if (level && !levels.includes(level)) levels.push(level);
+	}
+	return levels.length ? levels.join(", ") : undefined;
+}
+
+/** Usage per station from the session file's entries in order: the assistant messages and compactions since the previous
+ * call record go to that record's station (a compaction is no turn); a think or spawn record's own usage is an entry of
+ * its own. Messages after the last call record go to station "(none)". */
 export function stationUsage(entries: readonly unknown[]): StationUsage[] {
 	const stations: StationUsage[] = [];
 	const fresh = () => ({ ...zero(), turns: 0, cost: 0 });
 	let session = fresh();
+	let compacted = false;
+	const pay = (usage: PaidUsage) => {
+		add(session, usage);
+		session.cost += usage.cost?.total ?? 0;
+	};
 	for (const entry of entries as SessionEntry[]) {
 		const usage = entry.message?.usage;
 		if (entry.type === "message" && entry.message?.role === "assistant" && usage) {
-			add(session, usage);
+			pay(usage);
 			session.turns += 1;
-			session.cost += usage.cost?.total ?? 0;
+			continue;
+		}
+		if (entry.type === "compaction" && entry.usage) {
+			pay(entry.usage);
+			compacted = true;
 			continue;
 		}
 		const [record] = records([entry as Parameters<typeof records>[0][number]]);
 		if (record?.t !== "call") continue;
 		const { station, kind } = record;
-		if (session.turns || !record.usage) stations.push({ station, kind, where: "session", ...session });
+		if (session.turns || compacted || !record.usage) stations.push({ station, kind, where: "session", ...session });
 		if (record.usage) {
 			const own = record.usage;
 			stations.push({ station, kind, where: kind === "spawn" ? "spawn" : "think", ...add(zero(), own), turns: own.turns ?? 0, cost: own.cost ?? 0 });
 		}
 		session = fresh();
+		compacted = false;
 	}
-	if (session.turns) stations.push({ station: "(none)", kind: "none", where: "session", ...session });
+	if (session.turns || compacted) stations.push({ station: "(none)", kind: "none", where: "session", ...session });
 	return stations;
 }
 
@@ -139,15 +178,36 @@ const passing = (runs: readonly RunResult[]) => runs.filter((run) => run.check.e
 const percent = (share: number) => `${share < 0 ? "−" : ""}${(Math.abs(share) * 100).toFixed(1)} %`;
 const row = (cells: string[]) => `| ${cells.join(" | ")} |`;
 
+/** The runs per rail a task's saving needs. */
+const RUNS_PER_RAIL = 2;
+
 const COLUMNS = ["task", "category", "rail", "model", "passed", "runs (agreed count)", "agreed count", "with cache writes", "input", "output", "cache read", "cache write", "main turns", "think", "spawn", "cost", "time"];
 
 /** A file without `thinking` is not on the suite's model. */
 const onSuiteModel = (suite: Suite, run: RunResult) => run.model === suite.model && run.thinking === suite.thinking;
-const exclusion = (suite: Suite, run: ReadResult) => suite.excluded?.find((entry) => entry.file === run.file);
+const exclusion = (suite: Suite, run: ReadResult) => suite.excluded?.find((entry) => run.file !== undefined && resultPath(entry.file) === resultPath(run.file));
+/** The fixture whose runs count: suite.json's for the task, else B. */
+const registeredFixture = (suite: Suite, task: string) => suite.tasks.find((entry) => entry.name === task)?.fixture ?? "fixture-b";
+/** A result file without `fixture` ran in its task's one `fixture`. */
+const fixtureOf = (run: RunResult) => run.fixture ?? "fixture";
+
+/** Why a run on the suite's model does not count for the claim, or undefined when it does; excluded runs aside. */
+function notCounted(suite: Suite, run: RunResult): string | undefined {
+	const registered = registeredFixture(suite, run.task);
+	if (fixtureOf(run) !== registered) return `${fixtureOf(run)}, registered ${registered} (not counted)`;
+	if (run.thinkingObserved === undefined) return "thinking observed: not recorded (not counted)";
+	if (run.thinkingObserved !== suite.thinking) return `thinking observed ${run.thinkingObserved}, requested ${run.thinking} (not counted)`;
+	return undefined;
+}
+
+/** The runs that count for the claim: on the suite's model and thinking, the registered fixture and the observed thinking, not excluded. */
+const counts = (suite: Suite, run: ReadResult) => onSuiteModel(suite, run) && !notCounted(suite, run) && !exclusion(suite, run);
 
 function categoryOf(suite: Suite, task: string): string {
 	const registered = suite.tasks.find((entry) => entry.name === task);
-	return !registered ? "not registered" : registered.holdout ? "holdout" : (registered.category ?? "–");
+	if (!registered) return "not registered";
+	if (registered.holdout) return "holdout";
+	return `${registered.category ?? "–"}${registered.earlier ? " (earlier)" : ""}`;
 }
 
 /** A sum over a run's stations of one kind; undefined for an older result file without stations. */
@@ -155,8 +215,8 @@ function stationSum(run: RunResult, where: StationUsage["where"], pick: (station
 	return run.stations?.filter((station) => station.where === where).reduce((sum, station) => sum + pick(station), 0);
 }
 
-/** Every registered task, then any other task in the results: one row per rail, model and thinking, marked when not the
- * suite's, "not run" for a registered task without results. Each run's agreed count, excluded runs marked, and the medians
+/** Every registered task, then any other task in the results: one row per rail, model, thinking, fixture and observed
+ * thinking, marked when not the suite's or not counted, "not run" for a registered task without results. Each run's agreed count, excluded runs marked, and the medians
  * of the passing runs that are not excluded; then the excluded runs' reasons, then the savings. */
 export function table(results: readonly ReadResult[], suite: Suite): string {
 	const lines = [row(COLUMNS), row(COLUMNS.map(() => "---"))];
@@ -165,7 +225,7 @@ export function table(results: readonly ReadResult[], suite: Suite): string {
 	for (const task of [...suite.tasks.map((entry) => entry.name), ...others]) {
 		const groups = new Map<string, RunResult[]>();
 		for (const result of results.filter((run) => run.task === task)) {
-			const key = [result.rail, result.model, result.thinking ?? ""].join(" | ");
+			const key = [result.rail, result.model, result.thinking ?? "", fixtureOf(result), result.thinkingObserved ?? ""].join(" | ");
 			groups.set(key, [...(groups.get(key) ?? []), result]);
 		}
 		if (!groups.size) lines.push(row([task, categoryOf(suite, task), "–", "–", "not run", ...COLUMNS.slice(5).map(() => "–")]));
@@ -178,7 +238,8 @@ export function table(results: readonly ReadResult[], suite: Suite): string {
 			const included = runs.filter((run) => !exclusion(suite, run));
 			const passed = passing(included);
 			const left = runs.length - included.length;
-			const model = onSuiteModel(suite, runs[0]) ? runs[0].model : `${runs[0].model}, thinking ${runs[0].thinking ?? "not recorded"} (not the suite's model)`;
+			const marked = onSuiteModel(suite, runs[0]) ? notCounted(suite, runs[0]) : `thinking ${runs[0].thinking ?? "not recorded"} (not the suite's model)`;
+			const model = marked ? `${runs[0].model}, ${marked}` : runs[0].model;
 			const medianOf = (pick: (run: RunResult) => number | undefined, format = (value: number) => String(Math.round(value))) => {
 				const values = passed.map(pick);
 				return values.length && values.every((value) => value !== undefined) ? format(median(values as number[])) : "–";
@@ -210,46 +271,56 @@ export function table(results: readonly ReadResult[], suite: Suite): string {
 	return `${lines.join("\n")}\n\n${savings(results, suite)}`;
 }
 
-/** The claim (owner, 2026-12-05): a task's saving is 1 − the mean count of its autopilot rail's passing runs over the mean
- * of its plain rail's, counting only runs on the suite's model and thinking that are not excluded; a category's number and
- * the suite's are the medians over their tasks, by the agreed count and with cache writes. Holdouts are left out. */
+/** The claim (owner, 2026-12-05): a task's saving is 1 − the mean count of its autopilot rail's runs over the mean of its
+ * plain rail's. A task is shown only with at least two runs per rail that count (counts) and every one of them passed its
+ * check. A category's number and the suite's are the medians over their shown tasks, by the agreed count and with cache
+ * writes; the suite is judged only when all its tasks are shown. Holdouts are left out; earlier tasks get a table of their own. */
 function savings(results: readonly ReadResult[], suite: Suite): string {
-	const tasks = suite.tasks.filter((task) => !task.holdout);
-	const counted = results.filter((run) => onSuiteModel(suite, run) && !exclusion(suite, run));
-	const lines = [
-		`Saving on the suite's model (${suite.model}, thinking ${suite.thinking}), excluded runs left out: 1 − the autopilot rail's mean count over the plain rail's, each the mean of its passing runs. Positive is fewer tokens, − more. By the agreed count (input + output + cache read, subagents included), and with cache writes added.`,
-		"",
-		row(["task", "category", "plain: mean agreed count", "autopilot: mean agreed count", "saving (agreed count)", "saving with cache writes"]),
-		row(Array(6).fill("---")),
-	];
+	const claimed = suite.tasks.filter((task) => !task.holdout && !task.earlier);
+	const earlier = suite.tasks.filter((task) => !task.holdout && task.earlier);
+	const counted = results.filter((run) => counts(suite, run));
+	const header = [row(["task", "category", "plain: mean agreed count", "autopilot: mean agreed count", "saving (agreed count)", "saving with cache writes"]), row(Array(6).fill("---"))];
 	const shown: { category: string; agreed: number; withWrites: number }[] = [];
-	for (const task of tasks) {
+	const taskRow = (task: SuiteTask, claim: boolean) => {
 		const ran = (rail: string) => counted.filter((run) => run.task === task.name && run.rail === rail);
 		const [plainRan, autopilotRan] = [ran(task.name), ran("autopilot")];
 		const [plain, autopilot] = [passing(plainRan), passing(autopilotRan)];
 		const meanOf = (runs: RunResult[], count: (usage: Usage) => number) => mean(runs.map((run) => count(run.usage)));
 		const saving = (count: (usage: Usage) => number) => 1 - meanOf(autopilot, count) / meanOf(plain, count);
 		const count = (runs: RunResult[]) => (runs.length ? String(Math.round(meanOf(runs, agreed))) : "–");
+		const fewest = Math.min(plainRan.length, autopilotRan.length);
+		let cell: string | undefined;
+		if (!fewest) cell = "not run";
+		else if (plain.length < plainRan.length || autopilot.length < autopilotRan.length) cell = "failed check";
+		else if (fewest < RUNS_PER_RAIL) cell = `not run (${fewest} of ${RUNS_PER_RAIL} runs)`;
 		let cells: string[];
-		if (!plainRan.length || !autopilotRan.length) cells = ["not run", "not run"];
-		else if (!plain.length || !autopilot.length) cells = ["not shown", "not shown"];
+		if (cell) cells = [cell, cell];
 		else {
 			const entry = { category: task.category ?? "", agreed: saving(agreed), withWrites: saving(withWrites) };
-			shown.push(entry);
+			if (claim) shown.push(entry);
 			cells = [percent(entry.agreed), percent(entry.withWrites)];
 		}
-		lines.push(row([task.name, task.category ?? "–", count(plain), count(autopilot), ...cells]));
-	}
+		return row([task.name, task.category ?? "–", count(plain), count(autopilot), ...cells]);
+	};
+	const lines = [
+		`Saving on the suite's model (${suite.model}, thinking ${suite.thinking} as requested and observed, its registered fixture), excluded runs left out: 1 − the autopilot rail's mean count over the plain rail's. A task is shown with at least ${RUNS_PER_RAIL} such runs per rail, all passing their check; failed check when one did not. Positive is fewer tokens, − more. By the agreed count (input + output + cache read, subagents included), and with cache writes added.`,
+		"",
+		...header,
+		...claimed.map((task) => taskRow(task, true)),
+	];
 	const medianSaving = (entries: typeof shown, pick: (entry: (typeof shown)[number]) => number) => (entries.length ? percent(median(entries.map(pick))) : "not shown");
 	const both = (entries: typeof shown) => [medianSaving(entries, (entry) => entry.agreed), medianSaving(entries, (entry) => entry.withWrites)];
+	const judged = (cell: string) =>
+		shown.length === claimed.length ? `${cell} (${shown.length} of ${claimed.length} tasks)` : shown.length ? `${cell} (not judged: ${shown.length} of ${claimed.length})` : `not judged: 0 of ${claimed.length}`;
 	lines.push(
 		"",
-		"Per category the median of its tasks' savings; the suite's, the median over its tasks. One column per count.",
+		"Per category the median of its tasks' savings; the suite's, the median over its tasks, judged only when every task is shown. One column per count.",
 		"",
 		row(["category", "saving (agreed count)", "saving with cache writes"]),
 		row(Array(3).fill("---")),
 	);
 	for (const category of suite.categories) lines.push(row([category, ...both(shown.filter((entry) => entry.category === category))]));
-	lines.push(row(["suite: median over tasks", ...both(shown).map((cell) => `${cell} (${shown.length} of ${tasks.length} tasks)`)]));
+	lines.push(row(["suite: median over tasks", ...both(shown).map(judged)]));
+	if (earlier.length) lines.push("", "Earlier tasks, benched before the suite: the same rules, outside the claim.", "", ...header, ...earlier.map((task) => taskRow(task, false)));
 	return `${lines.join("\n")}\n`;
 }

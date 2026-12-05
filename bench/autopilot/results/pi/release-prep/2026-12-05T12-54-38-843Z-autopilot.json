@@ -7,6 +7,8 @@
   ],
   "model": "anthropic/claude-haiku-5-5",
   "thinking": "high",
+  "thinkingObserved": "high",
+  "thinkingObservedFrom": "session log 2026-12-05T12-54-39-529Z_01a24645-58a8-701a-afb8-0afb67c8b195.jsonl, backfilled 2026-12-05",
   "piVersion": "1.8.0",
   "startedAt": "2026-12-05T12:54:38.843Z",
   "seconds": 50.655,

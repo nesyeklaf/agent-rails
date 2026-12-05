@@ -4,6 +4,8 @@
   "rail": "release-prep",
   "model": "anthropic/claude-haiku-5-5",
   "thinking": "high",
+  "thinkingObserved": "high",
+  "thinkingObservedFrom": "session log 2026-12-05T12-54-52-436Z_01a24645-8b12-72fa-8196-222f10f91e0c.jsonl, backfilled 2026-12-05",
   "piVersion": "1.8.0",
   "startedAt": "2026-12-05T12:54:51.754Z",
   "seconds": 68.984,

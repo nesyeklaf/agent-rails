@@ -28,29 +28,40 @@ The model is `--model`, or the owner's default model from `~/.pi/agent/settings.
 A result file holds the input, output, cache-read and cache-write tokens, summed from the provider usage of every
 assistant message in the RPC events, with the usage of subagents added (the `usage` of the spawn records in the
 session's logbook, also kept apart as `subagentUsage`); the wall time; the model; the thinking level; the pi version;
-the journey's outcome; the questions and answers; and the check's exit code and output. Since the
+the journey's outcome; the questions and answers; and the check's exit code and output. Pi's compactions are paid too:
+the `usage` of each `compaction` entry in the session file is added to `usage` once. Since the
 [rules](#rules), it also holds `fixture` (the folder the run started from), `railCommit` (the last commit that changed the
 rail's folder, `-dirty` when it changed since), `stations` and `cost`. `stations` automates the split the
 [release-prep section](#release-prep-on-haiku) took by hand from the session `.jsonl`: per station its turns, tokens
 (input, output, cache read, cache write) and dollars, `where` it was paid. `session`: the main session's assistant
-messages since the previous `rail` call record, given to that record's station (messages after the last record go to
-station `(none)`); `think` and `spawn`: the `usage` of a think or spawn call record, an entry of its own. The stations
-add up to `usage`; `cost` is their sum. Older result files lack these fields and still load.
+messages and compactions since the previous `rail` call record, given to that record's station (a compaction counts
+no turn; messages after the last record go to station `(none)`); `think` and `spawn`: the `usage` of a think or spawn call record, an entry of its own. The stations
+add up to `usage`; `cost` is their sum. `thinkingObserved` is the thinking level pi's session file logged
+(`thinking_level_change` entries and the assistant messages' `thinkingLevel`, each level once, in order), next to
+`thinking`, the level the bench asked for. Older result files lack these fields and still load; the nine release-prep
+files got `thinkingObserved` later from their session logs, named in `thinkingObservedFrom`.
 
 ## Rules
 
 The [epic's rules](../../docs/2-plan/backlog/epic-sdlc-bench.md#rules-for-every-task), as the bench enforces them:
 
-- **Registered.** `suite.json` lists the categories and the registered tasks, each with its category, or marked
-  `holdout`. The bench refuses a task that is not registered, and `table` prints every registered task, `not run` where
-  no result file exists.
+- **Registered.** `suite.json` lists the categories and the registered tasks: the [epic's](../../docs/2-plan/backlog/epic-sdlc-bench.md)
+  ten SDLC tasks, two per category, which are the claim; the four tasks benched before the suite, marked `earlier`
+  (release-prep, todo-fix, review, rfc-discovery); and the holdouts. The bench refuses a task that is not registered,
+  and `table` prints every registered task, `not run` where no result file exists.
 - **New input.** A task may have `fixture-a/` (the rails are written against it), `fixture-b/` and `fixture-c/`. Without
-  `--fixture` a run uses B; a task with only `fixture/` uses that.
+  `--fixture` a run uses B; a task with only `fixture/` uses that. Only runs on the task's registered fixture count
+  towards the savings: B, or a task's `fixture` in `suite.json`; a task with only `fixture/` (and a result file
+  without `fixture`, from before the field) counts that one. Runs on another fixture show in the first table, marked
+  `registered fixture-b (not counted)`.
 - **One model.** `suite.json`'s `model` and `thinking` (`anthropic/claude-haiku-5-5` at `high`, the epic's rule 7)
-  are the suite's model. Only runs whose result file records both count towards the savings; a file without `thinking`
-  does not. Other runs still show in the first table, their model cell marked `not the suite's model`.
+  are the suite's model. Only runs whose result file records that model, that thinking level as asked for and the same
+  level as `thinkingObserved` count towards the savings; a file without `thinking` or `thinkingObserved` does not.
+  Other runs still show in the first table, their model cell marked `not the suite's model` or `not counted` with the
+  observed level.
 - **Excluded runs.** `suite.json`'s `excluded` names result files (path under `results/`) with a reason; a name that does
-  not exist is an error. The first table shows them, marked `(excluded)` and counted apart in `passed`, and lists each
+  not exist is an error, and so is one that leaves `results/`. Paths are compared normalized, so `./pi/…` and
+  `pi/…` name the same file. The first table shows them, marked `(excluded)` and counted apart in `passed`, and lists each
   reason under it; they stay out of the medians and the savings. The three release-prep autopilot runs that ran in
   parallel with the plain rail are excluded: the [runs after the plain baseline](#rerun-after-the-plain-baseline-and-the-agreed-token-count) decide.
 - **From committed files only.** `table` reads nothing but result files. Its first table has one row per task, rail,
@@ -59,12 +70,16 @@ The [epic's rules](../../docs/2-plan/backlog/epic-sdlc-bench.md#rules-for-every-
   writes, the four token counts, main-session turns, the agreed count of think and of spawn stations, cost and time. `–`
   where no run passed or a result file has no per-station data. A run whose check exits non-zero counts as failed and
   stays out of the medians and the savings.
-- **The claim** (owner, 2026-12-05). The second table gives each registered task's saving on the suite's model: 1 − the
-  mean agreed count of its `autopilot` rail's passing runs over its plain rail's, and the same with cache writes. A
-  saving is a positive percentage of fewer tokens; a negative one, printed with −, means the autopilot rail used more.
-  `not run` without runs of both rails on the suite's model, `not shown` without passing runs of both. The third table
-  gives each category's median saving and the suite's, the median over its tasks with how many of them were shown: one
-  column by the agreed count, one with cache writes. Holdouts are left out of both. release-prep gives 71.8 %
+- **The claim** (owner, 2026-12-05). A task's saving is one minus the mean agreed count of its `autopilot` rail's runs
+  divided by the mean agreed count of its plain rail's runs (not the mean of per-pair savings); the same with cache
+  writes. Only runs that count (the suite's model, thinking asked for and observed, the registered fixture, not
+  excluded) take part, and a task is shown only with at least two of them per rail and every one of them passing its
+  check. The second table gives each of the ten SDLC tasks' saving: a positive percentage of fewer tokens, or with −
+  more; `not run` without such runs of both rails, `not run (1 of 2 runs)` with fewer than two, `failed check` when
+  one of them failed. The third table gives each category's median saving and the suite's, the median over the shown
+  tasks: `k of 10 tasks` when all ten are shown, else `not judged: k of 10` (with the median of the shown ones when
+  k > 0); one column by the agreed count, one with cache writes. Holdouts are left out; the earlier tasks get a table of
+  their own under the same rules, outside the suite median. release-prep gives 71.8 %
   (340311 → 95890), the mean of each rail's runs as the epic's claim counts it; the 72.8 % below is the medians'
   (342335 → 93003), from the same files.
 
