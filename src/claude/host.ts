@@ -182,6 +182,8 @@ export function createHost(input: HookInput, env: Env) {
 	/** Present when the rails-ui module runs spawn stations as native background subagents; else the stop runs claude -p. */
 	const nativeMark = book.replace(/\.jsonl$/, ".native");
 	const native = () => existsSync(nativeMark);
+	/** The one-time tokens of the module's next Agent calls, by spawn step (JSON): the model cannot know them, so its own Agent calls stay denied. */
+	const spawnTokens = book.replace(/\.jsonl$/, ".tokens");
 	const roots = claudeRoots(env);
 	let skillCache: Map<string, SkillRef> | undefined;
 	const installed = () => (skillCache ??= env.skills ?? claudeSkills(env));
@@ -682,6 +684,8 @@ export function createHost(input: HookInput, env: Env) {
 			}
 			return deny("The rail waits for the owner's answer. End your turn.");
 		}
+		// The module's native subagent reaches this guard as an Agent call of the main loop; its token tells it apart.
+		if (state.kind === "spawn" && name === "Agent" && useToken(args.prompt, state.spawns ?? [])) return undefined;
 		return deny("The rail continues when your turn ends. End your turn now.");
 	}
 
@@ -898,6 +902,28 @@ export function createHost(input: HookInput, env: Env) {
 		return state.kind === "spawn" ? (state.spawns ?? []) : [];
 	}
 
+	/** The spawn stations for the module to start: each not yet started with a fresh one-time token for its Agent call. */
+	async function spawnsToStart(): Promise<SpawnBrief[]> {
+		const briefs = (await pendingSpawns()).map((brief) => (brief.agent ? brief : { ...brief, token: randomBytes(16).toString("hex") }));
+		const tokens = Object.fromEntries(briefs.flatMap((brief) => (brief.token ? [[brief.seq, brief.token]] : [])));
+		if (Object.keys(tokens).length) writeFileSync(spawnTokens, JSON.stringify(tokens));
+		else rmSync(spawnTokens, { force: true });
+		return briefs;
+	}
+
+	/** Whether an Agent call's prompt holds the token of a spawn step still to start; the token is used up. */
+	function useToken(prompt: unknown, spawns: SpawnBrief[]): boolean {
+		if (typeof prompt !== "string" || !existsSync(spawnTokens)) return false;
+		const tokens: Record<string, string> = JSON.parse(readFileSync(spawnTokens, "utf8"));
+		const seq = Object.keys(tokens).find((seq) => prompt.includes(tokens[seq] as string) && spawns.some((brief) => brief.seq === Number(seq) && !brief.agent));
+		if (seq === undefined) return false;
+		delete tokens[seq];
+		if (Object.keys(tokens).length) writeFileSync(spawnTokens, JSON.stringify(tokens));
+		else rmSync(spawnTokens, { force: true });
+		trace(`agent call for #${seq}`);
+		return true;
+	}
+
 	/** The module started a station's subagent. */
 	async function started(args: { seq: number; agent: string; attempt: number }) {
 		const current = open();
@@ -946,11 +972,14 @@ export function createHost(input: HookInput, env: Env) {
 	function nativeSwitch(on: boolean) {
 		mkdirSync(join(env.dataDir, "journeys"), { recursive: true });
 		if (on) writeFileSync(nativeMark, now());
-		else rmSync(nativeMark, { force: true });
+		else {
+			rmSync(nativeMark, { force: true });
+			rmSync(spawnTokens, { force: true });
+		}
 		trace(`native spawns ${on ? "on" : "off"}`);
 	}
 
-	return { pre, stop, prompt, session, view, attach, ask, answer, book, pendingSpawns, started, spawnDone, nativeSwitch };
+	return { pre, stop, prompt, session, view, attach, ask, answer, book, spawnsToStart, started, spawnDone, nativeSwitch };
 }
 
 /** Denied tool names with their counts, most frequent first: `REPL ×3, Bash`. */
@@ -992,7 +1021,7 @@ export async function view(input: HookInput, env: Env, command: "view" | "attach
 export async function agents(input: HookInput, env: Env, command: "spawns" | "spawned" | "spawn-done" | "native"): Promise<unknown> {
 	const host = createHost(input, env);
 	const args = input.args ? JSON.parse(input.args) : {};
-	if (command === "spawns") return host.pendingSpawns();
+	if (command === "spawns") return host.spawnsToStart();
 	if (command === "spawned") return await host.started(args), {};
 	if (command === "spawn-done") return host.spawnDone(args);
 	return host.nativeSwitch(args.on !== false), {};

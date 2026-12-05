@@ -236,6 +236,38 @@ test("with native subagents, the stop leaves a spawn station to the module, whic
 	assert.doesNotMatch(book, /"t":"begin"/, "the replays that reach the waiting spawn step add nothing to the logbook");
 });
 
+test("with native subagents, the guard lets the module's Agent call through once by its token, and denies the model's own", async () => {
+	const { env, hook, tool, project } = setup();
+	const input = { session_id: "s1", cwd: project };
+	const call = (command: "spawns" | "spawned" | "spawn-done" | "native", args: unknown = {}) => agents({ ...input, args: JSON.stringify(args) }, env, command);
+	await view(input, env, "attach");
+	await call("native", { on: true });
+	await tool(BOARD, { rail: "proto", input: { topic: "tea" } });
+	await hook("stop");
+	await hook("prompt", { prompt: "Next station: proto › plan" });
+	await tool(SUBMIT, { value: { steps: ["boil"] } });
+	await hook("stop");
+	await hook("prompt", { prompt: "Next station: proto › write" });
+	await tool(SUBMIT, { value: { path: "NOTES.md" } });
+	await hook("stop");
+	const agentCall = (prompt: string, subagent_type = "rails:station") => tool("Agent", { description: "proto › review", prompt, subagent_type });
+	assert.match(reasonOf(await agentCall("Review NOTES.md.")), /continues when your turn ends/, "before the module asks for its briefs, no call is the module's");
+
+	const [brief] = (await call("spawns")) as { seq: number; prompt: string; token?: string }[];
+	assert.match(brief?.token ?? "", /^[0-9a-f]{32}$/, "each station still to start gets a one-time token");
+	assert.match(reasonOf(await agentCall(brief?.prompt ?? "")), /continues when your turn ends/, "the model's own call with the station's brief and rails:station");
+	assert.match(reasonOf(await agentCall("Review NOTES.md.", "general-purpose")), /continues when your turn ends/, "the model's own call of another agent");
+	assert.match(reasonOf(await agentCall(`[rails spawn ${"0".repeat(32)}]\n${brief?.prompt}`)), /continues when your turn ends/, "a made-up token");
+
+	const sent = `[rails spawn ${brief?.token}]\n${brief?.prompt}`;
+	assert.equal(await agentCall(sent), undefined, "the module's call with its token goes through");
+	assert.match(reasonOf(await agentCall(sent)), /continues when your turn ends/, "the token is used up");
+	await call("spawned", { seq: 3, agent: "a1", attempt: 1 });
+	const records = readFileSync(join(env.dataDir, "journeys", "s1.jsonl"), "utf8").split("\n").filter(Boolean).map((line) => JSON.parse(line));
+	assert.deepEqual(records.filter((r) => r.t === "agent").map((r) => [r.seq, r.agent, r.attempt]), [[3, "a1", 1]]);
+	assert.equal(((await call("spawns")) as { token?: string }[])[0]?.token, undefined, "a started station gets no token");
+});
+
 test("with native subagents, resume starts a station's subagent again, and the old one's answer no longer counts", async () => {
 	const { env, hook, tool, project } = setup();
 	const input = { session_id: "s1", cwd: project };

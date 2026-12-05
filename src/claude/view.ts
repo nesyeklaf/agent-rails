@@ -83,6 +83,8 @@ export type SpawnBrief = {
 	attempt: number;
 	/** The subagent running this attempt, once the module started it. */
 	agent?: string;
+	/** Until it starts, a one-time token from `hook.ts spawns`: the module puts it in its Agent call's prompt, and the guard lets that call through once. */
+	token?: string;
 };
 /** What `hook.ts spawn-done` makes of a subagent's answer. */
 export type SpawnDone = { kind: "done" | "ignored" } | { kind: "retry" | "failed"; problem: string };

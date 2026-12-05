@@ -421,7 +421,8 @@ async function startSpawns($: EngineInterface): Promise<void> {
   try {
     for (const brief of (await engine<SpawnBrief[]>($, 'spawns')) ?? []) {
       if (brief.agent) continue
-      const started = await $.agent.spawn({ prompt: brief.prompt, description: `${brief.rail} › ${brief.station}`, subagentType: native.type })
+      // The engine's guard denies Agent calls while the rail waits; the one-time token in the prompt marks this one as ours.
+      const started = await $.agent.spawn({ prompt: `[rails spawn ${brief.token}]\n${brief.prompt}`, description: `${brief.rail} › ${brief.station}`, subagentType: native.type })
       if (!started.agentId) {
         $.ui.log(`rails spawn refused: ${'deny' in started ? started.deny : 'no agent'}`, { to: 'debug' })
         native.on = false
