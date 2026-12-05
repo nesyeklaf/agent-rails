@@ -4,9 +4,15 @@ import { appendFileSync, mkdirSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { agents, answer, type Env, type HookEvent, handle, view } from "./host.ts";
+import { agents, answer, type Env, handle, view } from "./host.ts";
 
-const event = process.argv[2] as HookEvent | "view" | "attach" | "asking" | "answer" | "spawns" | "spawned" | "spawn-done" | "native";
+// Checked before stdin is read: a mistyped command gets a usage line, not a confusing message from deep inside.
+const commands = ["pre", "stop", "prompt", "session", "view", "attach", "asking", "answer", "spawns", "spawned", "spawn-done", "native"] as const;
+if (!(commands as readonly string[]).includes(process.argv[2] ?? "")) {
+	process.stderr.write(`rails: unknown command ${JSON.stringify(process.argv[2] ?? "")}; usage: hook.ts ${commands.join("|")}\n`);
+	process.exit(2);
+}
+const event = process.argv[2] as (typeof commands)[number];
 // A spawn station's subagent runs with this plugin's hooks off, also when the plugin is installed for the user.
 if (process.env.RAILS_CLAUDE_CHILD) process.exit(0);
 

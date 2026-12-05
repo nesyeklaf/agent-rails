@@ -535,6 +535,21 @@ test("the hook process answers on stdout (view too), stays silent in a subagent,
 	assert.match(broken.stderr, /^rails: /);
 });
 
+test("the hook process answers an unknown command with a usage line and exit 2, before it reads stdin", () => {
+	const run = (args: string[], input = "{}") =>
+		spawnSync(process.execPath, ["--experimental-strip-types", "--no-warnings", join(ROOT, "src/claude/hook.ts"), ...args], { input, encoding: "utf8" });
+	const bogus = run(["bogus"]);
+	assert.equal(bogus.status, 2);
+	assert.equal(bogus.stdout, "");
+	assert.match(bogus.stderr, /unknown command "bogus"/);
+	assert.match(bogus.stderr, /pre\|stop\|prompt\|session\|view\|attach\|asking\|answer/);
+	assert.equal(run(["toString"]).status, 2, "only the known commands pass, not any method of the host");
+	const none = run([]);
+	assert.equal(none.status, 2);
+	assert.match(none.stderr, /unknown command ""/);
+	assert.equal(run(["bogus"], "").status, 2, "the check runs before the JSON parse of stdin");
+});
+
 test("the session start tells the agent the rails it may start", async () => {
 	const { hook } = setup();
 	const told = reasonOf(await hook("session"));
