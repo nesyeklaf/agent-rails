@@ -5,7 +5,7 @@
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register } from 'claude-code'
 
-import type { Answer, CheckedRail, JourneyLog, ListedRail, View } from '../src/claude/view.ts'
+import type { Answer, CheckedRail, JourneyLog, ListedRail, SpawnBrief, SpawnDone, View } from '../src/claude/view.ts'
 import type { Band, LogPage } from './state'
 
 /** A journey at a station; at an ask, the view carries the question. */
@@ -65,6 +65,7 @@ function bandOf(view: View | undefined, last: Band | null): Band | null {
     total: place.total,
     done: doneOf(steps),
     ...(view.kind === 'drive' && view.paused ? { held: `paused: ${view.paused}` } : view.kind === 'drive' && view.aside ? { held: 'waits while you talk' } : {}),
+    ...(view.background ? { background: view.background } : {}),
     ...(activity ? { activity: { calls: activity.calls, ...(activity.tool ? { tool: activity.tool } : {}), at: Date.parse(activity.at) } } : {}),
   }
 }
@@ -116,7 +117,8 @@ async function tick($: EngineInterface): Promise<void> {
   const now = await $.clock.now()
   await update($, clock, () => now)
   const kind = seen.view?.kind
-  if (ticking.ticks % 3 !== 0 || ticking.busy || (kind !== 'spawn' && kind !== 'run')) return
+  const background = seen.view && 'background' in seen.view && seen.view.background
+  if (ticking.ticks % 3 !== 0 || ticking.busy || background || (kind !== 'spawn' && kind !== 'run')) return
   ticking.busy = true
   try {
     await refresh($)
@@ -386,14 +388,86 @@ async function askOwner($: EngineInterface, view: Asking): Promise<void> {
   later()
 }
 
+/** The agent type the rail's spawn stations run as; the engine holds each to its station's tools. */
+const STATION_AGENT = 'rails:station'
+const STATION_PROMPT = [
+  'You run one station of a rail: a program that drives a task step by step. The task is your first message.',
+  'Do only what it asks, with the tools it names; calls to other tools are blocked.',
+  'Your last message is your answer: when the task asks for JSON, end with the JSON value alone.',
+].join(' ')
+/** Native subagents: whether this session runs spawn stations as background agents, and the ones it started. */
+const native = { on: false, type: STATION_AGENT, agents: new Set<string>(), starting: false }
+
+/** Background agents, when the session has them: the station agent is registered, and the engine leaves spawns to us. */
+async function goNative($: EngineInterface): Promise<void> {
+  try {
+    const { isBackgroundEnabled } = await $.agent.limits()
+    if (isBackgroundEnabled)
+      native.type = (await $.agent.register({ name: 'station', description: 'Runs one spawn station of a rail. Only the rails plugin starts it.', prompt: STATION_PROMPT })).agent
+    native.on = isBackgroundEnabled
+  } catch (error) {
+    $.ui.log(`rails native agents: ${error}`, { to: 'debug' })
+    native.on = false
+  }
+  await engine($, 'native', JSON.stringify({ on: native.on }))
+}
+
+/** Starts a background subagent for each spawn station that waits for one; on a refusal the stop runs them itself. */
+async function startSpawns($: EngineInterface): Promise<void> {
+  if (native.starting) return
+  native.starting = true
+  try {
+    for (const brief of (await engine<SpawnBrief[]>($, 'spawns')) ?? []) {
+      if (brief.agent) continue
+      const started = await $.agent.spawn({ prompt: brief.prompt, description: `${brief.rail} › ${brief.station}`, subagentType: native.type })
+      if (!started.agentId) {
+        $.ui.log(`rails spawn refused: ${'deny' in started ? started.deny : 'no agent'}`, { to: 'debug' })
+        native.on = false
+        await engine($, 'native', JSON.stringify({ on: false }))
+        await $.prompt.submit({ text: `Next station: ${brief.rail} › ${brief.station}` })
+        return
+      }
+      native.agents.add(started.agentId)
+      await engine($, 'spawned', JSON.stringify({ seq: brief.seq, agent: started.agentId, attempt: brief.attempt }))
+    }
+  } finally {
+    native.starting = false
+  }
+}
+
+/** After a subagent's answer: start the next ones, or let the rail take its next step with a prompt or a question. */
+async function moveOn($: EngineInterface, view: View | undefined): Promise<void> {
+  if (view?.kind === 'ended' && view.held && !asked.has(`${view.journey}:end`)) {
+    asked.add(`${view.journey}:end`)
+    await $.prompt.submit({ text: `Rail ${view.rail} done` })
+    return
+  }
+  if (!view || !('station' in view)) return
+  if (view.kind === 'spawn' && view.background) return startSpawns($)
+  const key = `${view.journey}:${view.seq}:${view.asides ?? 0}`
+  if (asked.has(key)) return
+  // A drive's brief, a command or the next subagents all start from a turn's stop: this prompt gives the rail one.
+  if ((view.kind === 'drive' && !view.shown) || view.kind === 'run' || view.kind === 'spawn') {
+    asked.add(key)
+    await $.prompt.submit({ text: `Next station: ${view.rail} › ${view.station}` })
+  } else if (view.kind === 'ask' && view.shown && view.question) {
+    asked.add(key)
+    await askOwner($, view)
+  }
+}
+
 export const register: Register = on => {
   on('session.start', async ($, e, next) => {
     const started = await next(e)
     // Only a session with a person in it gets the dialog; in claude -p the question stays in the chat.
     session.attached = e.isInteractive
     await refresh($, session.attached ? 'attach' : 'view')
+    if (session.attached) await goNative($)
     return started
   })
+
+  // The station agent is the rail's alone: the model never delegates to it.
+  on('agent.offer', { agent: STATION_AGENT }, () => ({ isOffered: false }))
 
   // A drawing that fails must not hold up the event it rides on: each .catch lets the event go on (next replays
   // what an earlier call settled to). A journey moves at the stop (the next brief, a command, a subagent, a
@@ -426,8 +500,24 @@ export const register: Register = on => {
   // The owner is asked once the turn is over: a prompt can only be submitted from here.
   on('turn.complete', async ($, e, next) => {
     const completed = await next(e)
-    if (!session.attached || e.agentId) return completed
+    if (!session.attached) return completed
+    if (e.agentId) {
+      // One of the rail's subagents ended: its answer is the station's value, or it is asked again.
+      // Ours by id, or while subagents run for the rail: after a reload the engine still knows its agents.
+      const waiting = seen.view?.kind === 'spawn' && !!seen.view.background
+      if (!native.agents.delete(e.agentId) && !waiting) return completed
+      const done = await engine<SpawnDone>($, 'spawn-done', JSON.stringify({ agent: e.agentId, answer: e.answer ?? '', failed: e.isAborted || !e.answer }))
+      if (done?.kind === 'retry') $.ui.toast(`A subagent's answer was rejected (${done.problem}); it runs again.`)
+      if (done?.kind === 'failed') $.ui.toast(`A subagent gave no valid answer twice: ${done.problem}`)
+      if (done?.kind === 'ignored') return completed
+      await moveOn($, await refresh($))
+      return completed
+    }
     const view = await refresh($)
+    if (view?.kind === 'spawn' && view.background) {
+      await startSpawns($)
+      return completed
+    }
     // A finished journey's result goes to the agent the way a brief does, with a short prompt.
     if (view?.kind === 'ended' && view.held && !e.isAborted && !asked.has(`${view.journey}:end`)) {
       asked.add(`${view.journey}:end`)
@@ -473,7 +563,7 @@ export const register: Register = on => {
     return (
       <Box flexDirection="column">
         <Text>
-          <Text bold>{shown.rail}</Text> › {shown.station} <Text dimColor>{`${shown.index}/${shown.total}`}</Text> · {shown.held ?? DOING[shown.kind]}
+          <Text bold>{shown.rail}</Text> › {shown.station} <Text dimColor>{`${shown.index}/${shown.total}`}</Text> · {shown.held ?? (shown.background ? `${shown.background} subagent${shown.background > 1 ? 's' : ''} in the background` : DOING[shown.kind])}
           {shown.held ? <Text dimColor> · /rails:rail resume</Text> : shown.kind === 'ask' ? '' : ` · ${clockText(now - shown.since)}`}
         </Text>
         {shown.kind === 'spawn' ? (
