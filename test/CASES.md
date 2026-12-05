@@ -15,6 +15,7 @@ under Not tested, with the reason.
 | Unknown rail, a path as name: refused | flows: an unknown rail is refused by name |
 | A second journey while one runs: warned; the agent cannot board one either | flows: a second journey does not start… |
 | Missing tool or skill: does not start, names what is missing | flows: a rail whose tool or skill is missing… |
+| A skill the rail carries in `skills/`: starts the rail, wins over an installed one, `/rail check` says bundled, installed or missing | flows: a rail brings the skills its stations name… · units: /rail check marks each station skill… |
 | Tool present but not active: named, station goes without it | flows: a tool that exists but is not active… |
 | Untrusted project: its rails stay closed, user rails run | flows: an untrusted project's rails stay closed… |
 | A rail that does not load stays listed with its error | flows: a rail that does not load… |

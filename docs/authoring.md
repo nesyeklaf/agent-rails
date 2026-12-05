@@ -12,12 +12,21 @@ Use a rail when the order of steps matters and must be checkable afterwards. Use
   briefs.md                one "## <brief>" section per drive or spawn station
   principles.md            optional: put in front of every drive and spawn prompt
   <other>.md               more briefs, referenced as "<other>.md#<brief>"
+  skills/<skill>/SKILL.md  optional: a skill the rail carries, with its whole folder
   <anything else>          files run stations call, referenced as $rail/<file>
 ```
 
 Claude Code looks in `.claude/rails/<name>/` and `~/.claude/rails/<name>/` first, then in the two pi folders, then in the rails the plugin ships. A station's `tools` use pi's names in both; in Claude Code `read` means Read, `bash` Bash, `edit` Edit, MultiEdit and NotebookEdit, `write` Write, `grep` Grep, `find` and `ls` Glob, and any other name (an MCP tool, say) passes as it is. Skills a station names come from `.claude/skills/<name>/SKILL.md` and `~/.claude/skills/<name>/SKILL.md`.
 
 `/rail new <name>` creates a starting point in `.pi/rails/<name>`. `/rail check <name>` lists every station, its tools, skills and commands before anything runs.
+
+### Skills the rail carries
+
+A rail can bring the skills its stations name: copy the skill's whole folder to `skills/<skill>/` in the rail's folder. A station then gets that copy, in pi and in Claude Code, also when the session has the skill switched off or a different version installed: the rail's copy wins over an installed skill of the same name. Its references are relative to `skills/<skill>/` in the rail. Neither host loads a rail's `skills/` as session skills, and every file in it counts toward the rail's hash, so a changed copy is a changed rail.
+
+`/rail check <name>` (`/rails:rail check <name>` in Claude Code) shows each skill as bundled, installed or missing, and for a bundled skill whose installed namesake has other files, that installed copy's folder. Nothing updates the copy; you do that by hand.
+
+A bundled copy keeps its source's license notice. Bundling copies the skill's text into the rail: publishing the rail publishes the skill, also one from a private source.
 
 ## rail.js
 

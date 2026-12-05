@@ -3,6 +3,7 @@ import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join, relative } from "node:path";
 import vm from "node:vm";
 import { sections, splitRef } from "./brief.ts";
+import type { SkillRef } from "./prompt.ts";
 import { check, coerce, type JsonSchema, type Shape, shapeText, toSchema } from "./schema.ts";
 
 /** pi's carrier tool for tool stations (decision 0003); defined here so the rail model needs no host code. */
@@ -28,6 +29,8 @@ export type Rail = {
 	stations: Record<string, Station>;
 	principles: string;
 	briefs: Map<string, Map<string, string>>;
+	/** The skills the rail carries in skills/<name>/SKILL.md (decision 0006), by folder name. */
+	bundledSkills: Map<string, SkillRef>;
 	run: (j: unknown, input: unknown) => Promise<unknown>;
 };
 
@@ -83,6 +86,32 @@ function hashDir(dir: string): string {
 	};
 	walk(dir);
 	return hash.digest("hex").slice(0, 16);
+}
+
+function bundledSkills(dir: string): Map<string, SkillRef> {
+	const root = join(dir, "skills");
+	const found = new Map<string, SkillRef>();
+	if (!existsSync(root)) return found;
+	for (const name of readdirSync(root).sort()) {
+		const filePath = join(root, name, "SKILL.md");
+		if (existsSync(filePath)) found.set(name, { name, filePath, baseDir: join(root, name) });
+	}
+	return found;
+}
+
+/** The skills a rail's stations get: the ones it carries over the session's installed ones of the same name. */
+export function railSkills(rail: Rail, installed: Map<string, SkillRef>): Map<string, SkillRef> {
+	return new Map([...installed, ...rail.bundledSkills]);
+}
+
+/** Where a station's skill comes from, as /rail check shows it. differs: the folder of an installed namesake whose files are not the bundled copy's. */
+export type SkillStatus = { name: string; status: "bundled" | "installed" | "missing"; differs?: string };
+
+export function skillStatus(rail: Rail, name: string, installed: Map<string, SkillRef>): SkillStatus {
+	const bundled = rail.bundledSkills.get(name);
+	const other = installed.get(name);
+	if (!bundled) return { name, status: other ? "installed" : "missing" };
+	return other && hashDir(other.baseDir) !== hashDir(bundled.baseDir) ? { name, status: "bundled", differs: other.baseDir } : { name, status: "bundled" };
 }
 
 function shapeSchema(shape: unknown, where: string): JsonSchema | undefined {
@@ -157,6 +186,7 @@ export function loadRail(dir: string, name: string): Rail {
 		stations,
 		principles: existsSync(principlesPath) ? readFileSync(principlesPath, "utf8").trim() : "",
 		briefs: new Map([...briefs.entries()]),
+		bundledSkills: bundledSkills(dir),
 		run: raw.run as Rail["run"],
 	};
 }
@@ -183,7 +213,7 @@ export function preflight(rail: Rail, known: { tools?: Set<string>; callable?: S
 		else if (station.kind === "tool" && known.callable && !known.callable.has(station.tool)) problems.push(`station ${id}: tool ${station.tool} is not active in this session`);
 		if (station.kind !== "drive" && station.kind !== "spawn") continue;
 		if (known.tools) for (const tool of station.tools) if (!known.tools.has(tool)) problems.push(`station ${id}: unknown tool ${tool}`);
-		if (known.skills) for (const skill of station.skills) if (!known.skills.has(skill)) problems.push(`station ${id}: skill ${skill} is not installed`);
+		if (known.skills) for (const skill of station.skills) if (!known.skills.has(skill) && !rail.bundledSkills.has(skill)) problems.push(`station ${id}: skill ${skill} is not installed`);
 	}
 	return problems;
 }
@@ -207,8 +237,12 @@ export function checkListsProblems(rail: Rail): boolean {
 	return Object.values(rail.stations).some((station) => station.kind === "tool" || station.kind === "think");
 }
 
-/** One line per station: what /rail check shows before a rail runs. */
-export function describeRail(rail: Rail): string {
+function skillText({ name, status, differs }: SkillStatus): string {
+	return `${name} (${status}${differs ? `; differs from ${differs}` : ""})`;
+}
+
+/** One line per station: what /rail check shows before a rail runs. Given the installed skills, each skill says where it comes from. */
+export function describeRail(rail: Rail, installed?: Map<string, SkillRef>): string {
 	const lines = [`${rail.name} (${rail.hash}): ${rail.description}`];
 	// Output shapes show only for rails with tool or think stations: every other rail's /rail check text stays as it was.
 	const shaped = Object.values(rail.stations).some((station) => station.kind === "tool" || station.kind === "think");
@@ -220,7 +254,7 @@ export function describeRail(rail: Rail): string {
 		else if (station.kind === "think") lines.push(`  ${id}: think${output(station.output)}`);
 		else
 			lines.push(
-				`  ${id}: ${station.kind} tools=${station.tools.join(",") || "none"}${station.skills.length ? ` skills=${station.skills.join(",")}` : ""}${station.output ? output(station.output) : ""}`,
+				`  ${id}: ${station.kind} tools=${station.tools.join(",") || "none"}${station.skills.length ? ` skills=${station.skills.map((skill) => (installed ? skillText(skillStatus(rail, skill, installed)) : skill)).join(",")}` : ""}${station.output ? output(station.output) : ""}`,
 			);
 	}
 	return lines.join("\n");

@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { chmodSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import rails from "../src/index.ts";
 
 export type Tool = { name: string; execute(id: string, params: any, signal?: unknown, update?: unknown, ctx?: unknown): Promise<any> };
@@ -52,7 +52,10 @@ function writeRails(root: string, all: Rails = {}) {
 		mkdirSync(dir, { recursive: true });
 		writeFileSync(join(dir, "rail.js"), rail.rail);
 		writeFileSync(join(dir, "briefs.md"), rail.briefs ?? `# ${name}\n`);
-		for (const [file, text] of Object.entries(rail.files ?? {})) writeFileSync(join(dir, file), text);
+		for (const [file, text] of Object.entries(rail.files ?? {})) {
+			mkdirSync(dirname(join(dir, file)), { recursive: true });
+			writeFileSync(join(dir, file), text);
+		}
 	}
 }
 

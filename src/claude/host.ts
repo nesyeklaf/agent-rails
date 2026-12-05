@@ -12,7 +12,7 @@ import { spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { appendFileSync, closeSync, existsSync, mkdirSync, openSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { checkListsProblems, type DriveStation, describeRail, parseRailInput, preflight, type Rail, type SpawnStation } from "../define.ts";
+import { checkListsProblems, type DriveStation, describeRail, parseRailInput, preflight, type Rail, railSkills, type SpawnStation, skillStatus } from "../define.ts";
 import { expandArgv, sandboxed, sandboxMode } from "../exec.ts";
 import type { CallRecord, EndRecord, JournalRecord, StartRecord } from "../journal.ts";
 import { type AskQuestion, createJourney, type Executors, handoffOf, Paused, type StationInfo } from "../journey.ts";
@@ -241,7 +241,7 @@ export function createHost(input: HookInput, env: Env) {
 			waiting = w;
 			throw new Paused(`station ${w.station} waits`);
 		};
-		const skills = installed();
+		const skills = railSkills(rail, installed());
 		const spawns: SpawnBrief[] = [];
 		/** What the module needs to start the station's subagent, the attempt it is at, and its agent once started. */
 		const spawnBrief = (rail: Rail, station: SpawnStation, info: StationInfo, vars: Record<string, unknown>, skills: Map<string, SkillRef>): SpawnBrief => {
@@ -437,10 +437,9 @@ export function createHost(input: HookInput, env: Env) {
 		return `Journey ${start.journey} of rail ${start.rail} closed. Its tool limits no longer apply.`;
 	}
 
-	/** A rail's stations and input for `/rails:rail check`, each skill marked installed or not. */
+	/** A rail's stations and input for `/rails:rail check`, each skill marked bundled, installed or missing. */
 	function checked(name: string): CheckedRail {
 		const rail = findRail(env.project, name, true, roots);
-		const skills = new Set(installed().keys());
 		const required = new Set(rail.input.required ?? []);
 		return {
 			name: rail.name,
@@ -459,7 +458,7 @@ export function createHost(input: HookInput, env: Env) {
 							: station.kind === "think"
 								? { id, kind: "think" }
 						// The rail's arrays come from its vm context; Array.from makes them plain arrays of this one.
-						: { id, kind: station.kind, tools: Array.from(station.tools), skills: Array.from(station.skills, (skill) => ({ name: skill, installed: skills.has(skill) })), output: Boolean(station.output) },
+						: { id, kind: station.kind, tools: Array.from(station.tools), skills: Array.from(station.skills, (skill) => skillStatus(rail, skill, installed())), output: Boolean(station.output) },
 			),
 		};
 	}
@@ -583,7 +582,7 @@ export function createHost(input: HookInput, env: Env) {
 			if (word === "check") {
 				const rail = findRail(env.project, rest[0] ?? "", true, roots);
 				const problems = checkListsProblems(rail) ? missing(rail) : [];
-				return show(`${describeRail(rail)}${problems.length ? `\ncannot run here:\n- ${problems.join("\n- ")}` : ""}`);
+				return show(`${describeRail(rail, installed())}${problems.length ? `\ncannot run here:\n- ${problems.join("\n- ")}` : ""}`);
 			}
 			if (word === "log") return show(logText(rest[0]));
 			if (word === "abort") return show(abort());

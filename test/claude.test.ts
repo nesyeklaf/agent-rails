@@ -2,12 +2,12 @@
 // for spawn stations; the real hooks in real Claude Code are checked by hand (see the PR) and in e2e.
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { appendFileSync, chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { appendFileSync, chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { agents, answer, type Env, type HookEvent, type HookInput, type HookOutput, handle, view } from "../src/claude/host.ts";
+import { agents, answer, claudeSkills, type Env, type HookEvent, type HookInput, type HookOutput, handle, view } from "../src/claude/host.ts";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 process.env.RAILS_SANDBOX = "off";
@@ -570,7 +570,7 @@ test("list, check, log and abort come as data for the rails-ui module", async ()
 	const check = said("check skilled");
 	assert.ok(check.kind === "check");
 	assert.deepEqual(check.rail.input, [{ name: "topic", required: true }]);
-	assert.deepEqual(check.rail.stations[0], { id: "brew", kind: "drive", tools: [], skills: [{ name: "tea", installed: false }, { name: "milk", installed: false }], output: false });
+	assert.deepEqual(check.rail.stations[0], { id: "brew", kind: "drive", tools: [], skills: [{ name: "tea", status: "missing" }, { name: "milk", status: "missing" }], output: false });
 	const nope = said("check nope");
 	assert.match(nope.kind === "said" ? nope.text : "", /^rails: no rail nope in /);
 
@@ -740,6 +740,54 @@ test("a station gets its skill from an installed plugin, and .claude/skills wins
 	assert.match(started, /<skill name="tea" location="[^"]*\/\.claude\/skills\/tea\/SKILL\.md">[\s\S]*Local tea\./);
 	assert.match(started, /<skill name="milk" location="[^"]*\/cache\/kettle\/skills\/milk\/SKILL\.md">[\s\S]*Plugin milk\./);
 	assert.doesNotMatch(started, /Someone else's tea/);
+});
+
+const skillAt = (dir: string, name: string, body: string) => {
+	mkdirSync(join(dir, name), { recursive: true });
+	writeFileSync(join(dir, name, "SKILL.md"), `---\nname: ${name}\n---\n${body}\n`);
+};
+
+test("a rail brings its skills in Claude Code: a bundled skill starts the rail and wins over .claude/skills, and check says where each comes from and changes no file", async () => {
+	const { hook, project, env, base } = setup();
+	const rail = join(project, ".claude", "rails", "bundled");
+	mkdirSync(rail, { recursive: true });
+	writeFileSync(join(rail, "rail.js"), `export default rail({ description: "Brings skills.", input: {}, stations: { brew: drive("brew", { skills: ["tea", "milk", "sugar"] }) }, async run(j) { return await j.drive("brew"); } });\n`);
+	writeFileSync(join(rail, "briefs.md"), "## brew\n\nBrew.\n");
+	skillAt(join(rail, "skills"), "tea", "Bundled tea.");
+	skillAt(join(rail, "skills"), "sugar", "Bundled sugar.");
+	skillAt(join(project, ".claude", "skills"), "tea", "Local tea.");
+	skillAt(join(project, ".claude", "skills"), "milk", "Local milk.");
+	const files = () => readdirSync(base, { recursive: true, encoding: "utf8" }).sort().map((file) => `${file} ${statSync(join(base, file)).mtimeMs}`);
+	const before = files();
+	const check = answer({ session_id: "s1", cwd: project, args: "check bundled" }, env);
+	assert.ok(check.kind === "check");
+	assert.deepEqual(check.rail.stations[0], {
+		id: "brew",
+		kind: "drive",
+		tools: [],
+		skills: [{ name: "tea", status: "bundled", differs: join(project, ".claude", "skills", "tea") }, { name: "milk", status: "installed" }, { name: "sugar", status: "bundled" }],
+		output: false,
+	});
+	assert.match(reasonOf(await hook("prompt", { prompt: "/rails:rail check bundled" })), /brew: drive tools=none skills=tea \(bundled; differs from [^)]*\/\.claude\/skills\/tea\),milk \(installed\),sugar \(bundled\)/);
+	assert.deepEqual(files(), before, "check changes no file");
+	const started = reasonOf(await hook("prompt", { prompt: "/rails:rail bundled" }));
+	assert.match(started, new RegExp(`<skill name="tea" location="${rail}/skills/tea/SKILL\\.md">\nReferences are relative to ${rail}/skills/tea\\.\n\nBundled tea\\.`));
+	assert.doesNotMatch(started, /Local tea/);
+	assert.match(started, /Local milk\.[\s\S]*Bundled sugar\./);
+});
+
+test("Claude Code's skill list never includes a rail's skills/, whether the rail is in the project, the user's folder or shipped with the plugin", () => {
+	const { env, project, base } = setup();
+	const plugin = join(base, "cache", "rails");
+	skillAt(join(project, ".claude", "rails", "r", "skills"), "in-project-rail", "x");
+	skillAt(join(env.home, ".claude", "rails", "r", "skills"), "in-user-rail", "x");
+	skillAt(join(plugin, "rails", "r", "skills"), "in-shipped-rail", "x");
+	skillAt(join(plugin, "skills"), "plugin-skill", "x");
+	mkdirSync(join(env.home, ".claude", "plugins"), { recursive: true });
+	writeFileSync(join(env.home, ".claude", "plugins", "installed_plugins.json"), JSON.stringify({ version: 2, plugins: { "rails@shop": [{ scope: "user", installPath: plugin }] } }));
+	assert.deepEqual([...claudeSkills(env).keys()], ["plugin-skill"]);
+	const manifest = JSON.parse(readFileSync(join(ROOT, ".claude-plugin", "plugin.json"), "utf8"));
+	assert.ok(!("skills" in manifest), "Claude Code then takes the plugin's skills from its root skills/ only, never from rails/");
 });
 
 test("resume hands the open station over again, abort ends the journey and frees the session", async () => {

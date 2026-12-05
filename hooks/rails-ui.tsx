@@ -5,7 +5,7 @@
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register } from 'claude-code'
 
-import type { Answer, CheckedRail, JourneyLog, ListedRail, SpawnBrief, SpawnDone, View } from '../src/claude/view.ts'
+import type { Answer, CheckedRail, CheckedSkill, JourneyLog, ListedRail, SpawnBrief, SpawnDone, View } from '../src/claude/view.ts'
 import type { Band, LogPage } from './state'
 
 /** A journey at a station; at an ask, the view carries the question. */
@@ -197,7 +197,13 @@ function foldProblems(problems: string[]): string[] {
   return [...(skills.size ? [`skill${skills.size === 1 ? '' : 's'} missing: ${[...skills].join(', ')}`] : []), ...other]
 }
 
-/** `/rails:rail check <name>`: the rail's input and its stations as a tree, each skill marked installed or missing. */
+function skillText(skill: CheckedSkill): string {
+  if (skill.status === 'missing') return `${skill.name} ✗ missing`
+  if (skill.status === 'installed') return `${skill.name} ✓`
+  return `${skill.name} ✓ bundled${skill.differs ? ` (differs from ${skill.differs})` : ''}`
+}
+
+/** `/rails:rail check <name>`: the rail's input and its stations as a tree, each skill marked bundled, installed or missing. */
 function checkText(rail: CheckedRail): string {
   const width = Math.max(...rail.stations.map(station => station.id.length))
   const rows = rail.stations.map((station, i) => {
@@ -209,7 +215,7 @@ function checkText(rail: CheckedRail): string {
     else if (station.kind === 'think') what = 'think · → value · not supported in Claude Code'
     else {
       const parts = [station.kind, `tools: ${station.tools.join(', ') || 'none'}`]
-      if (station.skills.length) parts.push(`skills: ${station.skills.map(skill => `${skill.name} ${skill.installed ? '✓' : '✗ missing'}`).join(', ')}`)
+      if (station.skills.length) parts.push(`skills: ${station.skills.map(skillText).join(', ')}`)
       if (station.output) parts.push('→ value')
       what = parts.join(' · ')
     }

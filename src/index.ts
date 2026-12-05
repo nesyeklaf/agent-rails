@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { askDialog, type AskReply, choicesOf, selectLabels } from "./ask-dialog.ts";
 import type { AskStation, DriveStation, Rail, RunStation, SpawnStation, ThinkStation, ToolStation } from "./define.ts";
-import { checkListsProblems, describeRail, parseRailInput, preflight } from "./define.ts";
+import { checkListsProblems, describeRail, parseRailInput, preflight, railSkills } from "./define.ts";
 import { expandArgv, sandboxed, sandboxMode } from "./exec.ts";
 import { ENTRY, type JournalRecord, type JourneyState, journeys, latestOpen, type Usage } from "./journal.ts";
 import { Aborted, type AskAnswer, type AskQuestion, createJourney, type Executors, handoffOf, Metered, Paused, type StationInfo, type ToolResult } from "./journey.ts";
@@ -190,7 +190,7 @@ export default function rails(pi: Pi) {
 					// A drive needs the agent's turn, so the open rail_step call ends first.
 					lease.release();
 					const here = usable(station);
-					const prompt = stationPrompt(rail, here, info, vars, { skills, note: takeNote(), answerBy: "tool", cwd: ctx.cwd });
+					const prompt = stationPrompt(rail, here, info, vars, { skills: railSkills(rail, skills), note: takeNote(), answerBy: "tool", cwd: ctx.cwd });
 					return session.drive(ctx, info.station, prompt, here.tools, here.output);
 				}),
 			spawn: (station: SpawnStation, info, vars) => stopped(() => spawnStation(station, info, vars, (event) => watchChild(info.seq, event))),
@@ -248,7 +248,7 @@ export default function rails(pi: Pi) {
 			const blocked = spawnBlocked(rail.name, info.station, station);
 			if (blocked) throw new Paused(blocked);
 			if (pi.events && stationAgents) {
-				const task = stationPrompt(rail, station, info, vars, { skills, answerBy: "tool", submitTool: "structured_output", cwd: ctx.cwd });
+				const task = stationPrompt(rail, station, info, vars, { skills: railSkills(rail, skills), answerBy: "tool", submitTool: "structured_output", cwd: ctx.cwd });
 				const nodeId = `${info.station}#${info.seq}`;
 				const done = await delegate({ events: pi.events, agent, ownerRunId: info.journey, nodeId, cwd: ctx.cwd, task, model, thinking: pi.getThinkingLevel(), schema: station.output, signal, onEvent });
 				const value = station.output ? done.value : { said: done.value };
@@ -260,7 +260,7 @@ export default function rails(pi: Pi) {
 			let usage: Usage | undefined;
 			for (let attempt = 0; attempt < 2; attempt++) {
 				const prompt =
-					stationPrompt(rail, station, info, vars, { skills, answerBy: "text", cwd: ctx.cwd }) +
+					stationPrompt(rail, station, info, vars, { skills: railSkills(rail, skills), answerBy: "text", cwd: ctx.cwd }) +
 					(problem ? `\n\nYour last answer was rejected: ${problem}. Answer again.` : "");
 				const child = await runChild({ cwd: ctx.cwd, prompt, model, thinking: pi.getThinkingLevel(), tools: station.tools, signal, onEvent });
 				usage = usage ? sumUsage(usage, child.usage) : child.usage;
@@ -543,7 +543,7 @@ export default function rails(pi: Pi) {
 				} else if (word === "check") {
 					const rail = findRail(ctx.cwd, rest[0] ?? "", trusted(ctx));
 					const problems = checkListsProblems(rail) ? problemsOf(rail) : [];
-					say(`${describeRail(rail)}${problems.length ? `\ncannot start here:\n- ${problems.join("\n- ")}` : ""}`, problems.length ? "warning" : "info");
+					say(`${describeRail(rail, skills)}${problems.length ? `\ncannot start here:\n- ${problems.join("\n- ")}` : ""}`, problems.length ? "warning" : "info");
 				} else if (word === "log") {
 					const all = journeys(ctx.sessionManager.getBranch());
 					const state = rest[0] ? all.get(rest[0]) : [...all.values()].at(-1);

@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { render, sections, yaml } from "../src/brief.ts";
-import { describeRail, loadRail, preflight } from "../src/define.ts";
+import { describeRail, loadRail, preflight, railSkills, skillStatus } from "../src/define.ts";
 import type { JournalRecord } from "../src/journal.ts";
 import { sandboxed } from "../src/exec.ts";
 import { check, coerce, parseAnswer, toSchema } from "../src/schema.ts";
@@ -343,6 +343,85 @@ test("/rail check of a rail with tool or think stations shows each output's shap
 	assert.deepEqual(describeRail(plain).split("\n").slice(1), ["  plan: drive tools=read → value", "  go: spawn tools=none"]);
 	const shaped = loadRail(railDir('export default rail({ description: "x", stations: { t: tool("read"), s: think(["a"], { output: { tags: "(a | b)[]", note: "text?" } }) }, async run() {} });'), "x");
 	assert.equal(describeRail(shaped).split("\n")[2], "  s: think → { tags: (a | b)[], note: text? }");
+});
+
+test("a rail's skills/<name>/SKILL.md loads as a bundled skill, and a change to any file under skills/ changes the rail's hash", () => {
+	const dir = railDir('export default rail({ description: "x", stations: { a: drive("a", { skills: ["grill"] }) }, async run() {} });');
+	const before = loadRail(dir, "x").hash;
+	mkdirSync(join(dir, "skills", "grill", "references", "deep"), { recursive: true });
+	writeFileSync(join(dir, "skills", "grill", "SKILL.md"), "---\nname: grill\n---\nGrill hard.\n");
+	writeFileSync(join(dir, "skills", "grill", "references", "deep", "notes.md"), "one\n");
+	const rail = loadRail(dir, "x");
+	assert.deepEqual([...rail.bundledSkills.values()], [{ name: "grill", filePath: join(dir, "skills", "grill", "SKILL.md"), baseDir: join(dir, "skills", "grill") }]);
+	assert.notEqual(rail.hash, before, "adding skills/ changes the hash");
+	writeFileSync(join(dir, "skills", "grill", "references", "deep", "notes.md"), "two\n");
+	assert.notEqual(loadRail(dir, "x").hash, rail.hash, "a change deep under skills/ changes the hash");
+});
+
+test("preflight counts a bundled skill as there; a skill neither bundled nor installed still keeps the rail from starting", () => {
+	const dir = railDir('export default rail({ description: "x", stations: { a: drive("a", { skills: ["grill", "magic"] }) }, async run() {} });');
+	mkdirSync(join(dir, "skills", "grill"), { recursive: true });
+	writeFileSync(join(dir, "skills", "grill", "SKILL.md"), "Grill hard.\n");
+	assert.deepEqual(preflight(loadRail(dir, "x"), { skills: new Set(["other"]) }), ["station a: skill magic is not installed"]);
+});
+
+test("/rail check marks each station skill bundled, installed or missing, and names an installed namesake that differs from the bundled copy", () => {
+	const dir = railDir('export default rail({ description: "x", stations: { a: drive("a", { skills: ["grill", "tea", "magic"] }), b: spawn("a", { skills: ["same"] }) }, async run() {} });');
+	const skill = (root: string, name: string, body: string) => {
+		mkdirSync(join(root, name), { recursive: true });
+		writeFileSync(join(root, name, "SKILL.md"), body);
+		return { name, filePath: join(root, name, "SKILL.md"), baseDir: join(root, name) };
+	};
+	skill(join(dir, "skills"), "grill", "Bundled grill.\n");
+	skill(join(dir, "skills"), "same", "Same.\n");
+	const home = mkdtempSync(join(tmpdir(), "rail-skills-"));
+	const installed = new Map([
+		["grill", skill(home, "grill", "Installed grill.\n")],
+		["tea", skill(home, "tea", "Tea.\n")],
+		["same", skill(home, "same", "Same.\n")],
+	]);
+	const rail = loadRail(dir, "x");
+	assert.deepEqual(
+		["grill", "tea", "magic", "same"].map((name) => skillStatus(rail, name, installed)),
+		[
+			{ name: "grill", status: "bundled", differs: join(home, "grill") },
+			{ name: "tea", status: "installed" },
+			{ name: "magic", status: "missing" },
+			{ name: "same", status: "bundled" },
+		],
+	);
+	assert.deepEqual(describeRail(rail, installed).split("\n").slice(1), [
+		`  a: drive tools=none skills=grill (bundled; differs from ${join(home, "grill")}),tea (installed),magic (missing)`,
+		"  b: spawn tools=none skills=same (bundled)",
+	]);
+	assert.deepEqual(railSkills(rail, installed).get("grill"), rail.bundledSkills.get("grill"), "the bundled copy wins over the installed one");
+	assert.equal(railSkills(rail, installed).get("tea")?.filePath, join(home, "tea", "SKILL.md"));
+});
+
+test("pi's session skills never include a rail's skills/, whether the rail is in the project, the user's folder or shipped in this package", async () => {
+	const pkg = JSON.parse(readFileSync(join(import.meta.dirname, "..", "package.json"), "utf8"));
+	assert.deepEqual(Object.keys(pkg.pi), ["extensions"], "the package gives pi extensions only, no skills");
+	const { DefaultPackageManager, SettingsManager } = await import("@earendil-works/pi-coding-agent");
+	const root = mkdtempSync(join(tmpdir(), "rail-pi-skills-"));
+	const [cwd, agentDir, shipped] = [join(root, "work"), join(root, "agent"), join(root, "package")];
+	const skill = (dir: string, name: string) => {
+		mkdirSync(join(dir, name), { recursive: true });
+		writeFileSync(join(dir, name, "SKILL.md"), `---\nname: ${name}\ndescription: ${name}\n---\nx\n`);
+	};
+	skill(join(cwd, ".pi", "rails", "r", "skills"), "in-project-rail");
+	skill(join(agentDir, "rails", "r", "skills"), "in-user-rail");
+	skill(join(shipped, "rails", "r", "skills"), "in-shipped-rail");
+	skill(join(agentDir, "skills"), "installed");
+	mkdirSync(join(shipped, "src"), { recursive: true });
+	writeFileSync(join(shipped, "package.json"), JSON.stringify(pkg));
+	writeFileSync(join(shipped, "src", "index.ts"), "export default () => {};\n");
+	const resolved = await new DefaultPackageManager({ cwd, agentDir, settingsManager: SettingsManager.inMemory({ packages: [shipped] }) }).resolve();
+	assert.deepEqual(
+		resolved.skills.map((s) => s.path).filter((path) => path.startsWith(root)),
+		[join(agentDir, "skills", "installed", "SKILL.md")],
+		"pi finds the installed skill and none of the rails' skills",
+	);
+	assert.deepEqual(resolved.extensions.map((e) => e.path), [join(shipped, "src", "index.ts")]);
 });
 
 /** A model registry that answers each streamSimple call with the next scripted reply and keeps what it was sent. */
