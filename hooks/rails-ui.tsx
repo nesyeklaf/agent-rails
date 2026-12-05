@@ -205,6 +205,8 @@ function checkText(rail: CheckedRail): string {
     let what: string
     if (station.kind === 'run') what = `run · ${station.argv.join(' ')}${station.net ? ' · network' : ''}`
     else if (station.kind === 'ask') what = `ask · ${station.title}`
+    else if (station.kind === 'tool') what = `tool · ${station.tool} · not supported in Claude Code`
+    else if (station.kind === 'think') what = 'think · → value · not supported in Claude Code'
     else {
       const parts = [station.kind, `tools: ${station.tools.join(', ') || 'none'}`]
       if (station.skills.length) parts.push(`skills: ${station.skills.map(skill => `${skill.name} ${skill.installed ? '✓' : '✗ missing'}`).join(', ')}`)

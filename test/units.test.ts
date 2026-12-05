@@ -4,10 +4,12 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { render, sections, yaml } from "../src/brief.ts";
-import { loadRail } from "../src/define.ts";
+import { describeRail, loadRail, preflight } from "../src/define.ts";
+import type { JournalRecord } from "../src/journal.ts";
 import { sandboxed } from "../src/exec.ts";
 import { check, coerce, parseAnswer, toSchema } from "../src/schema.ts";
 import { inside, installSession } from "../src/session.ts";
+import { think } from "../src/think.ts";
 
 test("shapes become JSON schema", () => {
 	const schema = toSchema({ name: "text", tags: "text[]", size: "lite | full", n: "number?", items: [{ ok: "bool" }], kinds: "(a | b)[]" });
@@ -308,4 +310,237 @@ test("a drive station writes only inside the working directory", async () => {
 	handlers.get("agent_settled")?.({});
 	await running;
 	assert.equal(call("/elsewhere/x.md"), undefined, "outside a station nothing is guarded");
+});
+
+test("tool and think stations load, and /rail check shows them", () => {
+	const rail = loadRail(
+		railDir(
+			'export default rail({ description: "x", stations: { find: tool("grep"), sort: think(["a"], { output: { labels: "text[]" } }) }, async run() {} });',
+		),
+		"x",
+	);
+	assert.deepEqual(rail.stations.find, { kind: "tool", tool: "grep" });
+	assert.equal(rail.stations.sort.kind, "think");
+	assert.match(describeRail(rail), /\n {2}find: tool grep\n {2}sort: think → value$/);
+	assert.deepEqual(preflight(rail, { tools: new Set(["read"]) }), ["station find: unknown tool grep"]);
+	assert.throws(() => loadRail(railDir('export default rail({ description: "x", stations: { s: think(["a"]) }, async run() {} });'), "x"), /think needs an output/);
+	assert.throws(() => loadRail(railDir('export default rail({ description: "x", stations: { s: tool("") }, async run() {} });'), "x"), /tool needs a tool name/);
+});
+
+/** A model registry that answers each streamSimple call with the next scripted reply and keeps what it was sent. */
+function fakeRegistry(replies: unknown[]) {
+	const sent: { model: any; context: any; options: any }[] = [];
+	const usage = { input: 100, output: 20, cacheRead: 5, cacheWrite: 0, totalTokens: 125, cost: { total: 0.002 } };
+	const registry = {
+		streamSimple(model: any, context: any, options: any) {
+			sent.push({ model, context: structuredClone({ ...context, tools: context.tools }), options });
+			const value = replies.shift();
+			return { result: async () => ({ role: "assistant", content: [{ type: "toolCall", id: `c${sent.length}`, name: "submit", arguments: { value } }], usage, stopReason: "toolUse" }) };
+		},
+	};
+	return { registry, sent };
+}
+
+const MODEL = { provider: "anthropic", id: "claude-haiku-5-5", api: "anthropic-messages" };
+const LABELS = { type: "object", properties: { labels: { type: "array", items: { type: "string" } } }, required: ["labels"] } as const;
+
+test("a think step makes one call through the model registry with the session's model and returns the value the schema accepts", async () => {
+	const { registry, sent } = fakeRegistry([{ labels: ["bug"] }]);
+	const metered = await think({ registry, model: MODEL, thinking: "off", system: "sys", user: "Classify each TODO", output: LABELS as any });
+	assert.equal(sent.length, 1);
+	assert.equal(sent[0].model, MODEL);
+	assert.deepEqual(metered.value, { labels: ["bug"] });
+	assert.deepEqual(metered.usage, { input: 100, output: 20, cacheRead: 5, cacheWrite: 0, cost: 0.002, turns: 1, toolCalls: 1, durationMs: metered.usage.durationMs });
+	assert.deepEqual(sent[0].options.onPayload({ max_tokens: 1 }, MODEL), { max_tokens: 1, tool_choice: { type: "tool", name: "submit" } }, "with thinking off the answer tool is forced");
+});
+
+test("a think answer the schema refuses is retried once with the reason, and a second refusal fails the step with it", async () => {
+	const fixed = fakeRegistry([{ labels: "bug" }, { labels: ["bug"] }]);
+	const value = await think({ registry: fixed.registry, model: MODEL, thinking: "off", system: "s", user: "u", output: LABELS as any });
+	assert.deepEqual(value.value, { labels: ["bug"] });
+	assert.equal(fixed.sent.length, 2);
+	assert.match(JSON.stringify(fixed.sent[1].context.messages.at(-1)), /labels must be an array|labels/);
+	assert.equal(value.usage.turns, 2);
+	const wrong = fakeRegistry([{ labels: 1 }, { nope: true }]);
+	await assert.rejects(think({ registry: wrong.registry, model: MODEL, thinking: "off", system: "s", user: "u", output: LABELS as any }), /no valid value: .*labels/);
+	assert.equal(wrong.sent.length, 2, "one retry, no more");
+});
+
+test("with thinking on, a think step does not force the answer tool and still checks the answer", async () => {
+	const { registry, sent } = fakeRegistry([{ labels: 2 }, { labels: ["debt"] }]);
+	const metered = await think({ registry, model: MODEL, thinking: "medium", system: "s", user: "u", output: LABELS as any });
+	assert.deepEqual(metered.value, { labels: ["debt"] });
+	assert.equal(sent[0].options.reasoning, "medium");
+	assert.equal(sent[0].options.onPayload?.({ max_tokens: 1 }, MODEL), undefined, "the payload goes out unchanged");
+});
+
+/**
+ * pi with one rail of tool, think, ask, tool and drive. The fake agent calls rail_step when a message tells it to,
+ * and its executeTool runs every tool_call handler first, as pi's does.
+ */
+async function leaseHarness(railCode: string, tools = ["grep", "read"], active = tools) {
+	const { default: rails } = await import("../src/index.ts");
+	const root = mkdtempSync(join(tmpdir(), "rail-lease-"));
+	const agent = join(root, "agent");
+	mkdirSync(join(agent, "rails", "trace"), { recursive: true });
+	writeFileSync(join(agent, "rails", "trace", "rail.js"), railCode);
+	writeFileSync(join(agent, "rails", "trace", "briefs.md"), "## sort\n\nSort $hits.\n\n## fix\n\nFix $first.\n");
+	const handlers = new Map<string, ((event: any, ctx: any) => any)[]>();
+	const commands = new Map<string, any>();
+	const toolsByName = new Map<string, any>();
+	const events: string[] = [];
+	const notices: string[] = [];
+	const entries: { type: string; customType: string; data: unknown }[] = [];
+	let idle = true;
+	const emit = (name: string, event: any, ctx?: any) => (handlers.get(name) ?? []).map((handler) => handler(event, ctx));
+	const toolCtx = {
+		async executeTool(name: string, args: any) {
+			const blocked = emit("tool_call", { toolName: name, input: args, parentToolCallId: "step-1" }, ctx).find((r) => r?.block);
+			if (blocked) return { toolCall: { name }, result: { content: [{ type: "text", text: `Tool call blocked: ${blocked.reason}` }], details: undefined }, isError: true };
+			events.push(`executeTool ${name}`);
+			return { toolCall: { name }, result: { content: [{ type: "text", text: `${name} found 2` }], details: { count: 2 } }, isError: false };
+		},
+	};
+	const agentTurn = async (text: string) => {
+		idle = false;
+		if (text.includes("rail_step")) {
+			events.push("rail_step called");
+			const result = await toolsByName.get("rail_step").execute("step-1", {}, new AbortController().signal, undefined, { ...ctx, ...toolCtx });
+			events.push(`rail_step returned${result.terminate ? " (terminate)" : ""}`);
+		} else events.push(`brief: ${text.split("\n")[0]}`);
+		idle = true;
+		emit("agent_settled", {}, ctx);
+	};
+	const pi = {
+		on: (event: string, handler: (event: any, ctx: any) => unknown) => handlers.set(event, [...(handlers.get(event) ?? []), handler]),
+		registerTool: (tool: any) => toolsByName.set(tool.name, tool),
+		registerCommand: (name: string, options: any) => commands.set(name, options),
+		sendUserMessage: (text: string) => setTimeout(() => void agentTurn(text), 0),
+		sendMessage: (message: { content: string }) => events.push(`message: ${message.content}`),
+		appendEntry: (customType: string, data: unknown) => entries.push({ type: "custom", customType, data }),
+		exec: async () => ({ stdout: "", stderr: "", code: 0 }),
+		getAllTools: () => [...tools, ...toolsByName.keys()].map((name) => ({ name })),
+		getActiveTools: () => [...active, ...toolsByName.keys()],
+		getThinkingLevel: () => "off",
+	};
+	const { registry } = fakeRegistry([{ labels: ["bug"] }]);
+	const ui = {
+		select: async (_title: string, options: string[]) => (events.push("ask"), options[0]),
+		input: async () => "",
+		notify: (text: string) => notices.push(text),
+		setStatus() {},
+	};
+	const ctx = {
+		cwd: root,
+		hasUI: true,
+		mode: "rpc",
+		ui,
+		abort() {},
+		isIdle: () => idle,
+		hasPendingMessages: () => false,
+		isProjectTrusted: () => true,
+		model: MODEL,
+		modelRegistry: registry,
+		sessionManager: { getBranch: () => entries },
+	};
+	const before = process.env.PI_CODING_AGENT_DIR;
+	process.env.PI_CODING_AGENT_DIR = agent;
+	rails(pi as any);
+	emit("session_start", { type: "session_start" }, ctx);
+	const restore = () => (before === undefined ? delete process.env.PI_CODING_AGENT_DIR : (process.env.PI_CODING_AGENT_DIR = before));
+	const until = async (done: () => boolean) => {
+		for (let i = 0; i < 200 && !done(); i++) await new Promise((r) => setTimeout(r, 10));
+		assert.ok(done(), `timed out; events: ${events.join(" | ")}`);
+	};
+	return { command: (args: string) => commands.get("rail").handler(args, ctx), on: pi.on, events, notices, entries, restore, until };
+}
+
+const TRACE = `export default rail({ description: "Trace.", stations: {
+	find: tool("grep"), sort: think(["sort"], { output: { labels: "text[]" } }), go: ask("Go?"), first: tool("read"), fix: drive(["fix"]) },
+	async run(j) {
+		const hits = await j.tool("find", { pattern: "TODO", path: "src" });
+		const sorted = await j.think("sort", { hits: hits.text });
+		await j.ask("go", { choices: ["yes", "no"] });
+		const first = await j.tool("first", { path: "src/a.ts" });
+		await j.drive("fix", { first: first.text });
+		return { hits, sorted };
+	} });`;
+
+test("a journey of tool, think, ask, tool and drive runs its first four steps inside one rail_step call that returns before the drive brief", async () => {
+	const h = await leaseHarness(TRACE);
+	try {
+		await h.command("trace");
+		await h.until(() => h.events.some((e) => e.startsWith("message: [rail trace")));
+		assert.deepEqual(
+			h.events.filter((e) => !e.startsWith("message:")),
+			["rail_step called", "executeTool grep", "ask", "executeTool read", "rail_step returned (terminate)", "brief: [rail trace · station fix · journey " + h.events.find((e) => e.startsWith("brief:"))?.split("journey ")[1]],
+		);
+		assert.equal(h.events.filter((e) => e === "rail_step called").length, 1);
+		const calls = h.entries.map((e) => e.data as JournalRecord).filter((r) => r.t === "call");
+		const find = calls.find((r) => r.t === "call" && r.station === "find");
+		assert.deepEqual(find && "value" in find && find.value, { ok: true, text: "grep found 2", details: { count: 2 } }, "grep ran through ctx.executeTool");
+		assert.match(h.events.at(-1) ?? "", /done/);
+	} finally {
+		h.restore();
+	}
+});
+
+test("/rail log shows a think step's tokens, cost and time next to its value", async () => {
+	const h = await leaseHarness(TRACE);
+	try {
+		await h.command("trace");
+		await h.until(() => h.events.some((e) => e.startsWith("message: [rail trace")));
+		await h.command("log");
+		const sort = (h.notices.at(-1) ?? "").split("\n").find((line) => line.includes("think sort"));
+		assert.match(sort ?? "", /\{"labels":\["bug"\]\} · 100 in, 20 out, 5 cache read, 0 cache write · 1 turn, \d+ tool calls? · \$0\.0020 · \d+\.\d s$/);
+	} finally {
+		h.restore();
+	}
+});
+
+test("a tool a tool_call handler refuses comes back to the rail as ok false with the reason, and the logbook records it", async () => {
+	const h = await leaseHarness(
+		`export default rail({ description: "Refused.", stations: { find: tool("grep") }, async run(j) { return { found: await j.tool("find", { pattern: "x" }) }; } });`,
+	);
+	h.on("tool_call", (event: { toolName: string; parentToolCallId?: string }) =>
+		event.toolName === "grep" && event.parentToolCallId ? { block: true, reason: "grep is not allowed here" } : undefined,
+	);
+	try {
+		await h.command("trace");
+		await h.until(() => h.events.some((e) => e.startsWith("message: [rail trace")));
+		const call = h.entries.map((e) => e.data as JournalRecord).find((r) => r.t === "call");
+		assert.ok(call && "value" in call);
+		const value = call.value as { ok: boolean; text: string };
+		assert.equal(value.ok, false);
+		assert.match(value.text, /grep is not allowed here/);
+		assert.ok(!h.events.includes("executeTool grep"));
+	} finally {
+		h.restore();
+	}
+});
+
+test("a rail whose tool is registered but not active, so ctx.executeTool cannot call it, is listed by /rail check and does not start", async () => {
+	const h = await leaseHarness(TRACE, ["grep", "read"], ["read"]);
+	try {
+		await h.command("check trace");
+		assert.match(h.notices.at(-1) ?? "", /station find: tool grep is not active in this session/);
+		await h.command("trace");
+		assert.match(h.notices.at(-1) ?? "", /cannot start:\n- station find: tool grep is not active in this session/);
+		assert.deepEqual(h.entries, [], "no journey starts");
+	} finally {
+		h.restore();
+	}
+});
+
+test("a rail whose tool the session lacks is listed by /rail check with the missing tool and does not start", async () => {
+	const h = await leaseHarness(TRACE, ["read"]);
+	try {
+		await h.command("check trace");
+		assert.match(h.notices.at(-1) ?? "", /find: tool grep[\s\S]*station find: unknown tool grep/);
+		await h.command("trace");
+		assert.match(h.notices.at(-1) ?? "", /cannot start:\n- station find: unknown tool grep/);
+		assert.deepEqual(h.entries, [], "no journey starts");
+	} finally {
+		h.restore();
+	}
 });

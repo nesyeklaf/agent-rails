@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { render } from "./brief.ts";
-import { briefText, type DriveStation, type Rail, type SpawnStation } from "./define.ts";
+import { briefText, type DriveStation, type Rail, type SpawnStation, type ThinkStation } from "./define.ts";
 import type { StationInfo } from "./journey.ts";
 
 export type SkillRef = { name: string; filePath: string; baseDir: string };
@@ -52,4 +52,12 @@ export function stationPrompt(
 		parts.push("When you are done, end your turn with one or two sentences on what you did.");
 	}
 	return parts.join("\n\n");
+}
+
+/** A think step's one model call: the rail's principles as the system prompt, its briefs as the question. */
+export function thinkPrompt(rail: Rail, station: ThinkStation, info: StationInfo, vars: Record<string, unknown>): { system: string; user: string } {
+	const system = [`You are one step of the rail ${rail.name}. You have no tools; answer only by calling submit with \`value\` matching its schema.`];
+	if (rail.principles) system.push(`<principles>\n${rail.principles}\n</principles>`);
+	const user = [header(info), ...station.brief.map((ref) => render(briefText(rail, ref), vars, `brief ${ref}`))];
+	return { system: system.join("\n\n"), user: user.join("\n\n") };
 }

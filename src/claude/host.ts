@@ -185,8 +185,11 @@ export function createHost(input: HookInput, env: Env) {
 	const roots = claudeRoots(env);
 	let skillCache: Map<string, SkillRef> | undefined;
 	const installed = () => (skillCache ??= env.skills ?? claudeSkills(env));
-	/** What keeps a rail from starting here: skills its stations name that Claude Code does not have. */
-	const missing = (rail: Rail) => preflight(rail, { skills: new Set(installed().keys()) });
+	/** What keeps a rail from starting here: tool and think stations, and skills its stations name that Claude Code does not have. */
+	const missing = (rail: Rail) => [
+		...Object.entries(rail.stations).flatMap(([id, station]) => (station.kind === "tool" || station.kind === "think" ? [`station ${id}: ${station.kind} stations are not supported in Claude Code`] : [])),
+		...preflight(rail, { skills: new Set(installed().keys()) }),
+	];
 
 	const read = (): LogRecord[] =>
 		existsSync(book)
@@ -278,6 +281,12 @@ export function createHost(input: HookInput, env: Env) {
 				const clip = (text: string) => (text.length > 20_000 ? `…${text.slice(-20_000)}` : text);
 				trace(`run ${info.station} exit ${result.status} (${mode})`);
 				return { ok: result.status === 0, code: result.status ?? -1, stdout: clip(result.stdout ?? ""), stderr: clip(result.stderr ?? (result.error?.message ?? "")), sandbox: mode };
+			},
+			tool: async () => {
+				throw new Error("tool stations are not supported in Claude Code");
+			},
+			think: async () => {
+				throw new Error("think stations are not supported in Claude Code");
 			},
 			async ask(station, info, question) {
 				if (!question.choices?.length) throw new Error(`station ${info.station} asks a question without choices`);
@@ -440,6 +449,10 @@ export function createHost(input: HookInput, env: Env) {
 					? { id, kind: "run", argv: Array.from(station.argv), net: station.net }
 					: station.kind === "ask"
 						? { id, kind: "ask", title: station.title }
+						: station.kind === "tool"
+							? { id, kind: "tool", tool: station.tool }
+							: station.kind === "think"
+								? { id, kind: "think" }
 						// The rail's arrays come from its vm context; Array.from makes them plain arrays of this one.
 						: { id, kind: station.kind, tools: Array.from(station.tools), skills: Array.from(station.skills, (skill) => ({ name: skill, installed: skills.has(skill) })), output: Boolean(station.output) },
 			),
@@ -562,7 +575,11 @@ export function createHost(input: HookInput, env: Env) {
 						: "No rails. Put one in .claude/rails/<name>/rail.js or ~/.claude/rails/<name>/rail.js.",
 				);
 			}
-			if (word === "check") return show(describeRail(findRail(env.project, rest[0] ?? "", true, roots)));
+			if (word === "check") {
+				const rail = findRail(env.project, rest[0] ?? "", true, roots);
+				const problems = missing(rail);
+				return show(`${describeRail(rail)}${problems.length ? `\ncannot run here:\n- ${problems.join("\n- ")}` : ""}`);
+			}
 			if (word === "log") return show(logText(rest[0]));
 			if (word === "abort") return show(abort());
 			if (word === "resume") {
@@ -591,7 +608,10 @@ export function createHost(input: HookInput, env: Env) {
 			const rail = findRail(env.project, word, true, roots);
 			const value = parseRailInput(rail, tail);
 			const problems = missing(rail);
-			if (problems.length) return show(`rails: rail ${rail.name} cannot run here: ${problems.join("; ")}. Install the skills in .claude/skills/<name>/SKILL.md or ~/.claude/skills/<name>/SKILL.md, or install a plugin that brings them.`);
+			const skillHint = problems.some((problem) => problem.includes(" skill "))
+				? " Install the skills in .claude/skills/<name>/SKILL.md or ~/.claude/skills/<name>/SKILL.md, or install a plugin that brings them."
+				: "";
+			if (problems.length) return show(`rails: rail ${rail.name} cannot run here: ${problems.join("; ")}.${skillHint}`);
 			const journey = begin(rail, value);
 			const next = await advance(false);
 			const started = `The owner started rail ${rail.name} (journey ${journey}).`;

@@ -3,17 +3,19 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { askDialog, type AskReply, choicesOf, selectLabels } from "./ask-dialog.ts";
-import type { AskStation, DriveStation, Rail, RunStation, SpawnStation } from "./define.ts";
+import type { AskStation, DriveStation, Rail, RunStation, SpawnStation, ThinkStation, ToolStation } from "./define.ts";
 import { describeRail, parseRailInput, preflight } from "./define.ts";
 import { expandArgv, sandboxed, sandboxMode } from "./exec.ts";
 import { ENTRY, type JournalRecord, type JourneyState, journeys, latestOpen, type Usage } from "./journal.ts";
-import { Aborted, type AskAnswer, type AskQuestion, createJourney, type Executors, handoffOf, Metered, Paused, type StationInfo } from "./journey.ts";
-import { type SkillRef, stationPrompt } from "./prompt.ts";
+import { Aborted, type AskAnswer, type AskQuestion, createJourney, type Executors, handoffOf, Metered, Paused, type StationInfo, type ToolResult } from "./journey.ts";
+import { installLease } from "./lease.ts";
+import { header, type SkillRef, stationPrompt, thinkPrompt } from "./prompt.ts";
 import { findRail, listRails } from "./registry.ts";
 import { check, coerce, parseAnswer } from "./schema.ts";
 import { type AgentEvent, brief, clock, follow, Progress } from "./progress.ts";
 import { type Ctx, installSession, type Pi } from "./session.ts";
 import { type ChildEvent, delegate, registerStationAgents, runChild, stationAgent, type StationAgents } from "./spawn.ts";
+import { think } from "./think.ts";
 
 /** pi's tool that runs other tools from code; with it, pi-subagents lets a subagent call tools only through it. */
 const CODEMODE = "codemode";
@@ -89,6 +91,7 @@ export default function rails(pi: Pi) {
 	const skills = new Map<string, SkillRef>();
 
 	const session = installSession(pi, () => Boolean(active));
+	const lease = installLease(pi, session.untilIdle);
 	const remember = (ctx: Ctx | undefined) => {
 		if (ctx) latest = ctx;
 	};
@@ -184,6 +187,8 @@ export default function rails(pi: Pi) {
 		return {
 			drive: (station, info, vars) =>
 				stopped(() => {
+					// A drive needs the agent's turn, so the open rail_step call ends first.
+					lease.release();
 					const here = usable(station);
 					const prompt = stationPrompt(rail, here, info, vars, { skills, note: takeNote(), answerBy: "tool", cwd: ctx.cwd });
 					return session.drive(ctx, info.station, prompt, here.tools, here.output);
@@ -212,9 +217,25 @@ export default function rails(pi: Pi) {
 				ctx.ui.notify(`${rail.name} · ${station.title}: ${reply.choice}${reply.comment ? ` — ${reply.comment}` : ""}`, "info");
 				return question.comment ? reply : reply.choice;
 			},
+			tool: (station, info, args) => stopped(() => toolStation(station, info, args)),
+			think: (station: ThinkStation, info, vars) =>
+				stopped(() => {
+					if (!ctx.model || !ctx.modelRegistry) throw new Error(`station ${info.station}: no model in this session`);
+					const { system, user } = thinkPrompt(rail, station, info, vars);
+					return think({ registry: ctx.modelRegistry, model: ctx.model, thinking: pi.getThinkingLevel(), system, user, output: station.output, signal });
+				}),
 			today: () => new Date().toISOString().slice(0, 10),
 			now: () => new Date().toISOString(),
 		};
+
+		/** Runs the tool through pi inside the open rail_step call, so every tool_call handler sees it and may refuse it. */
+		async function toolStation(station: ToolStation, info: StationInfo, args: Record<string, unknown>): Promise<ToolResult> {
+			const carrier = await lease.acquire(ctx, `${header(info)} The rail runs the tool ${station.tool}.`);
+			const outcome = await carrier.ctx.executeTool(station.tool, args, { signal: carrier.signal });
+			if (carrier.signal.aborted) throw new Paused(`station ${info.station} was interrupted; /rail resume asks whether to run it again`);
+			const text = (outcome.result.content ?? []).map((part) => part.text ?? "").join("\n");
+			return { ok: !outcome.isError, text: clip(text), details: outcome.result.details ?? null };
+		}
 
 		function watchChild(seq: number, event: ChildEvent) {
 			if (active) follow(active.progress, seq, event);
@@ -251,9 +272,19 @@ export default function rails(pi: Pi) {
 			const mode = sandboxMode();
 			const argv = sandboxed([...expandArgv(station.argv, rail.dir), ...args], { cwd: ctx.cwd, net: station.net, mode });
 			const result = await pi.exec(argv[0], argv.slice(1), { cwd: ctx.cwd, timeout: station.timeout * 1000, signal });
-			const clip = (text: string) => (text.length > 20_000 ? `…${text.slice(-20_000)}` : text);
 			return { ok: result.code === 0 && !result.killed, code: result.code, stdout: clip(result.stdout), stderr: clip(result.stderr), sandbox: mode };
 		}
+	}
+
+	const clip = (text: string) => (text.length > 20_000 ? `…${text.slice(-20_000)}` : text);
+
+	/** What keeps a rail from running in this session: tools it names that pi lacks or that ctx.executeTool cannot call, skills not installed. */
+	function problemsOf(rail: Rail): string[] {
+		const all = pi.getAllTools();
+		const active = new Set(pi.getActiveTools());
+		// pi's ctx.executeTool calls the active direct tools and every codemode or deferred one.
+		const callable = new Set(all.filter((tool) => tool.exposure === "codemode" || tool.exposure === "deferred" || active.has(tool.name)).map((tool) => tool.name));
+		return preflight(rail, { tools: new Set(all.map((tool) => tool.name)), callable, skills: skills.size ? new Set(skills.keys()) : undefined });
 	}
 
 	/** Starts a journey in the background. Callers do not wait, so a failure outside the rail (the journal) is told here. */
@@ -266,7 +297,7 @@ export default function rails(pi: Pi) {
 			if (ctx.hasUI) ctx.ui.notify(`Journey ${active.id} of rail ${active.rail.name} is still running.`, "warning");
 			return;
 		}
-		const problems = preflight(rail, { tools: new Set(pi.getAllTools().map((tool) => tool.name)), skills: skills.size ? new Set(skills.keys()) : undefined });
+		const problems = problemsOf(rail);
 		if (problems.length) {
 			if (ctx.hasUI) ctx.ui.notify(`Rail ${rail.name} cannot start:\n- ${problems.join("\n- ")}`, "error");
 			return;
@@ -286,7 +317,12 @@ export default function rails(pi: Pi) {
 		try {
 			showProgress(ctx, current.progress);
 			outcome = await run();
+			if (lease.holding()) {
+				lease.release();
+				await session.untilIdle(ctx);
+			}
 		} finally {
+			lease.release();
 			active = undefined;
 			showProgress(ctx, undefined);
 		}
@@ -300,6 +336,8 @@ export default function rails(pi: Pi) {
 				rail,
 				input,
 				replay: options.resume?.calls ?? new Map(),
+				begun: options.resume?.begun,
+				rerun: (info) => rerun(ctx, info),
 				executors: executors(ctx, rail, current.abort.signal, activeTools),
 				record,
 				beforeStation: () => boundary(ctx),
@@ -351,6 +389,14 @@ export default function rails(pi: Pi) {
 	}
 
 
+
+	/** Asks the owner whether to run again a step that started and never finished; it may have done its work already. */
+	async function rerun(ctx: Ctx, info: StationInfo): Promise<boolean> {
+		if (!ctx.hasUI) return false;
+		const again = "Run it again";
+		const picked = await ctx.ui.select(`[${info.rail}] Step ${info.station} (${info.kind}) started and never finished; it may have done its work. Run it again?`, [again, "Pause the journey"]);
+		return picked === again;
+	}
 
 	const trusted = (ctx: Ctx) => ctx.isProjectTrusted?.() !== false;
 	const tell = (ctx: Ctx, text: string, level: "info" | "warning" | "error" = "info") => (ctx.hasUI ? ctx.ui.notify(text, level) : console.log(text));
@@ -452,7 +498,9 @@ export default function rails(pi: Pi) {
 					scaffold(dir, name);
 					pi.sendMessage({ customType: ENTRY, content: `${docsNote()}\n\nA new rail ${name} is at ${dir}: rail.js, briefs.md and principles.md, ready to fill in; rails.d.ts gives editors the types. It becomes /rail:${name} after /reload.`, display: true }, { triggerTurn: false });
 				} else if (word === "check") {
-					say(describeRail(findRail(ctx.cwd, rest[0] ?? "", trusted(ctx))));
+					const rail = findRail(ctx.cwd, rest[0] ?? "", trusted(ctx));
+					const problems = problemsOf(rail);
+					say(`${describeRail(rail)}${problems.length ? `\ncannot start here:\n- ${problems.join("\n- ")}` : ""}`, problems.length ? "warning" : "info");
 				} else if (word === "log") {
 					const all = journeys(ctx.sessionManager.getBranch());
 					const state = rest[0] ? all.get(rest[0]) : [...all.values()].at(-1);
@@ -530,10 +578,12 @@ function docsNote(): string {
 	].join("\n");
 }
 
-/** A step's usage on its logbook line: 1200 in, 40 out, 800 cache read, 0 cache write · 2 turns, 1 tool calls · $0.0012 · 3.8 s. */
-function usageText(usage: Usage): string {
-	const tokens = `${usage.input} in, ${usage.output} out, ${usage.cacheRead} cache read, ${usage.cacheWrite} cache write`;
-	return `${tokens} · ${usage.turns} turns, ${usage.toolCalls} tool calls · $${usage.cost.toFixed(4)} · ${(usage.durationMs / 1000).toFixed(1)} s`;
+/** A step's usage on its logbook line: 1200 in, 40 out, 800 cache read, 0 cache write · 2 turns, 1 tool call · $0.0012 · 3.8 s. A count the record lacks is 0. */
+function usageText(usage: Partial<Usage>): string {
+	const n = (value: number | undefined) => value ?? 0;
+	const plural = (count: number, word: string) => `${count} ${word}${count === 1 ? "" : "s"}`;
+	const tokens = `${n(usage.input)} in, ${n(usage.output)} out, ${n(usage.cacheRead)} cache read, ${n(usage.cacheWrite)} cache write`;
+	return `${tokens} · ${plural(n(usage.turns), "turn")}, ${plural(n(usage.toolCalls), "tool call")} · $${n(usage.cost).toFixed(4)} · ${(n(usage.durationMs) / 1000).toFixed(1)} s`;
 }
 
 export function scaffold(dir: string, name: string): void {

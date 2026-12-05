@@ -53,7 +53,9 @@ export type ListedRail = { name: string; scope: string; dir: string; description
 export type CheckedStation =
 	| { id: string; kind: "drive" | "spawn"; tools: string[]; skills: { name: string; installed: boolean }[]; output: boolean }
 	| { id: string; kind: "run"; argv: string[]; net: boolean }
-	| { id: string; kind: "ask"; title: string };
+	| { id: string; kind: "ask"; title: string }
+	| { id: string; kind: "tool"; tool: string }
+	| { id: string; kind: "think" };
 export type CheckedRail = { name: string; hash: string; dir: string; description: string; mayStart: boolean; input: { name: string; required: boolean }[]; stations: CheckedStation[] };
 /** One step of a journey in its logbook, with the value it recorded. */
 export type LogStep = { seq: number; kind: string; station: string; at: string; value: unknown; nudged: boolean };

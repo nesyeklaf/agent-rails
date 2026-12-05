@@ -3,6 +3,7 @@ import type { JsonSchema } from "./schema.ts";
 import { check, coerce, parseAnswer } from "./schema.ts";
 import { SUBMIT } from "./prompt.ts";
 import { Paused } from "./journey.ts";
+import type { ThinkRegistry } from "./think.ts";
 
 export type Ui = {
 	select(title: string, options: string[], opts?: { signal?: AbortSignal }): Promise<string | undefined>;
@@ -28,7 +29,8 @@ export type Ctx = {
 	isIdle(): boolean;
 	hasPendingMessages(): boolean;
 	abort(): void;
-	model?: { provider: string; id: string };
+	model?: { provider: string; id: string; api?: string };
+	modelRegistry?: ThinkRegistry;
 	sessionManager: { getBranch(): readonly { type?: string; customType?: string; data?: unknown }[] };
 	isProjectTrusted?(): boolean;
 	getSystemPromptOptions?(): { skills?: { name: string; filePath: string; baseDir: string }[] };
@@ -63,7 +65,7 @@ export type Pi = {
 		args: string[],
 		options?: { cwd?: string; timeout?: number; signal?: AbortSignal },
 	): Promise<{ stdout: string; stderr: string; code: number; killed?: boolean }>;
-	getAllTools(): { name: string }[];
+	getAllTools(): { name: string; exposure?: string }[];
 	getActiveTools(): string[];
 	getThinkingLevel(): string;
 };

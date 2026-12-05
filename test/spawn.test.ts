@@ -179,7 +179,7 @@ test("a spawn step delegates with the journey id and station#seq, returns the ch
 		h.messages.length = 0;
 		await h.type("/rail log " + journey);
 		const log = h.notices.at(-1)!.text;
-		assert.match(log, /#0 spawn review → \{"word":"delegated"\} · 1200 in, 40 out, 800 cache read, 0 cache write · 2 turns, 1 tool calls · \$0\.0012 · 3\.8 s/);
+		assert.match(log, /#0 spawn review → \{"word":"delegated"\} · 1200 in, 40 out, 800 cache read, 0 cache write · 2 turns, 1 tool call · \$0\.0012 · 3\.8 s/);
 	} finally {
 		h.restore();
 	}

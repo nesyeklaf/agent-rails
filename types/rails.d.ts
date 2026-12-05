@@ -4,9 +4,21 @@
 /** An input or output shape: "text", "number", "boolean", "a | b" (choices), "text?" (optional), "text[]", [shape], { key: shape }. */
 type RailShape = string | RailShape[] | { [key: string]: RailShape };
 
-/** A declared station. Make one with drive, spawn, run or ask. */
+/** A declared station. Make one with drive, spawn, run, ask, tool or think. */
 interface RailStation {
-  readonly __station: "drive" | "spawn" | "run" | "ask";
+  readonly __station: "drive" | "spawn" | "run" | "ask" | "tool" | "think";
+}
+
+interface RailThinkOptions {
+  /** The shape of the value the model answers with. */
+  output: RailShape;
+}
+
+/** A tool step's outcome. A call a guard refused or that failed has ok false and the reason in text. */
+interface RailToolResult {
+  ok: boolean;
+  text: string;
+  details: unknown;
 }
 
 interface RailAgentOptions {
@@ -48,6 +60,10 @@ interface RailJourney {
   spawn(station: string, vars?: Record<string, unknown>): Promise<any>;
   run(station: string, args?: string[]): Promise<RailRunResult>;
   ask(station: string, question: RailQuestion): Promise<string | { choice: string; comment: string }>;
+  /** Calls the station's pi tool with args, as the agent would, through every guard. pi only. */
+  tool(station: string, args?: Record<string, unknown>): Promise<RailToolResult>;
+  /** One model call without tools, filled with vars; the value matches the station's output. pi only. */
+  think(station: string, vars?: Record<string, unknown>): Promise<any>;
   /** Today's date as YYYY-MM-DD, recorded so it replays. */
   today(): Promise<string>;
 }
@@ -72,3 +88,7 @@ declare function spawn(brief: string | string[], options?: RailAgentOptions): Ra
 declare function run(argv: string[], options?: RailRunOptions): RailStation;
 /** A question to the person. */
 declare function ask(title?: string): RailStation;
+/** One call of a pi tool, such as "grep" or "read", made by the rail without a model turn. */
+declare function tool(name: string): RailStation;
+/** One model call with no tools; its answer is checked against options.output. */
+declare function think(brief: string | string[], options: RailThinkOptions): RailStation;

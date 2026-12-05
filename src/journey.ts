@@ -1,9 +1,11 @@
-import type { AskStation, DriveStation, Rail, RunStation, SpawnStation, Station } from "./define.ts";
+import type { AskStation, DriveStation, Rail, RunStation, SpawnStation, Station, ThinkStation, ToolStation } from "./define.ts";
 import type { CallRecord, JournalRecord, Usage } from "./journal.ts";
 
 export type RunResult = { ok: boolean; code: number; stdout: string; stderr: string };
 export type AskQuestion = { text?: string; choices: (string | { label: string; description?: string })[]; comment?: boolean };
 export type AskAnswer = string | { choice: string; comment: string };
+/** A tool step's outcome; a call the host refused or that failed comes back with ok false and the reason in text. */
+export type ToolResult = { ok: boolean; text: string; details: unknown };
 
 export type StationInfo = { journey: string; rail: string; station: string; kind: string; seq: number };
 
@@ -12,6 +14,8 @@ export type Executors = {
 	spawn(station: SpawnStation, info: StationInfo, vars: Record<string, unknown>): Promise<unknown>;
 	run(station: RunStation, info: StationInfo, args: string[]): Promise<RunResult>;
 	ask(station: AskStation, info: StationInfo, question: AskQuestion): Promise<AskAnswer>;
+	tool(station: ToolStation, info: StationInfo, args: Record<string, unknown>): Promise<ToolResult>;
+	think(station: ThinkStation, info: StationInfo, vars: Record<string, unknown>): Promise<Metered>;
 	today(): string;
 	now(): string;
 };
@@ -45,6 +49,10 @@ export type JourneyOptions = {
 	rail: Rail;
 	input: unknown;
 	replay: Map<number, CallRecord>;
+	/** Steps whose start is in the logbook. */
+	begun?: Set<number>;
+	/** Whether to run again a step that started and never finished; without an answer of yes the journey pauses. */
+	rerun?(info: StationInfo): Promise<boolean>;
 	executors: Executors;
 	record(record: JournalRecord): void;
 	beforeStation?(info: StationInfo): Promise<void>;
@@ -76,7 +84,8 @@ export function createJourney(options: JourneyOptions) {
 		return definition as Extract<Station, { kind: K }>;
 	};
 
-	async function call<T>(kind: string, station: string, perform: (info: StationInfo) => Promise<T>): Promise<T> {
+	/** Runs a step once: a logged one replays, and one with a side effect records its start first. */
+	async function call<T>(kind: string, station: string, perform: (info: StationInfo) => Promise<T | Metered>, sideEffect = false): Promise<T> {
 		if (stopped) throw stopped;
 		const mine = seq++;
 		const info: StationInfo = { journey: id, rail: rail.name, station, kind, seq: mine };
@@ -89,12 +98,15 @@ export function createJourney(options: JourneyOptions) {
 			return logged.value as T;
 		}
 		try {
+			if (options.begun?.has(mine) && !(await options.rerun?.(info)))
+				throw new Paused(`step ${mine} (${kind} ${station}) started and never finished; resume to choose whether to run it again`);
 			await options.beforeStation?.(info);
 			options.onStation?.(info, "start");
+			if (sideEffect) options.record({ t: "begin", journey: id, seq: mine, kind, station, at: executors.now() });
 			const done = await perform(info);
-			const usage = done instanceof Metered ? done.usage : undefined;
 			const value = plain(done instanceof Metered ? done.value : done) as T;
-			options.record({ t: "call", journey: id, seq: mine, kind, station, value, ...(usage ? { usage } : {}), at: executors.now() });
+			const usage = done instanceof Metered ? { usage: done.usage } : {};
+			options.record({ t: "call", journey: id, seq: mine, kind, station, value, ...usage, at: executors.now() });
 			options.onStation?.(info, "done", value);
 			return value;
 		} catch (error) {
@@ -111,6 +123,9 @@ export function createJourney(options: JourneyOptions) {
 			return call("run", station, (info) => executors.run(expect(station, "run"), info, args));
 		},
 		ask: (station: string, question: AskQuestion) => call("ask", station, (info) => executors.ask(expect(station, "ask"), info, question)),
+		tool: (station: string, args: Record<string, unknown> = {}) =>
+			call("tool", station, (info) => executors.tool(expect(station, "tool"), info, args), true),
+		think: (station: string, vars: Record<string, unknown> = {}) => call("think", station, (info) => executors.think(expect(station, "think"), info, vars)),
 		today: () => call("today", "today", async () => executors.today()),
 	};
 

@@ -7,7 +7,7 @@ import { test } from "node:test";
 import { loadRail } from "../src/define.ts";
 import { expandArgv } from "../src/exec.ts";
 import { type JournalRecord, journeys } from "../src/journal.ts";
-import { createJourney, type Executors, Paused } from "../src/journey.ts";
+import { createJourney, type Executors, Metered, Paused } from "../src/journey.ts";
 
 const RAIL_DIR = join(import.meta.dirname, "..", "rails", "rfc");
 
@@ -132,6 +132,8 @@ function scripted(work: string, log: Log, options: { interruptAt?: string } = {}
 			log.calls.push(`ask ${info.station}`);
 			return answers[info.station].shift();
 		},
+		tool: () => Promise.reject(new Error("no tool station in this rail")),
+		think: () => Promise.reject(new Error("no think station in this rail")),
 		today: () => "2026-12-03",
 		now: () => "2026-12-03T10:00:00Z",
 	};
@@ -217,4 +219,105 @@ test("a rail that changed shape refuses to replay a logbook it no longer matches
 	}).start();
 	assert.equal(outcome.outcome, "failed");
 	assert.match((outcome as { error: string }).error, /the rail changed since this journey started: step 0 was drive discover, now drive frame/);
+});
+
+/** A rail with a tool step and a think step, from code written into a temp folder. */
+function toolRail() {
+	const dir = mkdtempSync(join(tmpdir(), "tool-rail-"));
+	writeFileSync(
+		join(dir, "rail.js"),
+		`export default rail({ description: "Find and sort.", stations: { find: tool("grep"), sort: think(["sort"], { output: { labels: "text[]" } }) },
+			async run(j) { const hits = await j.tool("find", { pattern: "TODO", path: "src" }); const sorted = await j.think("sort", { hits: hits.text }); return { hits, sorted }; } });`,
+	);
+	writeFileSync(join(dir, "briefs.md"), "## sort\n\nSort $hits.\n");
+	return loadRail(dir, "finder");
+}
+
+function toolExecutors(calls: string[]): Executors {
+	const none = async () => {
+		throw new Error("not in this rail");
+	};
+	return {
+		drive: none,
+		spawn: none,
+		run: none,
+		ask: none,
+		async tool(station, _info, args) {
+			calls.push(`tool ${station.tool} ${JSON.stringify(args)}`);
+			return { ok: true, text: "src/a.ts:1: TODO fix", details: { matches: 1 } };
+		},
+		async think(_station, _info, vars) {
+			calls.push(`think ${JSON.stringify(vars)}`);
+			return new Metered({ labels: ["bug"] }, { input: 120, output: 30, cacheRead: 0, cacheWrite: 0, cost: 0.001, turns: 1, toolCalls: 1, durationMs: 900 });
+		},
+		today: () => "2026-12-05",
+		now: () => "2026-12-05T10:00:00Z",
+	};
+}
+
+test("a finished think step's logbook entry holds the value and the call's tokens, and the rail gets only the value", async () => {
+	const rail = toolRail();
+	const recorded: JournalRecord[] = [];
+	const outcome = await createJourney({ id: "j-t1", rail, input: {}, replay: new Map(), executors: toolExecutors([]), record: (r) => recorded.push(r) }).start();
+	assert.equal(outcome.outcome, "done", JSON.stringify(outcome));
+	assert.deepEqual((outcome as { result: any }).result.sorted, { labels: ["bug"] });
+	const think = recorded.find((r) => r.t === "call" && r.kind === "think");
+	assert.deepEqual(think && "value" in think && think.value, { labels: ["bug"] });
+	assert.equal(think && "usage" in think && think.usage?.input, 120);
+});
+
+test("a journey whose tool and think steps finished replays them from the logbook without running the tool or the model again", async () => {
+	const rail = toolRail();
+	const recorded: JournalRecord[] = [{ t: "start", journey: "j-t2", rail: rail.name, hash: rail.hash, input: {}, at: "" }];
+	await createJourney({ id: "j-t2", rail, input: {}, replay: new Map(), executors: toolExecutors([]), record: (r) => recorded.push(r) }).start();
+	const state = journeys(entries(recorded.filter((r) => r.t !== "end"))).get("j-t2");
+	assert.ok(state);
+	const calls: string[] = [];
+	const resumed = await createJourney({ id: "j-t2", rail, input: {}, replay: state.calls, executors: toolExecutors(calls), record: () => {} }).start();
+	assert.equal(resumed.outcome, "done");
+	assert.deepEqual(calls, [], "neither the tool nor the model runs again");
+	assert.deepEqual((resumed as { result: any }).result.hits, { ok: true, text: "src/a.ts:1: TODO fix", details: { matches: 1 } });
+});
+
+test("a journey cut off after a tool step started pauses on resume and asks the owner whether to run the step again", async () => {
+	const rail = toolRail();
+	const cutOff: JournalRecord[] = [
+		{ t: "start", journey: "j-t3", rail: rail.name, hash: rail.hash, input: {}, at: "" },
+		{ t: "begin", journey: "j-t3", seq: 0, kind: "tool", station: "find", at: "" },
+	];
+	const state = journeys(entries(cutOff)).get("j-t3");
+	assert.ok(state && state.calls.size === 0 && state.begun.has(0), "the start of the step is in the logbook, its result is not");
+	const asked: string[] = [];
+	const resume = (answer: boolean, calls: string[]) =>
+		createJourney({
+			id: "j-t3",
+			rail,
+			input: {},
+			replay: state.calls,
+			begun: state.begun,
+			rerun: async (info) => (asked.push(`${info.kind} ${info.station}`), answer),
+			executors: toolExecutors(calls),
+			record: () => {},
+		}).start();
+	const kept: string[] = [];
+	const paused = await resume(false, kept);
+	assert.equal(paused.outcome, "paused");
+	assert.match((paused as { reason: string }).reason, /find.*started and never finished/);
+	assert.deepEqual(kept, [], "the tool does not run without the owner's go");
+	const again: string[] = [];
+	assert.equal((await resume(true, again)).outcome, "done");
+	assert.equal(again[0], 'tool grep {"pattern":"TODO","path":"src"}');
+	assert.deepEqual(asked, ["tool find", "tool find"]);
+});
+
+test("a tool step records its start before it runs, and a logbook without such records still reads", async () => {
+	const rail = toolRail();
+	const recorded: JournalRecord[] = [];
+	await createJourney({ id: "j-t4", rail, input: {}, replay: new Map(), executors: toolExecutors([]), record: (r) => recorded.push(r) }).start();
+	assert.deepEqual(
+		recorded.map((r) => `${r.t}${"seq" in r ? ` ${r.seq}` : ""}`),
+		["begin 0", "call 0", "call 1", "end"],
+	);
+	const old = journeys(entries([{ t: "start", journey: "j-old", rail: "rfc", hash: "h", input: {}, at: "" }])).get("j-old");
+	assert.equal(old?.begun.size, 0);
 });

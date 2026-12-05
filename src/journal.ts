@@ -1,16 +1,20 @@
 export const ENTRY = "rail";
 
 export type StartRecord = { t: "start"; journey: string; rail: string; hash: string; input: unknown; at: string };
-/** What a step's model work cost: tokens, dollars, turns, tool calls and time. A count nobody reported is 0. */
+/** What a station's model work cost; a number the call did not report is 0. */
 export type Usage = { input: number; output: number; cacheRead: number; cacheWrite: number; cost: number; turns: number; toolCalls: number; durationMs: number };
 export type CallRecord = { t: "call"; journey: string; seq: number; kind: string; station: string; value: unknown; usage?: Usage; at: string };
+/** A step with a side effect started; without its call record the journey pauses on resume instead of running it again. */
+export type BeginRecord = { t: "begin"; journey: string; seq: number; kind: string; station: string; at: string };
 export type PauseRecord = { t: "pause"; journey: string; reason: string; at: string };
 export type EndRecord = { t: "end"; journey: string; outcome: "done" | "failed" | "aborted"; result?: unknown; error?: string; at: string };
-export type JournalRecord = StartRecord | CallRecord | PauseRecord | EndRecord;
+export type JournalRecord = StartRecord | BeginRecord | CallRecord | PauseRecord | EndRecord;
 
 export type JourneyState = {
 	start: StartRecord;
 	calls: Map<number, CallRecord>;
+	/** Steps that started; those without a call never finished. */
+	begun: Set<number>;
 	pauses: PauseRecord[];
 	end?: EndRecord;
 };
@@ -27,12 +31,13 @@ export function journeys(entries: readonly EntryLike[]): Map<string, JourneyStat
 	const result = new Map<string, JourneyState>();
 	for (const record of records(entries)) {
 		if (record.t === "start") {
-			result.set(record.journey, { start: record, calls: new Map(), pauses: [] });
+			result.set(record.journey, { start: record, calls: new Map(), begun: new Set(), pauses: [] });
 			continue;
 		}
 		const state = result.get(record.journey);
 		if (!state) continue;
 		if (record.t === "call") state.calls.set(record.seq, record);
+		else if (record.t === "begin") state.begun.add(record.seq);
 		else if (record.t === "pause") state.pauses.push(record);
 		else if (record.t === "end") state.end = record;
 	}

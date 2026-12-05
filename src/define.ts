@@ -9,7 +9,11 @@ export type DriveStation = { kind: "drive"; brief: string[]; tools: string[]; sk
 export type SpawnStation = { kind: "spawn"; brief: string[]; tools: string[]; skills: string[]; output?: JsonSchema };
 export type RunStation = { kind: "run"; argv: string[]; net: boolean; timeout: number };
 export type AskStation = { kind: "ask"; title: string };
-export type Station = DriveStation | SpawnStation | RunStation | AskStation;
+/** One call of a pi tool, run by the engine inside the carrier rail_step. */
+export type ToolStation = { kind: "tool"; tool: string };
+/** One model call with no tools; its answer must match output. */
+export type ThinkStation = { kind: "think"; brief: string[]; output: JsonSchema };
+export type Station = DriveStation | SpawnStation | RunStation | AskStation | ToolStation | ThinkStation;
 
 export type Rail = {
 	name: string;
@@ -37,6 +41,8 @@ const helpers = {
 	spawn: (brief: string | string[], options: Raw = {}) => ({ __station: "spawn", brief, ...options }),
 	run: (argv: string[], options: Raw = {}) => ({ __station: "run", argv, ...options }),
 	ask: (title?: string) => ({ __station: "ask", title }),
+	tool: (name: string) => ({ __station: "tool", tool: name }),
+	think: (brief: string | string[], options: Raw = {}) => ({ __station: "think", brief, ...options }),
 	rail: (definition: Raw) => ({ __rail: true, ...definition }),
 };
 
@@ -50,7 +56,7 @@ Math.random = () => { throw new Error("Math.random is not allowed in a rail: a j
 
 function evaluate(code: string, filename: string): Raw {
 	if (/^\s*import\s|\brequire\s*\(/m.test(code))
-		throw new Error(`${filename}: a rail cannot import or require; it gets drive, spawn, run, ask and rail as globals`);
+		throw new Error(`${filename}: a rail cannot import or require; it gets drive, spawn, run, ask, tool, think and rail as globals`);
 	const exported = { value: undefined as unknown };
 	const context = vm.createContext({ ...helpers, __export: exported, console: { log: () => {} } });
 	vm.runInContext(PRELUDE, context);
@@ -104,12 +110,16 @@ export function loadRail(dir: string, name: string): Rail {
 	for (const [id, value] of Object.entries((raw.stations ?? {}) as Record<string, Raw>)) {
 		const where = `station ${id}`;
 		const kind = value?.__station;
-		if (kind === "drive" || kind === "spawn") {
+		const briefOf = () => {
 			const brief = typeof value.brief === "string" ? [value.brief] : list(value.brief, `${where}: brief`);
 			for (const ref of brief) {
 				const { file: f, section } = splitRef(ref);
 				if (!briefFile(f).has(section)) throw new Error(`${where}: no "## ${section}" in ${f}`);
 			}
+			return brief;
+		};
+		if (kind === "drive" || kind === "spawn") {
+			const brief = briefOf();
 			stations[id] = {
 				kind,
 				brief,
@@ -123,8 +133,14 @@ export function loadRail(dir: string, name: string): Rail {
 			stations[id] = { kind, argv, net: value.net === true, timeout: typeof value.timeout === "number" ? value.timeout : 600 };
 		} else if (kind === "ask") {
 			stations[id] = { kind, title: typeof value.title === "string" ? value.title : id };
+		} else if (kind === "tool") {
+			if (typeof value.tool !== "string" || !value.tool) throw new Error(`${where}: tool needs a tool name`);
+			stations[id] = { kind, tool: value.tool };
+		} else if (kind === "think") {
+			if (value.output === undefined) throw new Error(`${where}: think needs an output`);
+			stations[id] = { kind, brief: briefOf(), output: shapeSchema(value.output, `${where}: output`) as JsonSchema };
 		} else {
-			throw new Error(`${where}: not made with drive, spawn, run or ask`);
+			throw new Error(`${where}: not made with drive, spawn, run, ask, tool or think`);
 		}
 	}
 	const principlesPath = join(dir, "principles.md");
@@ -155,9 +171,11 @@ export function briefText(rail: Rail, ref: string): string {
 	return text;
 }
 
-export function preflight(rail: Rail, known: { tools?: Set<string>; skills?: Set<string> }): string[] {
+export function preflight(rail: Rail, known: { tools?: Set<string>; callable?: Set<string>; skills?: Set<string> }): string[] {
 	const problems: string[] = [];
 	for (const [id, station] of Object.entries(rail.stations)) {
+		if (station.kind === "tool" && known.tools && !known.tools.has(station.tool)) problems.push(`station ${id}: unknown tool ${station.tool}`);
+		else if (station.kind === "tool" && known.callable && !known.callable.has(station.tool)) problems.push(`station ${id}: tool ${station.tool} is not active in this session`);
 		if (station.kind !== "drive" && station.kind !== "spawn") continue;
 		if (known.tools) for (const tool of station.tools) if (!known.tools.has(tool)) problems.push(`station ${id}: unknown tool ${tool}`);
 		if (known.skills) for (const skill of station.skills) if (!known.skills.has(skill)) problems.push(`station ${id}: skill ${skill} is not installed`);
@@ -185,6 +203,8 @@ export function describeRail(rail: Rail): string {
 	for (const [id, station] of Object.entries(rail.stations)) {
 		if (station.kind === "run") lines.push(`  ${id}: run ${station.argv.join(" ")}${station.net ? " [network]" : ""}`);
 		else if (station.kind === "ask") lines.push(`  ${id}: ask`);
+		else if (station.kind === "tool") lines.push(`  ${id}: tool ${station.tool}`);
+		else if (station.kind === "think") lines.push(`  ${id}: think → value`);
 		else
 			lines.push(
 				`  ${id}: ${station.kind} tools=${station.tools.join(",") || "none"}${station.skills.length ? ` skills=${station.skills.join(",")}` : ""}${station.output ? " → value" : ""}`,

@@ -44,7 +44,7 @@ export type Options = {
 	events?: { on(event: string, handler: (data: any) => void): () => void; emit(event: string, data: unknown): void };
 };
 
-const TOOLS = ["read", "write", "edit", "bash", "grep", "find", "ls", "rail_submit", "rail_board"];
+const TOOLS = ["read", "write", "edit", "bash", "grep", "find", "ls", "rail_submit", "rail_board", "rail_step"];
 
 function writeRails(root: string, all: Rails = {}) {
 	for (const [name, rail] of Object.entries(all)) {

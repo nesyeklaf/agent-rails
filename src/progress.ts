@@ -11,7 +11,7 @@ export type AgentEvent = { type?: string; toolName?: string; args?: unknown; isE
 
 const SPIN = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
 /** Who works: the head line says it once; ask and command rows say it again because their names often don't. */
-const WHO: Record<string, string> = { drive: "agent", spawn: "subagent", run: "command", ask: "you" };
+const WHO: Record<string, string> = { drive: "agent", spawn: "subagent", run: "command", ask: "you", tool: "tool", think: "model" };
 const SHOWN_KINDS = new Set(Object.keys(WHO));
 /** Rows for running stations; the rest fold into one line that still names them. */
 const SHOWN = 3;
