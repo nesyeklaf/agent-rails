@@ -3,6 +3,8 @@
 - Milestone: [M13 Autopilot release](../../../ROADMAP.md#m13-autopilot-release), step M8
 - Epic: [Baseline bench](epic-baseline-bench.md)
 
+Status: done 2026-12-05, commits d2dab60 (cherry-picked onto autopilot) and the one with this line, checked by `pnpm bench:autopilot table`, which reproduces the committed table from the 15 result files, and by a supervisor read of the result files and a grep for secrets. All 15 runs ended done and passed their check.
+
 As the owner, I want the baseline numbers of the plain `drive` rails in pi, so that the tracer has a number to beat and the kill date has a measurement.
 
 ## Acceptance criteria

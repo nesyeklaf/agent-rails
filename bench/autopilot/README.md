@@ -67,7 +67,6 @@ The M8 baseline: the five tasks, three runs each, in pi 1.8.0 with the owner's d
 table covers all 15 runs. The result files are in [results/pi/](results/pi/). Each median is over the passing runs;
 tokens are summed over the session and its subagents.
 
-
 | task | rail | model | passed | input | output | cache read | cache write | time |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | review | review | anthropic/claude-opus-5-5 | 3/3 | 8 | 745 | 10084 | 3022 | 10s |
