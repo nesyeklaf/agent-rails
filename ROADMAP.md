@@ -29,7 +29,7 @@ The stages are named by what the system can do. The token numbers are tracked se
 | Stage | Who writes the program | Token target |
 |---|---|---|
 | **1x Rails** | you; the agent does all the work inside each station | baseline |
-| **10x Autopilot** | you, with `tool` and `think` next to `drive`; AI only where it pays | ≥ 70 % fewer tokens on 3 routine tasks, same result (kill below 50 %) |
+| **10x Autopilot** | you, with `tool` and `think` next to `drive`; AI only where it pays | ≥ 70 % fewer tokens on the SDLC suite (10 tasks, 5 categories, 2 runs each), same result (kill below 50 %) |
 | **100x Compiler** | the system proposes, proves it on recorded runs, you approve | compiled steps cost ≥ 90 % less |
 | **1000x JIT** | the system compiles hot paths itself, guarded, and falls back when a guard fails | tokens per routine task fall with every repetition, toward 99 % |
 
@@ -50,24 +50,27 @@ Legend: ✅ done · 🔶 partly · ⬜ open · ➖ not applicable, by decision �
 ### M13: Autopilot release
 ⬜ · [pi](docs/roadmap/pi.md#m13-autopilot-release) · [Claude Code](docs/roadmap/claude-code.md#m13-autopilot-release)
 
-**Outcome: autopilot in pi.** A rail's code calls tools, the model and subagents itself, under pi's guards; the owner sees every call; a routine task costs at least 70 % fewer tokens with the same result. Release 0.3.0 in pi; Claude Code follows with 0.4.0 ([Next](#next)).
+**Outcome: autopilot in pi and Claude Code.** A rail's code calls tools, the model and subagents itself, under the host's guards; the owner sees every call; users bind the tools a rail needs to the plugins and MCP servers they have; ten ready rails cover routine software work; a routine task costs at least 70 % fewer tokens with the same result. Claude Code moved into Now on 2026-12-05 because most people use it (owner).
 
-- Exit criteria: the bench table in pi shows at least 70 % fewer tokens (input, output and cache reads, subagents included) than the [M8](#m8-baseline-bench) baseline on 3 routine tasks, the same result by the outside check, and both holdouts green; released as 0.3.0. Below 50 %: keep the station kinds for the control they give and drop the claim; the README states savings only with these numbers.
+- Exit criteria: the bench table shows at least 70 % fewer tokens (input, output and cache reads, subagents included) than the plain rails on the [SDLC suite](docs/2-plan/backlog/epic-sdlc-bench.md): 10 tasks in 5 categories, each run twice per rail, in pi and in Claude Code, the same result by the outside check, and both holdouts green; every ✅ pi row of the [coverage table](#coverage) is ✅ for Claude Code; released (version by the [release rules](docs/4-release/release.md)). Below 50 %: keep the station kinds for the control they give and drop the claim; the README states savings only with these numbers.
 - Kill date: 2026-12-19 ([kill criteria](docs/2-plan/hypothesis.md#kill-criteria))
 - Epics, in this order:
   1. [Baseline bench](docs/2-plan/backlog/epic-baseline-bench.md): step M8 in pi
   2. [Autopilot tracer](docs/2-plan/backlog/epic-autopilot-tracer.md): steps M9, M10 and spawn through pi-subagents, then the go/kill measurement
   3. [Harden autopilot](docs/2-plan/backlog/epic-harden-autopilot.md): step M12 and the invariants' saboteurs
   4. [Ship autopilot in pi](docs/2-plan/backlog/epic-ship-autopilot-pi.md): the pi half of M13, 0.3.0
-  5. [SDLC bench](docs/2-plan/backlog/epic-sdlc-bench.md), slice 1, alongside 3: two more routine tasks for the 70 % claim
+  5. [Autopilot in Claude Code](docs/2-plan/backlog/epic-claude-code-autopilot.md): the pi features in Claude Code, from the probes on
+  6. [Tool map](docs/2-plan/backlog/epic-tool-map.md): see every tool, bind roles to them per rail, repository or user; spike and RFC first
+  7. [SDLC rails](docs/2-plan/backlog/epic-sdlc-rails.md): ten configurable autopilot rails, two per category
+  8. [SDLC bench](docs/2-plan/backlog/epic-sdlc-bench.md): the ten rails measured in both hosts, two runs each
 
-M13 is the one bet in Now; it gets its go/kill decision here, as a 'Decision:' line, on or before the kill date ([go/kill measurement](docs/2-plan/backlog/story-tracer-measured.md)). Its steps are the pi half of the 10x milestones M7 to M12 below, and from [M6](#m6-close-1x) only spawn through the active subagent plugin, because the tracer's `spawn` step needs it ([ADR-0004](docs/2-plan/decisions/0004-spawn-picks-its-adapter-at-session-start.md)). The Claude Code half follows in [Next](#next).
+M13 is the one bet in Now; it gets its go/kill decision here, as a 'Decision:' line, on or before the kill date ([go/kill measurement](docs/2-plan/backlog/story-tracer-measured.md)). Its steps are the 10x milestones M7 to M12 below in both hosts, and from [M6](#m6-close-1x) the 1x features Claude Code lacks and pi has, and spawn through the active subagent plugin ([ADR-0004](docs/2-plan/decisions/0004-spawn-picks-its-adapter-at-session-start.md)). The pi half came first (epics 1 to 4); the Claude Code half was in Next until 2026-12-05.
 
 Decision: change, 2026-12-05. On todo-fix the tracer saved 35 % without its review step and cost 3 % more with it, below the 50 % bar ([table](bench/autopilot/README.md#tracer-against-baseline-todo-fix-in-pi)). The owner chose to measure again on a larger routine task with more steps, on `claude-haiku-5-5` at thinking `high`, before the kill date ([story](docs/2-plan/backlog/story-bench-release-prep.md)). Thresholds and kill date are unchanged.
 
 Decision: go, 2026-12-05. On release-prep (`claude-haiku-5-5`, thinking `high`, run after the plain baseline) the tracer saved 72.8 % of the tokens by the agreed count (input, output and cache reads, subagents included), with the same outside check passing and both holdouts green; on todo-fix, a 5-turn task, 2.5 % ([bench](bench/autopilot/README.md#rerun-after-the-plain-baseline-and-the-agreed-token-count)). Above the 50 % bar: keep building. The 70 % claim stands only once 3 routine tasks show it, as the exit criteria say; until then the README states savings only with these numbers and tasks. More tasks: [SDLC bench](docs/2-plan/backlog/epic-sdlc-bench.md).
 
-> 📍 **We are here.** The bench harness, the baseline and the `tool`, `think` and `spawn` stations are done (2026-12-05); the tracer passed the go bar on release-prep. Next: hardening, and more routine tasks for the 70 % claim ([SDLC bench](docs/2-plan/backlog/epic-sdlc-bench.md)). ADR-0002 to ADR-0005 are accepted.
+> 📍 **We are here.** The bench harness, the baseline and the `tool`, `think` and `spawn` stations are done (2026-12-05); the tracer passed the go bar on release-prep. Next: Claude Code to the same features, the tool map, and ten SDLC rails measured in both hosts (owner, 2026-12-05). ADR-0002 to ADR-0005 are accepted.
 
 #### M7 Host probes
 🔶 pi: probes 1 to 3 done, 4 open · ⬜ Claude Code (Next) · [pi](docs/roadmap/pi.md#m7-host-probes) · [Claude Code](docs/roadmap/claude-code.md#m7-host-probes)
@@ -101,8 +104,7 @@ Every `tool` and `think` call shows to the owner while it runs and stays in the 
 
 ## Next
 
-- **The Claude Code half of M7 to M13**, after Now because the contract suite pi passes first is what Claude Code must pass too. Its probes come first: `$.tool.check` before `$.tool.call`, `$.model.complete` with a schema ([Claude Code roadmap](docs/roadmap/claude-code.md#m7-host-probes)). Release 0.4.0.
-- **M6, the rest of closing 1x**, after Now because none of it blocks the bet.
+- **M6, the rest of closing 1x**: what pi lacks and Claude Code has (stall pause, asides, logbook pane) and `gated()` in the engine; after Now because none of it blocks the bet.
 
 ### M6: Close 1x
 🔶 spawn through the subagent plugin is in Now · [pi](docs/roadmap/pi.md#m6-close-1x) · [Claude Code](docs/roadmap/claude-code.md#m6-close-1x)
@@ -237,7 +239,10 @@ Each capability in each host. The goal is ✅ in every cell.
 | `tool` | M9 | ⬜ | ⬜ |
 | `think` | M10 | ⬜ | ⬜ |
 | Code-made calls visible and logged | M12 | ⬜ | ⬜ |
-| Token bench | M8, M13 | ⬜ | ⬜ |
+| Token bench | M8, M13 | 🔶 release-prep, todo-fix | ⬜ |
+| Tool catalog (`/rail tools`, MCP included) | M13 | ⬜ | ⬜ |
+| Tool map: roles bound per rail, repository, user | M13 | ⬜ | ⬜ |
+| Ten SDLC autopilot rails | M13 | ⬜ | ⬜ |
 | Trace import, profiler, compiler | M14–M18 | ⬜ | ⬜ |
 | Guards, deoptimization, hot paths, record | M19–M22 | ⬜ | ⬜ |
 

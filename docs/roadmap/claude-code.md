@@ -64,7 +64,7 @@ Stall pause, owner asides, spawn as native background subagents, the `implement-
 - **Trust gate** for project rails, or a documented decision why the plugin relies on Claude Code's own.
 - **Spawn with a chosen model:** check whether `$.agent.spawn` takes a model.
 - **`gated()` in the engine** as `drive`'s done check (was M11), shared with pi.
-- Ships in 0.4.0 with the Claude Code half of M7 to M13 (`scripts/version.ts` sets the version; `src/claude/mcp.ts` reads it).
+- Ships with the Claude Code half of M7 to M13, in Now since 2026-12-05 ([epic](../2-plan/backlog/epic-claude-code-autopilot.md); `scripts/version.ts` sets the version; `src/claude/mcp.ts` reads it).
 
 ### M7: Host probes
 ⬜ · [Base](../../ROADMAP.md#m7-host-probes) · [pi](pi.md#m7-host-probes)
