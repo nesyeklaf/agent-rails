@@ -1,5 +1,5 @@
 ---
-status: "proposed"
+status: "accepted"
 date: 2026-12-05
 decision-makers: aemon
 consulted: the coding agent (probes of 2026-12-05)
@@ -45,7 +45,7 @@ The upstream proposal stays a draft: posting it is an external step that needs t
 
 ### Confirmation
 
-A tracer test: a rail with several `tool` steps in a row records exactly one `rail_step` call; `pnpm e2e` shows the prompt cache unchanged with `rail_step` registered. Status becomes accepted when the tracer passes.
+A tracer test: a rail with several `tool` steps in a row records exactly one `rail_step` call; `pnpm e2e` shows the prompt cache unchanged with `rail_step` registered. Status becomes accepted when the tracer passes. Accepted by the owner on 2026-12-05: the tracer passed the go bar on release-prep (ROADMAP.md, M13).
 
 ## More Information
 

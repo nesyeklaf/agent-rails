@@ -78,7 +78,7 @@ Run through RPC like `e2e/run.ts`, with a real model. Tokens from the provider u
 ### M9: Tool primitive
 ⬜ · [Base](../../ROADMAP.md#m9-tool-primitive) · [Claude Code](claude-code.md#m9-tool-primitive)
 
-Two designs. The tracer tries A as a lease ([ADR-0003](../2-plan/decisions/0003-rail-step-is-a-lease.md), proposed until the tracer passes): one `rail_step` call carries every step that needs no model turn, up to the next `drive` or the end. B waits for the bench.
+Two designs. The tracer tries A as a lease ([ADR-0003](../2-plan/decisions/0003-rail-step-is-a-lease.md), accepted 2026-12-05 after the tracer passed): one `rail_step` call carries every step that needs no model turn, up to the next `drive` or the end. B waits for the bench.
 
 - **A. A carrier tool `rail_step`,** registered at start (cache safe). When the journey reaches a `tool` step, the agent gets a one-line brief to call `rail_step`; its `execute()` runs the journey's `tool`, `think`, `run`, `ask` and `spawn` steps until the next `drive` or the end. Cost: one short model turn per stretch of tool steps.
 - **B. Ride on the calls we already have.** The code after a `drive` runs inside that station's `rail_submit` call, and the start inside `rail_board`. No extra turn; a journey started by `/rail` still needs one carrier call for its first stretch.

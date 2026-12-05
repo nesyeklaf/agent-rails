@@ -67,7 +67,7 @@ Decision: change, 2026-12-05. On todo-fix the tracer saved 35 % without its revi
 
 Decision: go, 2026-12-05. On release-prep (`claude-haiku-5-5`, thinking `high`, run after the plain baseline) the tracer saved 72.8 % of the tokens by the agreed count (input, output and cache reads, subagents included), with the same outside check passing and both holdouts green; on todo-fix, a 5-turn task, 2.5 % ([bench](bench/autopilot/README.md#rerun-after-the-plain-baseline-and-the-agreed-token-count)). Above the 50 % bar: keep building. The 70 % claim stands only once 3 routine tasks show it, as the exit criteria say; until then the README states savings only with these numbers and tasks. More tasks: [SDLC bench](docs/2-plan/backlog/epic-sdlc-bench.md).
 
-> 📍 **We are here.** The bench harness, the baseline and the `tool`, `think` and `spawn` stations are done (2026-12-05); the tracer passed the go bar on release-prep. Next: hardening, and more routine tasks for the 70 % claim ([SDLC bench](docs/2-plan/backlog/epic-sdlc-bench.md)). ADR-0002, ADR-0004 and ADR-0005 are accepted; ADR-0003, the carrier, is proposed until the tracer passes.
+> 📍 **We are here.** The bench harness, the baseline and the `tool`, `think` and `spawn` stations are done (2026-12-05); the tracer passed the go bar on release-prep. Next: hardening, and more routine tasks for the 70 % claim ([SDLC bench](docs/2-plan/backlog/epic-sdlc-bench.md)). ADR-0002 to ADR-0005 are accepted.
 
 #### M7 Host probes
 🔶 pi: probes 1 to 3 done, 4 open · ⬜ Claude Code (Next) · [pi](docs/roadmap/pi.md#m7-host-probes) · [Claude Code](docs/roadmap/claude-code.md#m7-host-probes)
