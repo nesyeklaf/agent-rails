@@ -1,0 +1,28 @@
+{
+  "host": "pi",
+  "task": "slug-tests",
+  "rail": "slug-tests",
+  "model": "anthropic/claude-haiku-5-5",
+  "thinking": "high",
+  "piVersion": "1.8.0",
+  "startedAt": "2026-12-05T12:58:02.648Z",
+  "seconds": 38.591,
+  "outcome": "done",
+  "usage": {
+    "input": 10,
+    "output": 8301,
+    "cacheRead": 17397,
+    "cacheWrite": 11515
+  },
+  "subagentUsage": {
+    "input": 0,
+    "output": 0,
+    "cacheRead": 0,
+    "cacheWrite": 0
+  },
+  "answers": [],
+  "check": {
+    "exitCode": 0,
+    "output": "slug-tests: ok"
+  }
+}

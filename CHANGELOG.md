@@ -14,6 +14,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Each entry nam
 - `scripts/version.ts` sets the version in `package.json` and `.claude-plugin/plugin.json` together.
 - `pnpm bench:autopilot`: runs a bench task's rail in pi over RPC and records tokens, time and an outside check per run; five tasks with fixtures, plain `drive` rails and checks, two of them holdouts ([bench/autopilot](bench/autopilot/README.md)).
 - `pnpm bench:autopilot --rail autopilot` runs a task's tracer rail; `todo-fix` has one that uses `tool` (grep), `think`, `ask`, `drive` and a read-only `spawn` review. Tools its tool stations need beyond pi's defaults are added for that run only and named in the result file's `addedTools`. `/rail check` shows each station's output shape for rails with `tool` or `think` stations; other rails' text is unchanged. Toggle: only `--rail autopilot` and rails with these stations. Rollback: install 0.2.0.
+- `pnpm bench:autopilot --thinking <level>` sets the run's thinking level (default: the owner's) and every result file records it as `thinking`; the `release-prep` task, a ten-step release with a plain and a tracer rail, measured on haiku in the [bench README](bench/autopilot/README.md#release-prep-on-haiku). Toggle: bench only. Rollback: leave out `--thinking`.
 - The PDLC layout: [PDLC.md](PDLC.md), [ROADMAP.md](ROADMAP.md), discovery, hypothesis, backlog and decision records under `docs/`.
 ### Changed
 - Claude Code: `hook.ts` prints its usage and exits 2 on an unknown command (#17).

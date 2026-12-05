@@ -6,7 +6,7 @@ This bench runs a task's rail several times and records both, so a later rail fo
 ## Run it
 
 ```bash
-pnpm bench:autopilot --host pi --task todo-fix --runs 3 [--rail autopilot] [--model anthropic/claude-haiku-5-5]
+pnpm bench:autopilot --host pi --task todo-fix --runs 3 [--rail autopilot] [--model anthropic/claude-haiku-5-5] [--thinking high]
 pnpm bench:autopilot table
 ```
 
@@ -14,8 +14,9 @@ Each run:
 
 - copies the task's `fixture/` into a fresh temp folder, so no run sees another run's files;
 - starts pi over RPC there, like `e2e/run.ts`, with its own agent dir: the owner's `auth.json` and `models.json` linked,
-  the owner's default thinking level, the task's `rail/` as the only rail, agent-rails as the only extension (plus
-  those in `RAILS_SPAWN_EXTENSIONS`; with an Anthropic subscription, point it at pi-claude-code-use);
+  the thinking level from `--thinking` or else the owner's default, the task's `rail/` as the only rail, agent-rails as
+  the only extension (plus those in `RAILS_SPAWN_EXTENSIONS`; with an Anthropic subscription, point it at
+  pi-claude-code-use);
 - types `/rail <task> <input from task.json>` and answers the rail's questions (see below);
 - ends when the journey's outcome is out and the agent is idle (20 minutes at most);
 - writes the journey's result to `rail-result.json` in the run's folder and runs `node check.mjs <folder>`;
@@ -26,8 +27,8 @@ The model is `--model`, or the owner's default model from `~/.pi/agent/settings.
 
 A result file holds the input, output, cache-read and cache-write tokens, summed from the provider usage of every
 assistant message in the RPC events, with the usage of subagents added (the `usage` of the spawn records in the
-session's logbook, also kept apart as `subagentUsage`); the wall time; the model; the pi version; the journey's outcome;
-the questions and answers; and the check's exit code and output.
+session's logbook, also kept apart as `subagentUsage`); the wall time; the model; the thinking level; the pi version;
+the journey's outcome; the questions and answers; and the check's exit code and output.
 
 `table` prints one row per task, rail and model: the passing runs out of all, and the median tokens and time of the
 passing runs. A run whose check exits non-zero counts as failed and stays out of the medians.
@@ -37,7 +38,8 @@ passing runs. A run whose check exits non-zero counts as failed and stays out of
 `--rail <variant>` runs the task's `rail-<variant>/` instead of its plain `rail/`, installed under the task's name, with
 the same input, answers and check. `tasks/todo-fix/rail-autopilot/` is the tracer: code finds the TODOs with `grep` (a
 `tool` station), the model classifies them (`think`), the owner is asked "Fix these TODOs?" as before, the model fixes
-them (`drive`) and a subagent reviews the fix with read-only tools (`spawn`).
+them (`drive`) and a subagent reviews the fix with read-only tools (`spawn`). `tasks/release-prep/rail-autopilot/` is
+the tracer for the ten-step release: see [its story](../../docs/2-plan/backlog/story-bench-release-prep.md).
 
 A tool station's tool that pi does not activate by default (`grep` here) is added to the run's pi `defaultTools` in
 its `settings.json`, and the result file names it in `addedTools`. The tracer pays for that: the tool's definition is
@@ -66,6 +68,7 @@ and fail; `test/bench.test.ts` holds it to that.
 | `review` | reviews a diff with three planted bugs | each bug found at its file and line, at most five findings; nothing changed |
 | `timeout-ms` | renames a setting and changes its unit, in code and README | no `timeoutSecs` left; milliseconds end to end |
 | `slug-tests` | writes tests for an untested module | the tests pass, and fail on each of three broken versions of the module |
+| `release-prep` | ships 1.5.0 of a small package in ten steps: fixes two failing tests, does three TODOs, asks "Release 1.5.0?", bumps the version, writes the changelog, reviews | `node --test` green, tests unchanged, no TODO, the two bug fixes and two TODO behaviours, the dead code gone, 1.5.0 in `package.json` and `src/version.js`, a `## 1.5.0` changelog section of three lines or more |
 
 ## Holdouts
 
@@ -104,3 +107,52 @@ think and spawn records.
 Per run, plain: 23626, 29039, 29003 tokens; tracer: 29772, 29495, 29745 (without review 18894, 18801, 18836).
 The review step is work the plain rail does not do: a child pi with its own system prompt, about 10.9k tokens.
 Neither number reaches the 50 % of the [kill criteria](../../docs/2-plan/hypothesis.md#kill-criteria).
+
+## release-prep on haiku
+
+Measured 2026-12-05, pi 1.8.0, `anthropic/claude-haiku-5-5` with `--thinking high`, three runs of each rail of the
+ten-step [release-prep](../../docs/2-plan/backlog/story-bench-release-prep.md) task; all six runs ended done and passed
+the check, the first time. Both rails ran in parallel from 12:53:46, both written and frozen before either ran, and no
+rail changed after: this deviates from the [hypothesis'](../../docs/2-plan/hypothesis.md#kill-criteria) wording that
+the plain rail is benched first. Tokens are input + output + cache read + cache write; dollars are pi's reported cost.
+
+How the split was taken, from each run's session `.jsonl`: main session = the `usage` of its assistant messages;
+think and review (spawn) = the `usage` of the logbook's `rail` call records of kind `think` and `spawn`. The plain
+rail's review is a `drive` in the main session: its tokens are the assistant messages after the `changelog` call
+record up to the `review` call record. They are inside "main session" and shown again under "review". Total = main
+session + think + spawn, which is the result file's `usage`; total without review leaves out the review station.
+
+| rail | main turns | main session | think | review | total | total without review | cost | cost without review |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| plain `release-prep` (median) | 23 | 365952 | – | 51092 (drive) | 365952 | 316061 | $0.0116 | $0.0097 |
+| tracer (median) | 9 | 90687 | 3602 | 28578 (spawn) | 124119 | 94289 | $0.0086 | $0.0054 |
+| change | −14 | −75 % | | −44 % | −66 % | −70 % | −26 % | −44 % |
+
+Per run (main turns, main session, think, review, total, total without review, cost, cost without review):
+
+| run | turns | main | think | review | total | without review | cost | cost without review |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| plain 1 | 23 | 368613 | – | 51092 | 368613 | 317521 | $0.0117 | $0.0097 |
+| plain 2 | 24 | 365952 | – | 49891 | 365952 | 316061 | $0.0114 | $0.0093 |
+| plain 3 | 22 | 360189 | – | 51361 | 360189 | 308828 | $0.0116 | $0.0097 |
+| tracer 1 | 9 | 90687 | 3602 | 29830 | 124119 | 94289 | $0.0086 | $0.0054 |
+| tracer 2 | 9 | 89318 | 3896 | 28578 | 121792 | 93214 | $0.0080 | $0.0051 |
+| tracer 3 | 10 | 107932 | 3145 | 27608 | 138685 | 111077 | $0.0089 | $0.0055 |
+
+Wall time, median: plain 67 s, tracer 52 s. Most of the plain rail's tokens are cache reads: every drive station is
+more turns over the same growing context, and `test`, `todos`, `retest`, `bump` and `changelog` are five of them.
+In the tracer those are code (`tool`) or a one-shot `think`, and the main session does the two fixes only. The cost
+falls less than the tokens because cache reads are the cheapest tokens and the tracer's `think` and `spawn` calls
+pay for fresh context. The plain review found one `minor` problem in each run (the changelog's wording about the
+removed helper or the tie order); the tracer's review found none in any run.
+
+Against the [kill criteria](../../docs/2-plan/hypothesis.md#kill-criteria), review counted in both: the tracer saves
+66 % of the tokens, between 50 % and 70 %.
+
+Holdouts at the same model and thinking, rail and check unchanged (`pnpm bench:autopilot table`, medians of three
+runs, all 3/3 passed):
+
+| task | rail | model | passed | input | output | cache read | cache write | time |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| slug-tests | slug-tests | anthropic/claude-haiku-5-5 | 3/3 | 10 | 6073 | 17397 | 8913 | 30s |
+| timeout-ms | timeout-ms | anthropic/claude-haiku-5-5 | 3/3 | 10 | 1730 | 15220 | 4296 | 11s |
