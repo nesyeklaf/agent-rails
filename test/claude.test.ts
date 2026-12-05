@@ -132,6 +132,60 @@ test("a drive station takes its value from the text, nudges once, then fails", a
 	assert.match(reasonOf(failed), /failed: station give ended without a valid rail_submit \(last text: still seven\)/);
 });
 
+test("a station whose tool limit blocks the agent pauses instead of failing, and abort closes it", async () => {
+	const { env, hook, tool, project } = setup();
+	await tool(BOARD, { rail: "one" });
+	await hook("stop");
+	// Like Code Mode before 0.2.0: the agent's only tool is a wrapper the gate does not know.
+	for (let i = 1; i <= 3; i++) {
+		const denied = reasonOf(await tool("Wrapper", { code: "rail_submit({n: 7})" }));
+		assert.match(denied, /does not allow Wrapper/);
+		assert.equal(/This station has blocked/.test(denied), i === 3, "the third block tells the agent to end its turn");
+	}
+	const paused = await hook("stop", { last_assistant_message: "The gate blocks every call I can make." });
+	assert.ok(paused && "systemMessage" in paused, "the turn ends; no nudge, no failure");
+	assert.match(reasonOf(paused), /\[rail one · journey j-\w+\] paused at station give: 3 calls denied \(Wrapper ×3\)\. .*\/rails:rail resume .*\/rails:rail abort/);
+	assert.equal(await hook("stop"), undefined, "a paused journey lets every turn end");
+	assert.equal(await tool("Bash"), undefined, "its tool limits are off, so the agent can help fix the cause");
+	assert.match(reasonOf(await tool(SUBMIT, { value: { n: 7 } })), /paused .*\/rails:rail resume/);
+	const looked = await view({ session_id: "s1", cwd: project }, env);
+	assert.equal(looked.kind === "drive" && looked.paused, "station give: 3 calls denied (Wrapper ×3)");
+	assert.match(reasonOf(await hook("prompt", { prompt: "/rails:rail log" })), /#0 paused: station give/);
+	assert.match(reasonOf(await hook("prompt", { prompt: "/rails:rail abort" })), /Journey j-\w+ of rail one closed/);
+});
+
+test("a resumed station gets its brief again, its limits back and a fresh count", async () => {
+	const { hook, tool } = setup();
+	await tool(BOARD, { rail: "one" });
+	await hook("stop");
+	for (let i = 0; i < 3; i++) await tool("Wrapper");
+	await hook("stop", { last_assistant_message: "blocked" });
+	assert.match(reasonOf(await hook("prompt", { prompt: "/rails:rail resume" })), /resumed rail one: journey j-\w+ is at station give; the agent works on it\. Work on it now:[\s\S]*Give n = 7/);
+	const again = reasonOf(await tool("Wrapper"));
+	assert.match(again, /does not allow Wrapper/);
+	assert.doesNotMatch(again, /has blocked/, "denials count from the resume");
+	assert.equal(decision(await tool(SUBMIT, { value: { n: 7 } })), "allow");
+	assert.match(reasonOf(await hook("stop")), /done\. Result: \{"n":7\}/);
+});
+
+test("rejected values and a few blocked calls do not pause a station", async () => {
+	const { hook, tool } = setup();
+	await tool(BOARD, { rail: "one" });
+	await hook("stop");
+	await tool("Wrapper");
+	await tool("Wrapper");
+	assert.match(reasonOf(await tool(SUBMIT, { value: { n: "seven" } })), /Rejected/);
+	assert.match(reasonOf(await tool(SUBMIT, { value: { n: "seven" } })), /Rejected/);
+	assert.equal(decision(await tool(SUBMIT, { value: { n: 7 } })), "allow");
+	assert.match(reasonOf(await hook("stop")), /done\. Result: \{"n":7\}/);
+
+	await tool(BOARD, { rail: "one" });
+	await hook("stop");
+	await tool("Wrapper");
+	await tool("Wrapper");
+	assert.match(reasonOf(await hook("stop", { last_assistant_message: "seven" })), /without its value\. Call rail_submit now/, "below the threshold the nudge comes as before");
+});
+
 test("view says where the journey stands for the rails-ui module, and writes nothing", async () => {
 	const { env, hook, tool, project } = setup();
 	const look = () => view({ session_id: "s1", cwd: project }, env);
