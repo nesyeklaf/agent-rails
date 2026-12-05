@@ -10,7 +10,7 @@ Found 2026-12-05 in a real TUI run (Claude Code 2.1.337, haiku, rail with one `s
 ## Acceptance criteria
 1. Given a journey waiting at a spawn station, when the module's `Agent` call reaches PreToolUse, then the guard allows it, and the logbook gets an `agent` record.
 2. Given the same journey, when the model itself calls `Agent` (any `subagent_type`, `rails:station` included), then the guard still denies it.
-3. Given the module's call, then the guard tells it apart by something the model cannot produce (for example a one-time token the module writes to the journey's state before the spawn and passes in the call, checked and used up by the guard), not by `subagent_type` alone.
+3. Given the module's call, then the guard tells it apart by something the model cannot produce (Claude Code's own call id: calls a plugin makes carry `toolu_plugin_…`, the model's own carry `toolu_01…`; a one-time token was tried in `511e4c9` and failed review, see `a2f6d3b`), not by `subagent_type` alone.
 4. Given a real TUI run of a rail with a spawn station, then the trace shows `spawned agent …` and `spawn-done … (native)`, and no `claude -p` run.
 
 ## INVEST
