@@ -23,6 +23,8 @@ export type View =
 			activity?: ViewActivity;
 			/** drive: the station's brief has been handed to the agent. ask: the question has been put to the owner. */
 			shown?: boolean;
+			/** drive: the station stalled on its tool limit and waits for the owner's /rails:rail resume or abort. */
+			paused?: string;
 			/** ask: the station's title, a short question. */
 			title?: string;
 			/** ask: the question as the owner should see it. With comment, every choice but the first takes an optional note. */
