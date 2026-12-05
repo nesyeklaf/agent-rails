@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { type RunResult, readResults, sessionUsage, stationUsage, subagentUsage, table } from "../bench/autopilot/measure.ts";
-import { chooseFixture } from "../bench/autopilot/suite.ts";
+import { chooseFixture, loadSuite, type Suite } from "../bench/autopilot/suite.ts";
 import { loadRail } from "../src/define.ts";
 
 const ROOT = join(import.meta.dirname, "..");
@@ -70,6 +70,44 @@ function result(task: string, seconds: number, input: number, exitCode: number):
 	};
 }
 
+const CODE = "Code implementation, testing & review";
+const RESEARCH = "Requirements engineering & research";
+const SUITE: Suite = {
+	categories: [RESEARCH, CODE, "Release, deployment & operations"],
+	tasks: [
+		{ name: "todo-fix", category: CODE },
+		{ name: "review", category: CODE },
+		{ name: "rfc-discovery", category: RESEARCH },
+		{ name: "slug-tests", holdout: true },
+	],
+};
+
+test("bench/autopilot/suite.json registers four tasks, each in one of the epic's five categories, and the two holdouts", () => {
+	const suite = loadSuite(join(BENCH, "suite.json"));
+	assert.equal(suite.categories.length, 5);
+	assert.deepEqual(
+		suite.tasks.map((task) => [task.name, task.holdout ? "holdout" : task.category]),
+		[
+			["release-prep", "Release, deployment & operations"],
+			["todo-fix", CODE],
+			["review", CODE],
+			["rfc-discovery", RESEARCH],
+			["slug-tests", "holdout"],
+			["timeout-ms", "holdout"],
+		],
+	);
+	for (const task of suite.tasks) assert.ok(TASK_NAMES.includes(task.name), `${task.name} is a task folder`);
+});
+
+test("table prints every registered task, with not run where no result exists", () => {
+	const lines = table([result("todo-fix", 10, 100, 0)], SUITE).split("\n");
+	const row = (task: string) => lines.find((line) => line.startsWith(`| ${task} |`)) ?? "";
+	assert.match(row("todo-fix"), /\| 1\/1 \|/);
+	assert.match(row("review"), /^\| review \| Code implementation, testing & review \| – \| – \| not run \|/);
+	assert.match(row("rfc-discovery"), /\| not run \|/);
+	assert.match(row("slug-tests"), /^\| slug-tests \| holdout \| – \| – \| not run \|/);
+});
+
 test("chooseFixture: without --fixture B, with it that fixture; a task with only fixture/ keeps it", () => {
 	const dir = mkdtempSync(join(tmpdir(), "bench-fixtures-"));
 	for (const name of ["fixture-a", "fixture-b", "fixture-c"]) mkdirSync(join(dir, "abc", name), { recursive: true });
@@ -118,7 +156,7 @@ test("stationUsage gives each station the main session's assistant messages sinc
 });
 
 test("table: a run whose check exits non-zero shows as failed and stays out of the task's median", () => {
-	const out = table([result("todo-fix", 10, 100, 0), result("todo-fix", 30, 300, 0), result("todo-fix", 500, 90000, 1)]);
+	const out = table([result("todo-fix", 10, 100, 0), result("todo-fix", 30, 300, 0), result("todo-fix", 500, 90000, 1)], SUITE);
 	const row = out.split("\n").find((line) => line.startsWith("| todo-fix "));
 	assert.ok(row, out);
 	assert.match(row, /\| 2\/3 \|/, "2 of 3 runs passed");
@@ -127,15 +165,56 @@ test("table: a run whose check exits non-zero shows as failed and stays out of t
 	assert.doesNotMatch(row, /90000|500s/, "the failed run's tokens and time are not in the median");
 });
 
-test("table prints a Markdown table of median tokens and time per task and rail, with the number of passing runs", () => {
-	const out = table([result("review", 40, 1000, 0), result("todo-fix", 10, 100, 0), result("review", 60, 3000, 0), result("review", 9, 9, 2)]);
+test("table prints a Markdown table per task, rail and model: each run's agreed count, the medians of the passing runs, – where an old result file has no per-station data", () => {
+	const out = table([result("review", 40, 1000, 0), result("todo-fix", 10, 100, 0), result("review", 60, 3000, 0), result("review", 9, 9, 2)], SUITE);
 	const lines = out.trim().split("\n");
-	assert.match(lines[0], /^\| task \| rail \| model \| passed \| input \| output \| cache read \| cache write \| time \|$/);
+	assert.equal(
+		lines[0],
+		"| task | category | rail | model | passed | runs (agreed count) | agreed count | with cache writes | input | output | cache read | cache write | main turns | think | spawn | cost | time |",
+	);
 	assert.match(lines[1], /^\|( --- \|)+$/);
-	assert.equal(lines[2], "| review | review | anthropic/claude-haiku-5-5 | 2/3 | 2000 | 200 | 20000 | 0 | 50s |");
-	assert.equal(lines[3], "| todo-fix | todo-fix | anthropic/claude-haiku-5-5 | 1/1 | 100 | 10 | 1000 | 0 | 10s |");
-	const none = table([result("review", 9, 9, 1)]).trim().split("\n")[2];
-	assert.equal(none, "| review | review | anthropic/claude-haiku-5-5 | 0/1 | – | – | – | – | – |");
+	assert.equal(lines[2], `| todo-fix | ${CODE} | todo-fix | anthropic/claude-haiku-5-5 | 1/1 | 1110 | 1110 | 1110 | 100 | 10 | 1000 | 0 | – | – | – | – | 10s |`);
+	assert.equal(
+		lines[3],
+		`| review | ${CODE} | review | anthropic/claude-haiku-5-5 | 2/3 | 11100, 33300, 99.9 (failed) | 22200 | 22200 | 2000 | 200 | 20000 | 0 | – | – | – | – | 50s |`,
+	);
+	const none = table([result("review", 9, 9, 1)], SUITE).trim().split("\n")[3];
+	assert.equal(none, `| review | ${CODE} | review | anthropic/claude-haiku-5-5 | 0/1 | 99.9 (failed) | – | – | – | – | – | – | – | – | – | – | – |`);
+});
+
+/** A run whose usage is all cache reads but its cache writes, so its agreed count is `agreed`. */
+function counted(task: string, rail: string, agreed: number, cacheWrite: number, exitCode = 0): RunResult {
+	return { ...result(task, 10, 0, exitCode), rail, usage: { input: 0, output: 0, cacheRead: agreed, cacheWrite } };
+}
+
+test("table: each task's saving is the mean of its runs, the suite's the median over tasks, one number per category", () => {
+	const out = table(
+		[
+			counted("todo-fix", "todo-fix", 1000, 100),
+			counted("todo-fix", "todo-fix", 1000, 100),
+			counted("todo-fix", "autopilot", 400, 100),
+			counted("todo-fix", "autopilot", 600, 100),
+			counted("rfc-discovery", "rfc-discovery", 1000, 0),
+			counted("rfc-discovery", "autopilot", 900, 0),
+			counted("rfc-discovery", "autopilot", 700, 0),
+			counted("rfc-discovery", "autopilot", 10, 0, 1),
+			counted("review", "review", 1000, 0),
+			counted("review", "autopilot", 100, 0, 1),
+		],
+		SUITE,
+	);
+	const lines = out.split("\n");
+	const line = (start: string) => lines.find((l) => l.startsWith(start)) ?? "";
+	assert.ok(lines.includes("| task | category | model | plain | autopilot | saving | with cache writes |"), out);
+	assert.equal(line("| todo-fix | Code implementation, testing & review | anthropic"), `| todo-fix | ${CODE} | anthropic/claude-haiku-5-5 | 1000 | 500 | 50.0 % | 45.5 % |`);
+	assert.equal(line("| rfc-discovery | Requirements engineering & research | anthropic"), `| rfc-discovery | ${RESEARCH} | anthropic/claude-haiku-5-5 | 1000 | 800 | 20.0 % | 20.0 % |`);
+	assert.equal(line("| review | Code implementation, testing & review | anthropic"), `| review | ${CODE} | anthropic/claude-haiku-5-5 | 1000 | – | not shown | – |`);
+	assert.ok(!lines.some((l) => l.startsWith("| slug-tests | holdout | anthropic")), "holdouts are not in the claim");
+	assert.ok(lines.includes("| category | anthropic/claude-haiku-5-5 |"), out);
+	assert.ok(lines.includes(`| ${RESEARCH} | 20.0 % |`));
+	assert.ok(lines.includes(`| ${CODE} | 50.0 % |`));
+	assert.ok(lines.includes("| Release, deployment & operations | not shown |"));
+	assert.ok(lines.includes("| suite: median over tasks | 35.0 % (2 of 3 tasks) |"), out);
 });
 
 /** A stand-in for pi over RPC: logs where it ran, asks the rail's question, fixes the TODOs from the known-correct
@@ -238,7 +317,11 @@ test("pnpm bench:autopilot --host pi --task todo-fix --runs 3 writes three resul
 	assert.equal(logged.filter((entry) => entry.answered === "Fix all — every TODO").length, 3, "the task's scripted answer");
 
 	const shown = execFileSync(process.execPath, ["--experimental-strip-types", "--no-warnings", join(BENCH, "run.ts"), "table", "--results", results], { encoding: "utf8" });
-	assert.match(shown, /^\| todo-fix \| todo-fix \| anthropic\/claude-haiku-5-5 \| 3\/3 \| 1004 \| 204 \| 200 \| 25 \| \d+s \|$/m);
+	assert.match(
+		shown,
+		/^\| todo-fix \| Code implementation, testing & review \| todo-fix \| anthropic\/claude-haiku-5-5 \| 3\/3 \| 1408, 1408, 1408 \| 1408 \| 1433 \| 1004 \| 204 \| 200 \| 25 \| 2 \| 0 \| 1200 \| \$0\.0120 \| \d+s \|$/m,
+	);
+	for (const task of ["release-prep", "review", "rfc-discovery", "slug-tests", "timeout-ms"]) assert.match(shown, new RegExp(`^\\| ${task} \\| [^|]+ \\| – \\| – \\| not run \\|`, "m"));
 	assert.equal(readResults(results).length, 3);
 });
 
@@ -277,8 +360,8 @@ test("--rail autopilot runs the task's rail-autopilot as the task's rail, declar
 	assert.ok(files.some((file) => file.endsWith("-autopilot.json")));
 
 	const shown = execFileSync(process.execPath, ["--experimental-strip-types", "--no-warnings", join(BENCH, "run.ts"), "table", "--results", results], { encoding: "utf8" });
-	assert.match(shown, /^\| todo-fix \| autopilot \| anthropic\/claude-haiku-5-5 \| 1\/1 \|/m);
-	assert.match(shown, /^\| todo-fix \| todo-fix \| anthropic\/claude-haiku-5-5 \| 1\/1 \|/m);
+	assert.match(shown, /^\| todo-fix \| [^|]+ \| autopilot \| anthropic\/claude-haiku-5-5 \| 1\/1 \|/m);
+	assert.match(shown, /^\| todo-fix \| [^|]+ \| todo-fix \| anthropic\/claude-haiku-5-5 \| 1\/1 \|/m);
 	const bad = bench("--fixture", "a");
 	assert.notEqual(bad.status, 0, "todo-fix has no fixture-a");
 	assert.match(bad.stderr, /--fixture a/);

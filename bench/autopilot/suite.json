@@ -1,0 +1,17 @@
+{
+	"categories": [
+		"Requirements engineering & research",
+		"Planning, shaping, architecture & ticket slicing",
+		"Code implementation, testing & review",
+		"Documentation & PR closing",
+		"Release, deployment & operations"
+	],
+	"tasks": [
+		{ "name": "release-prep", "category": "Release, deployment & operations" },
+		{ "name": "todo-fix", "category": "Code implementation, testing & review" },
+		{ "name": "review", "category": "Code implementation, testing & review" },
+		{ "name": "rfc-discovery", "category": "Requirements engineering & research" },
+		{ "name": "slug-tests", "holdout": true },
+		{ "name": "timeout-ms", "holdout": true }
+	]
+}

@@ -1,4 +1,4 @@
-// The autopilot bench: runs a task's rail in pi over RPC, in a fresh copy of the task's fixture, and records
+// The autopilot bench: runs a registered task's rail in pi over RPC, in a fresh copy of the task's fixture, and records
 // tokens, usage per station, time and the task's check per run.
 //   pnpm bench:autopilot --host pi --task <task> [--rail autopilot] [--fixture a|b|c] [--runs 3] [--model provider/id] [--thinking level] [--results DIR]
 //   pnpm bench:autopilot table [--results DIR]
@@ -9,10 +9,11 @@ import { join, resolve } from "node:path";
 import { loadRail } from "../../src/define.ts";
 import { spawnExtensions } from "../../src/spawn.ts";
 import { addUsage, readResults, type RunResult, sessionUsage, stationUsage, subagentUsage, table } from "./measure.ts";
-import { chooseFixture } from "./suite.ts";
+import { chooseFixture, loadSuite } from "./suite.ts";
 
 const ROOT = resolve(import.meta.dirname, "..", "..");
 const TASKS = join(import.meta.dirname, "tasks");
+const SUITE = join(import.meta.dirname, "suite.json");
 const PI_CLI = process.env.PI_CLI ?? join(ROOT, "node_modules", "@earendil-works", "pi-coding-agent", "dist", "cli.js");
 const OWNER_AGENT = process.env.PI_CODING_AGENT_DIR ?? join(homedir(), ".pi", "agent");
 const RUN_TIMEOUT_MS = 20 * 60_000;
@@ -35,6 +36,7 @@ function flag(args: string[], name: string): string | undefined {
 function loadTask(name: string, fixture: string | undefined): Task {
 	const dir = join(TASKS, name);
 	if (!existsSync(join(dir, "task.json"))) throw new Error(`no task ${name}; tasks: ${readdirSync(TASKS).join(", ")}`);
+	if (!loadSuite(SUITE).tasks.some((task) => task.name === name)) throw new Error(`task ${name} is not registered in ${SUITE}`);
 	const spec = JSON.parse(readFileSync(join(dir, "task.json"), "utf8"));
 	return { name, dir, input: spec.input, answers: spec.answers ?? [], fixture: chooseFixture(dir, fixture) };
 }
@@ -209,7 +211,7 @@ async function runOnce(task: Task, rail: RailChoice, model: string, thinking: st
 async function main(args: string[]) {
 	const results = resolve(flag(args, "results") ?? join(import.meta.dirname, "results"));
 	if (args[0] === "table") {
-		process.stdout.write(table(readResults(results)));
+		process.stdout.write(table(readResults(results), loadSuite(SUITE)));
 		return;
 	}
 	const host = flag(args, "host");

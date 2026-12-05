@@ -37,15 +37,25 @@ messages since the previous `rail` call record, given to that record's station (
 station `(none)`); `think` and `spawn`: the `usage` of a think or spawn call record, an entry of its own. The stations
 add up to `usage`; `cost` is their sum. Older result files lack these fields and still load.
 
-`table` prints one row per task, rail and model: the passing runs out of all, and the median tokens and time of the
-passing runs. A run whose check exits non-zero counts as failed and stays out of the medians.
-
 ## Rules
 
 The [epic's rules](../../docs/2-plan/backlog/epic-sdlc-bench.md#rules-for-every-task), as the bench enforces them:
 
+- **Registered.** `suite.json` lists the categories and the registered tasks, each with its category, or marked
+  `holdout`. The bench refuses a task that is not registered, and `table` prints every registered task, `not run` where
+  no result file exists.
 - **New input.** A task may have `fixture-a/` (the rails are written against it), `fixture-b/` and `fixture-c/`. Without
   `--fixture` a run uses B; a task with only `fixture/` uses that.
+- **From committed files only.** `table` reads nothing but result files. Its first table has one row per task, rail and
+  model: the passing runs out of all, each run's agreed count (input + output + cache read, subagents included; a failed
+  run marked), and the medians of the passing runs: agreed count, with cache writes, the four token counts, main-session
+  turns, the agreed count of think and of spawn stations, cost and time. `–` where no run passed or a result file has no
+  per-station data. A run whose check exits non-zero counts as failed and stays out of the medians and the savings.
+- **The claim** (owner, 2026-12-05). The second table gives each registered task's saving per model: 1 − the mean agreed
+  count of its `autopilot` rail's passing runs over its plain rail's, and the same with cache writes; `not shown` without
+  passing runs of both. The third gives each category's median saving, and the suite's: the median over its tasks, with
+  how many of them were shown. Holdouts are left out of both. For release-prep it averages all six autopilot runs, the
+  parallel ones included, so it differs from the hand-picked medians below.
 
 ## Autopilot rails
 
