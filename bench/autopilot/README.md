@@ -87,3 +87,20 @@ tokens are summed over the session and its subagents.
 | slug-tests | slug-tests | anthropic/claude-opus-5-5 | 3/3 | 10 | 2540 | 15803 | 5134 | 26s |
 | timeout-ms | timeout-ms | anthropic/claude-opus-5-5 | 3/3 | 10 | 854 | 14498 | 3204 | 10s |
 | todo-fix | todo-fix | anthropic/claude-opus-5-5 | 3/3 | 16 | 1179 | 23991 | 3809 | 15s |
+
+## Tracer against baseline: todo-fix in pi
+
+Measured 2026-12-05, pi 1.8.0, `anthropic/claude-opus-5-5` (thinking `high`), three runs of each rail; every run
+ended done and passed the check. Tokens are input + output + cache read + cache write; dollars are pi's reported cost.
+The split comes from each run's session file: the main session's assistant messages and the `usage` of the logbook's
+think and spawn records.
+
+| rail | main turns | main session | think | review (spawn) | total | total without review | cost | cost without review |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| plain `todo-fix` (median) | 6 | 29003 | – | – | 29003 | 29003 | $0.0484 | $0.0484 |
+| tracer (median) | 4 | 17587 | 1249 | 10878 | 29745 | 18836 | $0.0645 | $0.0357 |
+| change | −2 | −39 % | | | +3 % | −35 % | +33 % | −26 % |
+
+Per run, plain: 23626, 29039, 29003 tokens; tracer: 29772, 29495, 29745 (without review 18894, 18801, 18836).
+The review step is work the plain rail does not do: a child pi with its own system prompt, about 10.9k tokens.
+Neither number reaches the 50 % of the [kill criteria](../../docs/2-plan/hypothesis.md#kill-criteria).
