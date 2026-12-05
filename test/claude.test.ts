@@ -641,6 +641,9 @@ test("the hook process denies a tool call when the guard fails while a journey i
 	const torn = pre("torn", "Agent").hookSpecificOutput;
 	assert.equal(torn?.permissionDecision, "deny", "a torn logbook while a journey is open denies the call");
 	assert.match(torn?.permissionDecisionReason, /^rails: .*\/rails:rail abort/);
+	assert.match(JSON.parse(run("prompt", { session_id: "torn", prompt: "/rails:rail abort" }).stdout).hookSpecificOutput.additionalContext, /closed/, "the owner can abort a journey whose logbook is torn");
+	assert.equal(pre("torn", "Read").hookSpecificOutput?.permissionDecision, undefined, "after the abort the call passes (the torn line still shows as a message)");
+	assert.match(readFileSync(book("torn"), "utf8"), /\n\{"t":"end"/, "the end record starts on its own line, after the torn one");
 
 	run("pre", { session_id: "gone", tool_name: BOARD, tool_input: { rail: "one" } });
 	writeFileSync(join(project, ".claude", "rails", "one", "rail.js"), "broken(");

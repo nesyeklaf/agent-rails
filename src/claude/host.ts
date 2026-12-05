@@ -427,12 +427,14 @@ export function createHost(input: HookInput, env: Env) {
 		});
 	}
 
+	/** Aborting reads the logbook leniently, so a torn line cannot keep the owner from ending the journey; its end record starts on a line of its own. */
 	function abort(): string {
-		const current = open();
-		if (!current) return "Nothing to abort.";
-		add({ t: "end", journey: current.start.journey, outcome: "aborted", error: "aborted with /rails:rail abort", at: now() });
-		trace(`abort ${current.start.journey}`);
-		return `Journey ${current.start.journey} of rail ${current.start.rail} closed. Its tool limits no longer apply.`;
+		const start = openStart(book);
+		if (!start) return "Nothing to abort.";
+		if (!readFileSync(book, "utf8").endsWith("\n")) appendFileSync(book, "\n");
+		add({ t: "end", journey: start.journey, outcome: "aborted", error: "aborted with /rails:rail abort", at: now() });
+		trace(`abort ${start.journey}`);
+		return `Journey ${start.journey} of rail ${start.rail} closed. Its tool limits no longer apply.`;
 	}
 
 	/** A rail's stations and input for `/rails:rail check`, each skill marked installed or not. */
@@ -1013,22 +1015,27 @@ export function failed(event: HookEvent, input: HookInput, env: Env, error: Erro
 	return { hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: reason } };
 }
 
+/** The start record of the logbook's open journey, if any, skipping lines it cannot read. Only for closing a journey, never for replay. */
+function openStart(book: string): { journey: string; rail?: string } | undefined {
+	if (!existsSync(book)) return undefined;
+	const records = readFileSync(book, "utf8")
+		.split("\n")
+		.flatMap((line): { t?: string; journey?: string; rail?: string }[] => {
+			try {
+				return [JSON.parse(line)];
+			} catch {
+				return [];
+			}
+		});
+	const start = records.findLast((r) => r?.t === "start");
+	if (!start?.journey || records.some((r) => r?.t === "end" && r.journey === start.journey)) return undefined;
+	return { journey: start.journey, rail: start.rail };
+}
+
 /** Whether the session's logbook may hold an open journey: lines it cannot read are skipped, and a logbook it cannot read at all counts as open. */
 function mayBeOpen(input: HookInput, env: Env): boolean {
 	try {
-		const { book } = createHost(input, env);
-		if (!existsSync(book)) return false;
-		const records = readFileSync(book, "utf8")
-			.split("\n")
-			.flatMap((line): { t?: string; journey?: string }[] => {
-				try {
-					return [JSON.parse(line)];
-				} catch {
-					return [];
-				}
-			});
-		const start = records.findLast((r) => r?.t === "start");
-		return start !== undefined && !records.some((r) => r?.t === "end" && r.journey === start.journey);
+		return openStart(createHost(input, env).book) !== undefined;
 	} catch {
 		return true;
 	}
