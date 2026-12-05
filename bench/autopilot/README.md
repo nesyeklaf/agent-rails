@@ -6,13 +6,13 @@ This bench runs a task's rail several times and records both, so a later rail fo
 ## Run it
 
 ```bash
-pnpm bench:autopilot --host pi --task todo-fix --runs 3 [--rail autopilot] [--model anthropic/claude-haiku-5-5] [--thinking high]
+pnpm bench:autopilot --host pi --task todo-fix --runs 3 [--rail autopilot] [--fixture a|b|c] [--model anthropic/claude-haiku-5-5] [--thinking high]
 pnpm bench:autopilot table
 ```
 
 Each run:
 
-- copies the task's `fixture/` into a fresh temp folder, so no run sees another run's files;
+- copies the task's fixture ([rules](#rules)) into a fresh temp folder, so no run sees another run's files;
 - starts pi over RPC there, like `e2e/run.ts`, with its own agent dir: the owner's `auth.json` and `models.json` linked,
   the thinking level from `--thinking` or else the owner's default, the task's `rail/` as the only rail, agent-rails as
   the only extension (plus those in `RAILS_SPAWN_EXTENSIONS`; with an Anthropic subscription, point it at
@@ -28,10 +28,24 @@ The model is `--model`, or the owner's default model from `~/.pi/agent/settings.
 A result file holds the input, output, cache-read and cache-write tokens, summed from the provider usage of every
 assistant message in the RPC events, with the usage of subagents added (the `usage` of the spawn records in the
 session's logbook, also kept apart as `subagentUsage`); the wall time; the model; the thinking level; the pi version;
-the journey's outcome; the questions and answers; and the check's exit code and output.
+the journey's outcome; the questions and answers; and the check's exit code and output. Since the
+[rules](#rules), it also holds `fixture` (the folder the run started from), `railCommit` (the last commit that changed the
+rail's folder, `-dirty` when it changed since), `stations` and `cost`. `stations` automates the split the
+[release-prep section](#release-prep-on-haiku) took by hand from the session `.jsonl`: per station its turns, tokens
+(input, output, cache read, cache write) and dollars, `where` it was paid. `session`: the main session's assistant
+messages since the previous `rail` call record, given to that record's station (messages after the last record go to
+station `(none)`); `think` and `spawn`: the `usage` of a think or spawn call record, an entry of its own. The stations
+add up to `usage`; `cost` is their sum. Older result files lack these fields and still load.
 
 `table` prints one row per task, rail and model: the passing runs out of all, and the median tokens and time of the
 passing runs. A run whose check exits non-zero counts as failed and stays out of the medians.
+
+## Rules
+
+The [epic's rules](../../docs/2-plan/backlog/epic-sdlc-bench.md#rules-for-every-task), as the bench enforces them:
+
+- **New input.** A task may have `fixture-a/` (the rails are written against it), `fixture-b/` and `fixture-c/`. Without
+  `--fixture` a run uses B; a task with only `fixture/` uses that.
 
 ## Autopilot rails
 

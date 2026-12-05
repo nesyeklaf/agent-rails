@@ -1,6 +1,6 @@
-// The autopilot bench: runs a task's rail in pi over RPC, in a fresh copy of the task's fixture, and records tokens,
-// time and the task's check per run.
-//   pnpm bench:autopilot --host pi --task <task> [--rail autopilot] [--runs 3] [--model provider/id] [--thinking level] [--results DIR]
+// The autopilot bench: runs a task's rail in pi over RPC, in a fresh copy of the task's fixture, and records
+// tokens, usage per station, time and the task's check per run.
+//   pnpm bench:autopilot --host pi --task <task> [--rail autopilot] [--fixture a|b|c] [--runs 3] [--model provider/id] [--thinking level] [--results DIR]
 //   pnpm bench:autopilot table [--results DIR]
 import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
@@ -8,7 +8,8 @@ import { homedir, tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { loadRail } from "../../src/define.ts";
 import { spawnExtensions } from "../../src/spawn.ts";
-import { addUsage, readResults, type RunResult, sessionUsage, subagentUsage, table } from "./measure.ts";
+import { addUsage, readResults, type RunResult, sessionUsage, stationUsage, subagentUsage, table } from "./measure.ts";
+import { chooseFixture } from "./suite.ts";
 
 const ROOT = resolve(import.meta.dirname, "..", "..");
 const TASKS = join(import.meta.dirname, "tasks");
@@ -22,7 +23,7 @@ const THINKING_LEVELS = ["off", "minimal", "low", "medium", "high", "xhigh"];
 
 /** A scripted answer: the rail question whose title contains `question` gets the option labelled `choice`. */
 type Answer = { question: string; choice: string };
-type Task = { name: string; dir: string; input: Record<string, unknown>; answers: Answer[] };
+type Task = { name: string; dir: string; input: Record<string, unknown>; answers: Answer[]; fixture: string };
 /** The rail a run installs under the task's name: the plain `rail/`, or `rail-<variant>/` with `--rail <variant>`. */
 type RailChoice = { label: string; dir: string; variant?: string; addedTools: string[] };
 
@@ -31,11 +32,17 @@ function flag(args: string[], name: string): string | undefined {
 	return i >= 0 ? args[i + 1] : undefined;
 }
 
-function loadTask(name: string): Task {
+function loadTask(name: string, fixture: string | undefined): Task {
 	const dir = join(TASKS, name);
 	if (!existsSync(join(dir, "task.json"))) throw new Error(`no task ${name}; tasks: ${readdirSync(TASKS).join(", ")}`);
 	const spec = JSON.parse(readFileSync(join(dir, "task.json"), "utf8"));
-	return { name, dir, input: spec.input, answers: spec.answers ?? [] };
+	return { name, dir, input: spec.input, answers: spec.answers ?? [], fixture: chooseFixture(dir, fixture) };
+}
+
+/** The last commit that changed the rail's folder, with -dirty when the folder has changed since. */
+function railCommit(dir: string): string {
+	const git = (...args: string[]) => execFileSync("git", args, { cwd: dir, encoding: "utf8" }).trim();
+	return `${git("log", "-1", "--format=%h", "--", ".")}${git("status", "--porcelain", "--", ".") ? "-dirty" : ""}`;
 }
 
 /** The plain rail, or with a variant the task's `rail-<variant>/` and the tools its tool stations need that pi does not activate by default. */
@@ -64,7 +71,7 @@ function prepare(task: Task, rail: RailChoice, thinking: string | undefined): { 
 	const base = mkdtempSync(join(tmpdir(), `bench-${task.name}-`));
 	const work = join(base, "work");
 	const agent = join(base, "agent");
-	cpSync(join(task.dir, "fixture"), work, { recursive: true });
+	cpSync(join(task.dir, task.fixture), work, { recursive: true });
 	mkdirSync(join(agent, "rails"), { recursive: true });
 	symlinkSync(rail.dir, join(agent, "rails", task.name));
 	// Linked, not copied, so a token refresh lands in the owner's file.
@@ -167,11 +174,15 @@ async function runOnce(task: Task, rail: RailChoice, model: string, thinking: st
 	const startedAt = new Date();
 	const session = await drive(task, run, model);
 	const seconds = (Date.now() - startedAt.getTime()) / 1000;
-	const subagents = subagentUsage(sessionEntries(run.sessions));
+	const entries = sessionEntries(run.sessions);
+	const subagents = subagentUsage(entries);
+	const stations = stationUsage(entries);
 	const result: RunResult = {
 		host: "pi",
 		task: task.name,
 		rail: rail.label,
+		railCommit: railCommit(rail.dir),
+		fixture: task.fixture,
 		...(rail.addedTools.length ? { addedTools: rail.addedTools } : {}),
 		model,
 		thinking: thinking ?? "pi default",
@@ -181,6 +192,8 @@ async function runOnce(task: Task, rail: RailChoice, model: string, thinking: st
 		outcome: session.outcome,
 		usage: addUsage(sessionUsage(session.events), subagents),
 		subagentUsage: subagents,
+		cost: stations.reduce((sum, station) => sum + station.cost, 0),
+		stations,
 		answers: session.answers,
 		check: check(task, run.work, session),
 	};
@@ -203,7 +216,7 @@ async function main(args: string[]) {
 	if (host !== "pi") throw new Error(`--host ${host ?? "(missing)"}: only pi is benched so far`);
 	const name = flag(args, "task");
 	if (!name) throw new Error("--task <name> is missing");
-	const task = loadTask(name);
+	const task = loadTask(name, flag(args, "fixture"));
 	const rail = chooseRail(task, flag(args, "rail"));
 	const owner = ownerSettings();
 	const model = flag(args, "model") ?? owner.model;

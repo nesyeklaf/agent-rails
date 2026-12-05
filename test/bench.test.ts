@@ -6,7 +6,8 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSyn
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { type RunResult, readResults, sessionUsage, subagentUsage, table } from "../bench/autopilot/measure.ts";
+import { type RunResult, readResults, sessionUsage, stationUsage, subagentUsage, table } from "../bench/autopilot/measure.ts";
+import { chooseFixture } from "../bench/autopilot/suite.ts";
 import { loadRail } from "../src/define.ts";
 
 const ROOT = join(import.meta.dirname, "..");
@@ -69,6 +70,53 @@ function result(task: string, seconds: number, input: number, exitCode: number):
 	};
 }
 
+test("chooseFixture: without --fixture B, with it that fixture; a task with only fixture/ keeps it", () => {
+	const dir = mkdtempSync(join(tmpdir(), "bench-fixtures-"));
+	for (const name of ["fixture-a", "fixture-b", "fixture-c"]) mkdirSync(join(dir, "abc", name), { recursive: true });
+	mkdirSync(join(dir, "one", "fixture"), { recursive: true });
+	assert.equal(chooseFixture(join(dir, "abc")), "fixture-b");
+	assert.equal(chooseFixture(join(dir, "abc"), "c"), "fixture-c");
+	assert.equal(chooseFixture(join(dir, "one")), "fixture");
+	assert.throws(() => chooseFixture(join(dir, "one"), "a"), /--fixture a/);
+	assert.throws(() => chooseFixture(join(dir, "abc", "fixture-a")), /neither fixture-b\/ nor fixture\//);
+});
+
+test("stationUsage gives each station the main session's assistant messages since the previous call, and think and spawn calls apart", () => {
+	const message = (input: number, cost: number) => ({ type: "message", message: { role: "assistant", usage: { ...usage(input, 10, 100, 1), cost: { total: cost } } } });
+	const call = (seq: number, kind: string, station: string, extra = {}) => ({ type: "custom", customType: "rail", data: { t: "call", journey: "j-1", seq, kind, station, value: {}, at: "", ...extra } });
+	const own = { usage: { input: 4, output: 977, cacheRead: 579, cacheWrite: 360, cost: 0.5, turns: 1, toolCalls: 1, durationMs: 1 } };
+	const entries = [
+		{ type: "session" },
+		{ type: "message", message: { role: "user" } },
+		message(1, 0.1),
+		call(0, "tool", "test"),
+		{ type: "message", message: { role: "toolResult" } },
+		message(2, 0.2),
+		message(3, 0.3),
+		call(1, "drive", "fix"),
+		call(2, "think", "classify", own),
+		call(3, "ask", "confirm"),
+		call(4, "spawn", "review", { usage: { ...own.usage, turns: 4 } }),
+		message(5, 0.4),
+	];
+	const at = (station: string, where: string, turns: number, input: number, output: number, cacheRead: number, cacheWrite: number, cost: number) => ({ station, where, turns, input, output, cacheRead, cacheWrite, cost });
+	assert.deepEqual(
+		stationUsage(entries).map(({ kind, cost, ...s }) => ({ ...s, cost: Math.round(cost * 10) / 10 })),
+		[
+			at("test", "session", 1, 1, 10, 100, 1, 0.1),
+			at("fix", "session", 2, 5, 20, 200, 2, 0.5),
+			at("classify", "think", 1, 4, 977, 579, 360, 0.5),
+			at("confirm", "session", 0, 0, 0, 0, 0, 0),
+			at("review", "spawn", 4, 4, 977, 579, 360, 0.5),
+			at("(none)", "session", 1, 5, 10, 100, 1, 0.4),
+		],
+	);
+	assert.deepEqual(
+		stationUsage(entries).map((s) => s.kind),
+		["tool", "drive", "think", "ask", "spawn", "none"],
+	);
+});
+
 test("table: a run whose check exits non-zero shows as failed and stays out of the task's median", () => {
 	const out = table([result("todo-fix", 10, 100, 0), result("todo-fix", 30, 300, 0), result("todo-fix", 500, 90000, 1)]);
 	const row = out.split("\n").find((line) => line.startsWith("| todo-fix "));
@@ -102,7 +150,8 @@ const sawMarker = fs.existsSync("pi-was-here");
 fs.writeFileSync("pi-was-here", "");
 fs.appendFileSync(log, JSON.stringify({ cwd: process.cwd(), args, sawMarker, agent: process.env.PI_CODING_AGENT_DIR, files: fs.readdirSync("src") }) + "\\n");
 const say = (record) => process.stdout.write(JSON.stringify(record) + "\\n");
-const assistant = (input) => say({ type: "message_end", message: { role: "assistant", usage: { input, output: 2, cacheRead: 100, cacheWrite: 10 } } });
+const usage = (input) => ({ input, output: 2, cacheRead: 100, cacheWrite: 10, cost: { total: 0.001 } });
+const assistant = (input) => say({ type: "message_end", message: { role: "assistant", usage: usage(input) } });
 let buffer = "";
 process.stdin.on("data", (data) => {
 	const lines = (buffer + data).split("\\n");
@@ -123,8 +172,11 @@ process.stdin.on("data", (data) => {
 			fs.cpSync(process.env.FAKE_PI_FIX, "src", { recursive: true });
 			const dir = args[args.indexOf("--session-dir") + 1];
 			fs.mkdirSync(dir, { recursive: true });
-			const spawn = { t: "call", journey: "j-1", seq: 2, kind: "spawn", station: "x", value: {}, at: "", usage: { input: 1000, output: 200, cacheRead: 0, cacheWrite: 5 } };
-			fs.writeFileSync(path.join(dir, "s.jsonl"), JSON.stringify({ type: "session" }) + "\\n" + JSON.stringify({ type: "custom", customType: "rail", data: spawn }) + "\\n");
+			const rail = (data) => ({ type: "custom", customType: "rail", data: { journey: "j-1", value: {}, at: "", ...data } });
+			const message = (input) => ({ type: "message", message: { role: "assistant", usage: usage(input) } });
+			const spawn = rail({ t: "call", seq: 2, kind: "spawn", station: "x", usage: { input: 1000, output: 200, cacheRead: 0, cacheWrite: 5, cost: 0.01, turns: 2 } });
+			const entries = [{ type: "session" }, message(1), rail({ t: "call", seq: 0, kind: "ask", station: "confirm" }), message(3), rail({ t: "call", seq: 1, kind: "drive", station: "fix" }), spawn];
+			fs.writeFileSync(path.join(dir, "s.jsonl"), entries.map((entry) => JSON.stringify(entry) + "\\n").join(""));
 			say({ type: "extension_ui_request", id: "n1", method: "notify", message: 'Rail todo-fix (j-1) done: {"fixed":2}' });
 			say({ type: "agent_end" });
 		}
@@ -160,6 +212,15 @@ test("pnpm bench:autopilot --host pi --task todo-fix --runs 3 writes three resul
 		assert.equal(r.check.exitCode, 0, r.check.output);
 		assert.ok(r.seconds > 0 && r.seconds < 60);
 		assert.deepEqual(r.answers, [{ question: "[todo-fix] Fix these TODOs?", answer: "Fix all — every TODO" }]);
+		assert.equal(r.fixture, "fixture", "the task's only fixture, recorded");
+		assert.match(r.railCommit ?? "", /^[0-9a-f]{7,}(-dirty)?$/, "the commit of the rail");
+		const tokens = { output: 2, cacheRead: 100, cacheWrite: 10, cost: 0.001 };
+		assert.deepEqual(r.stations, [
+			{ station: "confirm", kind: "ask", where: "session", turns: 1, input: 1, ...tokens },
+			{ station: "fix", kind: "drive", where: "session", turns: 1, input: 3, ...tokens },
+			{ station: "x", kind: "spawn", where: "spawn", turns: 2, input: 1000, output: 200, cacheRead: 0, cacheWrite: 5, cost: 0.01 },
+		]);
+		assert.equal(Math.round((r.cost ?? 0) * 1000), 12, "the cost of every station");
 	}
 
 	const logged = readFileSync(log, "utf8").trim().split("\n").map((line) => JSON.parse(line));
@@ -218,6 +279,9 @@ test("--rail autopilot runs the task's rail-autopilot as the task's rail, declar
 	const shown = execFileSync(process.execPath, ["--experimental-strip-types", "--no-warnings", join(BENCH, "run.ts"), "table", "--results", results], { encoding: "utf8" });
 	assert.match(shown, /^\| todo-fix \| autopilot \| anthropic\/claude-haiku-5-5 \| 1\/1 \|/m);
 	assert.match(shown, /^\| todo-fix \| todo-fix \| anthropic\/claude-haiku-5-5 \| 1\/1 \|/m);
+	const bad = bench("--fixture", "a");
+	assert.notEqual(bad.status, 0, "todo-fix has no fixture-a");
+	assert.match(bad.stderr, /--fixture a/);
 });
 
 test("--thinking sets the run's thinking level and every result file records it; without it, the owner's level", () => {

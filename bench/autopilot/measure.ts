@@ -5,11 +5,19 @@ import { records } from "../../src/journal.ts";
 
 export type Usage = { input: number; output: number; cacheRead: number; cacheWrite: number };
 
+/** One station's usage: the main session's assistant messages that ended in its call record (`where: "session"`), or a
+ * think or spawn call's own model calls (`where: "think"` or `"spawn"`). Cost in dollars, as pi reports it. */
+export type StationUsage = Usage & { station: string; kind: string; where: "session" | "think" | "spawn"; turns: number; cost: number };
+
 export type RunResult = {
 	host: string;
 	task: string;
 	/** The task's name for its plain rail, or the variant's name, such as autopilot. */
 	rail: string;
+	/** The last commit that changed the rail's folder, with -dirty when it has changes since; older result files lack it. */
+	railCommit?: string;
+	/** The fixture folder the run started from, such as fixture-b; older result files lack it. */
+	fixture?: string;
 	/** Tools added to pi's default tools for the rail's tool stations; the rail pays for declaring them. */
 	addedTools?: string[];
 	model: string;
@@ -23,6 +31,9 @@ export type RunResult = {
 	/** The session's assistant messages plus the subagents. */
 	usage: Usage;
 	subagentUsage: Usage;
+	/** Dollars, summed over `stations`; older result files lack both. */
+	cost?: number;
+	stations?: StationUsage[];
 	/** The questions the rail asked and what the bench answered. */
 	answers: { question: string; answer: string }[];
 	check: { exitCode: number; output: string };
@@ -62,6 +73,37 @@ export function subagentUsage(entries: readonly unknown[]): Usage {
 		if (record.t === "call" && usage) add(total, usage);
 	}
 	return total;
+}
+
+type SessionEntry = { type?: string; message?: { role?: string; usage?: Partial<Usage> & { cost?: { total?: number } } } };
+
+/** Usage per station from the session file's entries in order: the assistant messages since the previous call record go to
+ * that record's station; a think or spawn record's own usage is an entry of its own. Messages after the last call
+ * record go to station "(none)". */
+export function stationUsage(entries: readonly unknown[]): StationUsage[] {
+	const stations: StationUsage[] = [];
+	const fresh = () => ({ ...zero(), turns: 0, cost: 0 });
+	let session = fresh();
+	for (const entry of entries as SessionEntry[]) {
+		const usage = entry.message?.usage;
+		if (entry.type === "message" && entry.message?.role === "assistant" && usage) {
+			add(session, usage);
+			session.turns += 1;
+			session.cost += usage.cost?.total ?? 0;
+			continue;
+		}
+		const [record] = records([entry as Parameters<typeof records>[0][number]]);
+		if (record?.t !== "call") continue;
+		const { station, kind } = record;
+		if (session.turns || !record.usage) stations.push({ station, kind, where: "session", ...session });
+		if (record.usage) {
+			const own = record.usage;
+			stations.push({ station, kind, where: kind === "spawn" ? "spawn" : "think", ...add(zero(), own), turns: own.turns ?? 0, cost: own.cost ?? 0 });
+		}
+		session = fresh();
+	}
+	if (session.turns) stations.push({ station: "(none)", kind: "none", where: "session", ...session });
+	return stations;
 }
 
 export function readResults(dir: string): RunResult[] {
