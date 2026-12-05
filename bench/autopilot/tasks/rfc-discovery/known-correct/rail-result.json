@@ -1,0 +1,14 @@
+{
+	"facts": [
+		{ "claim": "One MailGate instance runs, on relay-1, owned by the platform team.", "source": "README.md:6" },
+		{ "claim": "The send queue is held in memory, so a restart drops what is waiting.", "source": "config/relay.json:3, src/queue.js:1" },
+		{ "claim": "On 2025-03-14 relay-1 was down for 2h10m after a kernel update and lost its queue.", "source": "docs/incidents/2025-03-14-outage.md:3-4" }
+	],
+	"numbers": [
+		{ "what": "order confirmation mails lost in the 2025-03-14 restart", "value": "412", "source": "docs/incidents/2025-03-14-outage.md:4", "limit": "one incident; counted as orders minus mails in the SMTP log" },
+		{ "what": "relay nodes", "value": "1", "source": "config/relay.json:2", "limit": "configuration, not measured" },
+		{ "what": "support tickets about missing confirmations", "value": "37", "source": "docs/incidents/2025-03-14-outage.md:6", "limit": "one incident" }
+	],
+	"constraints": ["The shop hands mail over HTTP; that interface stays."],
+	"stakeholders": ["platform team: owns and operates MailGate", "shop team: sends the mail", "customers: miss confirmations"]
+}

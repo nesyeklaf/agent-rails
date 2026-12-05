@@ -1,0 +1,6 @@
+{
+	"nodes": 1,
+	"queue": "memory",
+	"maxQueue": 5000,
+	"retryMinutes": 30
+}

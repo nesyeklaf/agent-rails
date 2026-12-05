@@ -17,7 +17,8 @@
     "typecheck:ui": "tsc -p hooks",
     "e2e": "node --experimental-strip-types --no-warnings e2e/cache.ts && node --experimental-strip-types --no-warnings e2e/run.ts",
     "check": "scripts/check.sh",
-    "north-star": "node --experimental-strip-types --no-warnings scripts/north-star.ts"
+    "north-star": "node --experimental-strip-types --no-warnings scripts/north-star.ts",
+    "bench:autopilot": "node --experimental-strip-types --no-warnings bench/autopilot/run.ts"
   },
   "devDependencies": {
     "@earendil-works/pi-coding-agent": "^1.8.0",

@@ -1,0 +1,7 @@
+{
+	"findings": [
+		{ "file": "src/orders.js", "line": 7, "problem": "db.findCustomer is async; without await, customer is a promise and customer.active is undefined, so every customer gets []." },
+		{ "file": "src/orders.js", "line": 10, "problem": "Sorts oldest first; the comment promises newest first. Should be b.placedAt - a.placedAt." },
+		{ "file": "src/orders.js", "line": 11, "problem": "Pages start at 1, so page 1 starts at index 20 and the first 20 orders are never shown. Should be (page - 1) * PAGE_SIZE." }
+	]
+}

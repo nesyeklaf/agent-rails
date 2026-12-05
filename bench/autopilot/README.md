@@ -1,0 +1,61 @@
+# autopilot bench
+
+What does a routine task cost in pi today, in tokens and time, and does the work pass a check the rail cannot see?
+This bench runs a task's rail several times and records both, so a later rail for the same task is measured against it.
+
+## Run it
+
+```bash
+pnpm bench:autopilot --host pi --task todo-fix --runs 3 [--model anthropic/claude-haiku-5-5]
+pnpm bench:autopilot table
+```
+
+Each run:
+
+- copies the task's `fixture/` into a fresh temp folder, so no run sees another run's files;
+- starts pi over RPC there, like `e2e/run.ts`, with its own agent dir: the owner's `auth.json` and `models.json` linked,
+  the owner's default thinking level, the task's `rail/` as the only rail, agent-rails as the only extension (plus
+  those in `RAILS_SPAWN_EXTENSIONS`; with an Anthropic subscription, point it at pi-claude-code-use);
+- types `/rail <task> <input from task.json>` and answers the rail's questions (see below);
+- ends when the journey's outcome is out and the agent is idle (20 minutes at most);
+- writes the journey's result to `rail-result.json` in the run's folder and runs `node check.mjs <folder>`;
+- writes `results/pi/<task>/<start time>.json`.
+
+The model is `--model`, or the owner's default model from `~/.pi/agent/settings.json`. pi is `PI_CLI`, or the one in
+`node_modules`.
+
+A result file holds the input, output, cache-read and cache-write tokens, summed from the provider usage of every
+assistant message in the RPC events, with the usage of subagents added (the `usage` of the spawn records in the
+session's logbook, also kept apart as `subagentUsage`); the wall time; the model; the pi version; the journey's outcome;
+the questions and answers; and the check's exit code and output.
+
+`table` prints one row per task, rail and model: the passing runs out of all, and the median tokens and time of the
+passing runs. A run whose check exits non-zero counts as failed and stays out of the medians.
+
+## Answering questions
+
+A bench run has nobody at the keyboard. `task.json` lists `answers`: a rail question whose title contains `question`
+gets the option labelled `choice`. A question without a scripted answer is cancelled, which pauses the journey; the run
+then shows outcome `paused` and the check judges whatever was done. `todo-fix` is the task that asks: its one question,
+"Fix these TODOs?", is answered "Fix all".
+
+## Tasks
+
+Every task is a folder under `tasks/` with `fixture/` (the codebase the run starts in), `rail/` (a plain `drive` rail,
+named after the task), `task.json` (the rail's input and the answers) and `check.mjs` (judges a run's folder from
+outside and exits 0 when the work is right). `known-correct/` and `known-wrong/` are run folders the check must pass
+and fail; `test/bench.test.ts` holds it to that.
+
+| Task | What the rail does | What the check wants |
+| --- | --- | --- |
+| `todo-fix` | finds the TODOs, asks whether to fix them, fixes them | no TODO left; `total()` and `discount()` do what the TODOs asked |
+| `rfc-discovery` | the `rfc` rail's discovery step: sourced facts and numbers for one question | every source a real `path:line`; the lines with 412 lost mails, the in-memory queue and the single node cited; nothing changed |
+| `review` | reviews a diff with three planted bugs | each bug found at its file and line, at most five findings; nothing changed |
+| `timeout-ms` | renames a setting and changes its unit, in code and README | no `timeoutSecs` left; milliseconds end to end |
+| `slug-tests` | writes tests for an untested module | the tests pass, and fail on each of three broken versions of the module |
+
+## Holdouts
+
+`timeout-ms` and `slug-tests` are the holdouts. They are fixed before any autopilot rail exists. When the tracer rails
+are written, the holdouts' rail and check stay unchanged: they measure whether a gain on the three routine tasks
+carries to tasks nobody tuned for.

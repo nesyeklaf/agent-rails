@@ -1,0 +1,222 @@
+// The autopilot bench: usage summed from recorded pi RPC events, the results table, the runner against a stand-in pi,
+// and every task's check against its known-correct and known-wrong results.
+import assert from "node:assert/strict";
+import { execFileSync, spawnSync } from "node:child_process";
+import { chmodSync, existsSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { test } from "node:test";
+import { type RunResult, readResults, sessionUsage, subagentUsage, table } from "../bench/autopilot/measure.ts";
+import { loadRail } from "../src/define.ts";
+
+const ROOT = join(import.meta.dirname, "..");
+const BENCH = join(ROOT, "bench", "autopilot");
+const TASKS = join(BENCH, "tasks");
+
+const usage = (input: number, output: number, cacheRead: number, cacheWrite: number) => ({
+	input,
+	output,
+	cacheRead,
+	cacheWrite,
+	totalTokens: input + output + cacheRead + cacheWrite,
+	cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+});
+
+test("sessionUsage sums the provider usage of every assistant message in the RPC events", () => {
+	const events = [
+		{ type: "agent_start" },
+		{ type: "message_end", message: { role: "user", content: [{ type: "text", text: "/rail todo-fix" }] } },
+		{ type: "message_update", message: { role: "assistant", usage: usage(999, 999, 999, 999) } },
+		{ type: "message_end", message: { role: "assistant", provider: "anthropic", model: "claude-haiku-5-5", usage: usage(10, 20, 300, 40) } },
+		{ type: "message_end", message: { role: "toolResult", content: [] } },
+		{ type: "message_end", message: { role: "assistant", provider: "anthropic", model: "claude-haiku-5-5", usage: usage(5, 7, 1000, 0) } },
+		{ type: "extension_ui_request", method: "notify", message: "Rail todo-fix (j-1) done: {}" },
+		{ type: "agent_end" },
+	];
+	assert.deepEqual(sessionUsage(events), { input: 15, output: 27, cacheRead: 1300, cacheWrite: 40 });
+});
+
+test("subagentUsage adds the usage of the logbook's spawn records, and is 0 without any", () => {
+	const entries = [
+		{ type: "session", id: "s" },
+		{ type: "custom", customType: "rail", data: { t: "start", journey: "j-1", rail: "review", hash: "h", input: {}, at: "" } },
+		{ type: "custom", customType: "rail", data: { t: "call", journey: "j-1", seq: 0, kind: "drive", station: "a", value: {}, at: "" } },
+		{
+			type: "custom",
+			customType: "rail",
+			data: { t: "call", journey: "j-1", seq: 1, kind: "spawn", station: "b", value: {}, at: "", usage: { input: 3, output: 4, cacheRead: 50, cacheWrite: 6, cost: 0.01, turns: 2 } },
+		},
+		{ type: "custom", customType: "other", data: { t: "call", usage: { input: 1000, output: 0, cacheRead: 0, cacheWrite: 0 } } },
+	];
+	assert.deepEqual(subagentUsage(entries), { input: 3, output: 4, cacheRead: 50, cacheWrite: 6 });
+	assert.deepEqual(subagentUsage([{ type: "session" }]), { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 });
+});
+
+function result(task: string, seconds: number, input: number, exitCode: number): RunResult {
+	return {
+		host: "pi",
+		task,
+		rail: task,
+		model: "anthropic/claude-haiku-5-5",
+		piVersion: "1.8.0",
+		startedAt: "2026-12-05T10:00:00.000Z",
+		seconds,
+		outcome: exitCode === 0 ? "done" : "failed",
+		usage: { input, output: input / 10, cacheRead: input * 10, cacheWrite: 0 },
+		subagentUsage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+		answers: [],
+		check: { exitCode, output: "" },
+	};
+}
+
+test("table: a run whose check exits non-zero shows as failed and stays out of the task's median", () => {
+	const out = table([result("todo-fix", 10, 100, 0), result("todo-fix", 30, 300, 0), result("todo-fix", 500, 90000, 1)]);
+	const row = out.split("\n").find((line) => line.startsWith("| todo-fix "));
+	assert.ok(row, out);
+	assert.match(row, /\| 2\/3 \|/, "2 of 3 runs passed");
+	assert.match(row, /\| 200 \|/, "median input of the passing runs");
+	assert.match(row, /\| 20s \|/, "median time of the passing runs");
+	assert.doesNotMatch(row, /90000|500s/, "the failed run's tokens and time are not in the median");
+});
+
+test("table prints a Markdown table of median tokens and time per task and rail, with the number of passing runs", () => {
+	const out = table([result("review", 40, 1000, 0), result("todo-fix", 10, 100, 0), result("review", 60, 3000, 0), result("review", 9, 9, 2)]);
+	const lines = out.trim().split("\n");
+	assert.match(lines[0], /^\| task \| rail \| model \| passed \| input \| output \| cache read \| cache write \| time \|$/);
+	assert.match(lines[1], /^\|( --- \|)+$/);
+	assert.equal(lines[2], "| review | review | anthropic/claude-haiku-5-5 | 2/3 | 2000 | 200 | 20000 | 0 | 50s |");
+	assert.equal(lines[3], "| todo-fix | todo-fix | anthropic/claude-haiku-5-5 | 1/1 | 100 | 10 | 1000 | 0 | 10s |");
+	const none = table([result("review", 9, 9, 1)]).trim().split("\n")[2];
+	assert.equal(none, "| review | review | anthropic/claude-haiku-5-5 | 0/1 | – | – | – | – | – |");
+});
+
+/** A stand-in for pi over RPC: logs where it ran, asks the rail's question, fixes the TODOs from the known-correct
+ * result, reports assistant usage and a spawn record with usage in its session file, then says the journey is done. */
+const FAKE_PI = `#!/usr/bin/env node
+const fs = require("node:fs");
+const path = require("node:path");
+const args = process.argv.slice(2);
+if (args.includes("--version")) { console.log("9.9.9-fake"); process.exit(0); }
+const log = process.env.FAKE_PI_LOG;
+const sawMarker = fs.existsSync("pi-was-here");
+fs.writeFileSync("pi-was-here", "");
+fs.appendFileSync(log, JSON.stringify({ cwd: process.cwd(), args, sawMarker, agent: process.env.PI_CODING_AGENT_DIR, files: fs.readdirSync("src") }) + "\\n");
+const say = (record) => process.stdout.write(JSON.stringify(record) + "\\n");
+const assistant = (input) => say({ type: "message_end", message: { role: "assistant", usage: { input, output: 2, cacheRead: 100, cacheWrite: 10 } } });
+let buffer = "";
+process.stdin.on("data", (data) => {
+	const lines = (buffer + data).split("\\n");
+	buffer = lines.pop();
+	for (const line of lines) {
+		if (!line.trim()) continue;
+		const record = JSON.parse(line);
+		if (record.type === "prompt") {
+			fs.appendFileSync(log, JSON.stringify({ prompt: record.message }) + "\\n");
+			say({ type: "agent_start" });
+			assistant(1);
+			say({ type: "agent_end" });
+			say({ type: "extension_ui_request", id: "q1", method: "select", title: "[todo-fix] Fix these TODOs?", options: ["Fix all — every TODO", "Stop — fix nothing"] });
+		} else if (record.type === "extension_ui_response") {
+			fs.appendFileSync(log, JSON.stringify({ answered: record.value }) + "\\n");
+			say({ type: "agent_start" });
+			assistant(3);
+			fs.cpSync(process.env.FAKE_PI_FIX, "src", { recursive: true });
+			const dir = args[args.indexOf("--session-dir") + 1];
+			fs.mkdirSync(dir, { recursive: true });
+			const spawn = { t: "call", journey: "j-1", seq: 2, kind: "spawn", station: "x", value: {}, at: "", usage: { input: 1000, output: 200, cacheRead: 0, cacheWrite: 5 } };
+			fs.writeFileSync(path.join(dir, "s.jsonl"), JSON.stringify({ type: "session" }) + "\\n" + JSON.stringify({ type: "custom", customType: "rail", data: spawn }) + "\\n");
+			say({ type: "extension_ui_request", id: "n1", method: "notify", message: 'Rail todo-fix (j-1) done: {"fixed":2}' });
+			say({ type: "agent_end" });
+		}
+	}
+});
+process.stdin.on("end", () => process.exit(0));
+`;
+
+test("pnpm bench:autopilot --host pi --task todo-fix --runs 3 writes three results, starting pi over RPC in fresh fixture copies", () => {
+	const dir = mkdtempSync(join(tmpdir(), "bench-test-"));
+	const pi = join(dir, "pi.cjs");
+	writeFileSync(pi, FAKE_PI);
+	chmodSync(pi, 0o755);
+	const log = join(dir, "pi.log");
+	writeFileSync(log, "");
+	const results = join(dir, "results");
+	const run = spawnSync(
+		process.execPath,
+		["--experimental-strip-types", "--no-warnings", join(BENCH, "run.ts"), "--host", "pi", "--task", "todo-fix", "--runs", "3", "--model", "anthropic/claude-haiku-5-5", "--results", results],
+		{ encoding: "utf8", env: { ...process.env, PI_CLI: pi, FAKE_PI_LOG: log, FAKE_PI_FIX: join(TASKS, "todo-fix", "known-correct", "src") }, timeout: 60_000 },
+	);
+	assert.equal(run.status, 0, run.stderr + run.stdout);
+
+	const files = readdirSync(join(results, "pi", "todo-fix"));
+	assert.equal(files.length, 3, files.join(", "));
+	for (const file of files) {
+		const r = JSON.parse(readFileSync(join(results, "pi", "todo-fix", file), "utf8")) as RunResult;
+		assert.deepEqual(r.usage, { input: 1004, output: 204, cacheRead: 200, cacheWrite: 25 }, "assistant usage plus the subagent's");
+		assert.deepEqual(r.subagentUsage, { input: 1000, output: 200, cacheRead: 0, cacheWrite: 5 });
+		assert.equal(r.model, "anthropic/claude-haiku-5-5");
+		assert.equal(r.piVersion, "9.9.9-fake");
+		assert.equal(r.outcome, "done");
+		assert.equal(r.check.exitCode, 0, r.check.output);
+		assert.ok(r.seconds > 0 && r.seconds < 60);
+		assert.deepEqual(r.answers, [{ question: "[todo-fix] Fix these TODOs?", answer: "Fix all — every TODO" }]);
+	}
+
+	const logged = readFileSync(log, "utf8").trim().split("\n").map((line) => JSON.parse(line));
+	const starts = logged.filter((entry) => entry.cwd);
+	assert.equal(starts.length, 3);
+	assert.equal(new Set(starts.map((s) => s.cwd)).size, 3, "every run has its own copy");
+	for (const start of starts) {
+		assert.ok(start.args.includes("--mode") && start.args[start.args.indexOf("--mode") + 1] === "rpc", "pi runs over RPC");
+		assert.equal(start.args[start.args.indexOf("--model") + 1], "anthropic/claude-haiku-5-5");
+		assert.equal(start.sawMarker, false, "no run sees another run's files");
+		assert.deepEqual(start.files, ["price.js"], "the run starts in a copy of the task's fixture");
+		assert.ok(existsSync(join(start.agent, "rails", "todo-fix", "rail.js")), "the task's rail is installed for the run");
+	}
+	assert.equal(logged.filter((entry) => entry.prompt?.startsWith("/rail todo-fix")).length, 3);
+	assert.equal(logged.filter((entry) => entry.answered === "Fix all — every TODO").length, 3, "the task's scripted answer");
+
+	const shown = execFileSync(process.execPath, ["--experimental-strip-types", "--no-warnings", join(BENCH, "run.ts"), "table", "--results", results], { encoding: "utf8" });
+	assert.match(shown, /^\| todo-fix \| todo-fix \| anthropic\/claude-haiku-5-5 \| 3\/3 \| 1004 \| 204 \| 200 \| 25 \| \d+s \|$/m);
+	assert.equal(readResults(results).length, 3);
+});
+
+const TASK_NAMES = ["review", "rfc-discovery", "slug-tests", "timeout-ms", "todo-fix"];
+
+test("bench/autopilot/tasks holds five tasks, each with a fixture, a plain drive rail and a check", () => {
+	assert.deepEqual(readdirSync(TASKS).sort(), TASK_NAMES);
+	for (const name of TASK_NAMES) {
+		const dir = join(TASKS, name);
+		assert.ok(readdirSync(join(dir, "fixture")).length > 0, `${name}: fixture`);
+		assert.ok(existsSync(join(dir, "check.mjs")), `${name}: check`);
+		const task = JSON.parse(readFileSync(join(dir, "task.json"), "utf8"));
+		assert.equal(typeof task.input, "object", `${name}: task.json input`);
+		const rail = loadRail(join(dir, "rail"), name);
+		const kinds = Object.values(rail.stations).map((station) => station.kind);
+		assert.ok(kinds.includes("drive"), `${name}: drives the session`);
+		assert.ok(kinds.every((kind) => kind === "drive" || kind === "ask"), `${name}: a plain drive rail, got ${kinds.join(", ")}`);
+	}
+});
+
+for (const name of TASK_NAMES) {
+	test(`${name}: the check passes the known-correct result and fails the known-wrong one`, () => {
+		const check = (which: string) =>
+			spawnSync(process.execPath, [join(TASKS, name, "check.mjs"), join(TASKS, name, which)], { encoding: "utf8", timeout: 60_000 });
+		const right = check("known-correct");
+		assert.equal(right.status, 0, right.stdout + right.stderr);
+		const wrong = check("known-wrong");
+		assert.notEqual(wrong.status, 0, wrong.stdout + wrong.stderr);
+		assert.notEqual(wrong.status, null, "the check ended by itself");
+		const untouched = check("fixture");
+		assert.notEqual(untouched.status, 0, "the untouched fixture does not pass");
+	});
+}
+
+test("README names the two holdouts and says their rail and check stay unchanged", () => {
+	const readme = readFileSync(join(BENCH, "README.md"), "utf8");
+	const section = readme.split(/^## /m).find((part) => part.startsWith("Holdouts"));
+	assert.ok(section, "a Holdouts section");
+	assert.match(section, /`slug-tests`/);
+	assert.match(section, /`timeout-ms`/);
+	assert.match(section, /rail and (its )?check stay unchanged/);
+});

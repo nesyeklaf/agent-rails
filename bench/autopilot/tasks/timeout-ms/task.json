@@ -1,0 +1,4 @@
+{
+	"input": { "change": "Rename the setting timeoutSecs to timeoutMs and give it in milliseconds; the default stays 30 seconds." },
+	"answers": []
+}

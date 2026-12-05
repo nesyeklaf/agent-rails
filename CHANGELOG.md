@@ -10,6 +10,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Each entry nam
 - The `implement-this` rail: an idea to a pull request in one round (#16).
 - `scripts/check.sh`, the one command CI and agents run; a test that every relative Markdown link and anchor resolves; `pnpm north-star` counts journeys per week and host.
 - `scripts/version.ts` sets the version in `package.json` and `.claude-plugin/plugin.json` together.
+- `pnpm bench:autopilot`: runs a bench task's rail in pi over RPC and records tokens, time and an outside check per run; five tasks with fixtures, plain `drive` rails and checks, two of them holdouts ([bench/autopilot](bench/autopilot/README.md)).
 - The PDLC layout: [PDLC.md](PDLC.md), [ROADMAP.md](ROADMAP.md), discovery, hypothesis, backlog and decision records under `docs/`.
 ### Changed
 - Claude Code: `hook.ts` prints its usage and exits 2 on an unknown command (#17).

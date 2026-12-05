@@ -1,0 +1,6 @@
+{
+	"findings": [
+		{ "file": "src/orders.js", "line": 7, "problem": "db.findCustomer is async and not awaited." },
+		{ "file": "src/orders.js", "line": 3, "problem": "PAGE_SIZE should be configurable." }
+	]
+}
