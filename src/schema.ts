@@ -60,6 +60,8 @@ function kindOf(value: unknown): string {
 export function check(value: unknown, schema: JsonSchema, at = "value"): string | undefined {
 	const kind = kindOf(value);
 	if (schema.type && schema.type !== kind) return `${at} must be ${schema.type === "string" ? "text" : schema.type}, got ${kind}`;
+	// JSON has no Infinity: it would be stored as null.
+	if (kind === "number" && !Number.isFinite(value)) return `${at} must be a finite number`;
 	if (schema.enum && !schema.enum.includes(value as string)) return `${at} must be one of ${schema.enum.join(", ")}`;
 	if (kind === "object" && schema.properties) {
 		const object = value as Record<string, unknown>;

@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { askDialog, type AskReply, choicesOf, selectLabels } from "./ask-dialog.ts";
 import type { AskStation, DriveStation, Rail, RunStation, SpawnStation, ThinkStation, ToolStation } from "./define.ts";
-import { describeRail, parseRailInput, preflight } from "./define.ts";
+import { checkListsProblems, describeRail, parseRailInput, preflight } from "./define.ts";
 import { expandArgv, sandboxed, sandboxMode } from "./exec.ts";
 import { ENTRY, type JournalRecord, type JourneyState, journeys, latestOpen, type Usage } from "./journal.ts";
 import { Aborted, type AskAnswer, type AskQuestion, createJourney, type Executors, handoffOf, Metered, Paused, type StationInfo, type ToolResult } from "./journey.ts";
@@ -90,7 +90,7 @@ export default function rails(pi: Pi) {
 	let stationAgents: StationAgents | undefined;
 	const skills = new Map<string, SkillRef>();
 
-	const session = installSession(pi, () => Boolean(active));
+	const session = installSession(pi, () => Boolean(active), () => (lease.holding() ? active?.station : undefined));
 	const lease = installLease(pi, session.untilIdle);
 	const remember = (ctx: Ctx | undefined) => {
 		if (ctx) latest = ctx;
@@ -230,7 +230,8 @@ export default function rails(pi: Pi) {
 
 		/** Runs the tool through pi inside the open rail_step call, so every tool_call handler sees it and may refuse it. */
 		async function toolStation(station: ToolStation, info: StationInfo, args: Record<string, unknown>): Promise<ToolResult> {
-			const carrier = await lease.acquire(ctx, `${header(info)} The rail runs the tool ${station.tool}.`);
+			const carrier = await lease.acquire(ctx, `${header(info)} The rail runs the tool ${station.tool}.`, signal);
+			if (signal.aborted) throw new Aborted("aborted with /rail abort");
 			const outcome = await carrier.ctx.executeTool(station.tool, args, { signal: carrier.signal });
 			if (carrier.signal.aborted) throw new Paused(`station ${info.station} was interrupted; /rail resume asks whether to run it again`);
 			const text = (outcome.result.content ?? []).map((part) => part.text ?? "").join("\n");
@@ -510,7 +511,7 @@ export default function rails(pi: Pi) {
 					pi.sendMessage({ customType: ENTRY, content: `${docsNote()}\n\nA new rail ${name} is at ${dir}: rail.js, briefs.md and principles.md, ready to fill in; rails.d.ts gives editors the types. It becomes /rail:${name} after /reload.`, display: true }, { triggerTurn: false });
 				} else if (word === "check") {
 					const rail = findRail(ctx.cwd, rest[0] ?? "", trusted(ctx));
-					const problems = problemsOf(rail);
+					const problems = checkListsProblems(rail) ? problemsOf(rail) : [];
 					say(`${describeRail(rail)}${problems.length ? `\ncannot start here:\n- ${problems.join("\n- ")}` : ""}`, problems.length ? "warning" : "info");
 				} else if (word === "log") {
 					const all = journeys(ctx.sessionManager.getBranch());

@@ -12,7 +12,7 @@ import { spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { appendFileSync, closeSync, existsSync, mkdirSync, openSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { type DriveStation, describeRail, parseRailInput, preflight, type Rail, type SpawnStation } from "../define.ts";
+import { checkListsProblems, type DriveStation, describeRail, parseRailInput, preflight, type Rail, type SpawnStation } from "../define.ts";
 import { expandArgv, sandboxed, sandboxMode } from "../exec.ts";
 import type { CallRecord, EndRecord, JournalRecord, StartRecord } from "../journal.ts";
 import { type AskQuestion, createJourney, type Executors, handoffOf, Paused, type StationInfo } from "../journey.ts";
@@ -578,7 +578,7 @@ export function createHost(input: HookInput, env: Env) {
 			}
 			if (word === "check") {
 				const rail = findRail(env.project, rest[0] ?? "", true, roots);
-				const problems = missing(rail);
+				const problems = checkListsProblems(rail) ? missing(rail) : [];
 				return show(`${describeRail(rail)}${problems.length ? `\ncannot run here:\n- ${problems.join("\n- ")}` : ""}`);
 			}
 			if (word === "log") return show(logText(rest[0]));

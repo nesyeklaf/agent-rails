@@ -585,6 +585,7 @@ test("the owner starts a rail the agent may not, and a station gets its skill fr
 	writeFileSync(join(rail, "briefs.md"), "## brew\n\nBrew.\n");
 	assert.match(reasonOf(await hook("prompt", { prompt: "/rails:rail list" })), /skilled \(project\) Owner only, with a skill\.\n.*\n  cannot run: station brew: skill tea is not installed/);
 	assert.match(reasonOf(await hook("prompt", { prompt: "/rails:rail skilled" })), /rails: rail skilled cannot run here: station brew: skill tea is not installed\. Install the skills/);
+	assert.doesNotMatch(reasonOf(await hook("prompt", { prompt: "/rails:rail check skilled" })), /cannot run here/, "check of a rail without tool or think stations shows what it showed before");
 	mkdirSync(join(project, ".claude", "skills", "tea"), { recursive: true });
 	writeFileSync(join(project, ".claude", "skills", "tea", "SKILL.md"), "---\nname: tea\n---\nSteep four minutes.\n");
 	const started = reasonOf(await hook("prompt", { prompt: "/rails:rail skilled" }));

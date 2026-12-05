@@ -3,6 +3,7 @@ import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join, relative } from "node:path";
 import vm from "node:vm";
 import { sections, splitRef } from "./brief.ts";
+import { STEP } from "./lease.ts";
 import { check, coerce, type JsonSchema, type Shape, toSchema } from "./schema.ts";
 
 export type DriveStation = { kind: "drive"; brief: string[]; tools: string[]; skills: string[]; output?: JsonSchema };
@@ -173,6 +174,8 @@ export function briefText(rail: Rail, ref: string): string {
 
 export function preflight(rail: Rail, known: { tools?: Set<string>; callable?: Set<string>; skills?: Set<string> }): string[] {
 	const problems: string[] = [];
+	if (known.callable && !known.callable.has(STEP) && Object.values(rail.stations).some((station) => station.kind === "tool"))
+		problems.push(`tool stations need ${STEP}, which is not active in this session`);
 	for (const [id, station] of Object.entries(rail.stations)) {
 		if (station.kind === "tool" && known.tools && !known.tools.has(station.tool)) problems.push(`station ${id}: unknown tool ${station.tool}`);
 		else if (station.kind === "tool" && known.callable && !known.callable.has(station.tool)) problems.push(`station ${id}: tool ${station.tool} is not active in this session`);
@@ -195,6 +198,11 @@ export function parseRailInput(rail: Rail, text: string): unknown {
 	const problem = check(coerce(value, rail.input), rail.input, "input");
 	if (problem) throw new Error(`${problem}. Input shape: ${JSON.stringify(rail.input.properties ?? {})}`);
 	return coerce(value, rail.input);
+}
+
+/** Whether /rail check lists what keeps the rail from running: only for rails with tool or think stations, so other rails show what they showed before. */
+export function checkListsProblems(rail: Rail): boolean {
+	return Object.values(rail.stations).some((station) => station.kind === "tool" || station.kind === "think");
 }
 
 /** One line per station: what /rail check shows before a rail runs. */

@@ -9,7 +9,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Each entry nam
 - Claude Code: spawn stations run as native background subagents (#15).
 - pi: with pi-subagents loaded, spawn stations run through its structured delegation as runtime agents `rail-<rail>-<station>` with the station's tools (plus `codemode` when the session has it), and `/rail log` shows each step's usage (ADR-0004). A spawn step that started and never finished asks on resume to run it again or pause, like a tool step. A delegated subagent gets no `contact_supervisor` tool. Two stations whose agent names collide, and a station whose tools changed since session start, run as a child pi with a warning, also without a UI. Toggle and rollback: `RAILS_SPAWN_VIA=child` runs every spawn station as a child pi as before, removed one release later; without pi-subagents loaded they run as a child pi anyway.
 - The `implement-this` rail: an idea to a pull request in one round (#16).
-- pi: `tool` stations call one tool through pi's guards (`ctx.executeTool`), a refusal is `ok:false` with its reason; `think` stations ask the model once, without tools, and check the answer against `output`. `/rail log` shows each think step's tokens, cost, turns and time. Toggle: only rails that declare these stations use them; Claude Code refuses such rails until its half is built. Rollback: install 0.2.0.
+- pi: `tool` stations call one tool through pi's guards (`ctx.executeTool`), a refusal is `ok:false` with its reason, a write or edit outside the working directory is refused, and `/rail abort` stops a tool step still waiting for `rail_step`; `/rail check` lists what keeps such a rail from running, `rail_step` not active included; `think` stations ask the model once, without tools, and check the answer against `output`. `/rail log` shows each think step's tokens, cost, turns and time. Toggle: only rails that declare these stations use them; Claude Code refuses such rails until its half is built. Rollback: install 0.2.0.
 - `scripts/check.sh`, the one command CI and agents run; a test that every relative Markdown link and anchor resolves; `pnpm north-star` counts journeys per week and host.
 - `scripts/version.ts` sets the version in `package.json` and `.claude-plugin/plugin.json` together.
 - `pnpm bench:autopilot`: runs a bench task's rail in pi over RPC and records tokens, time and an outside check per run; five tasks with fixtures, plain `drive` rails and checks, two of them holdouts ([bench/autopilot](bench/autopilot/README.md)).
@@ -18,6 +18,8 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Each entry nam
 - Claude Code: `hook.ts` prints its usage and exits 2 on an unknown command (#17).
 - The roadmap moved from `docs/roadmap/README.md` to [ROADMAP.md](ROADMAP.md) as Now-Next-Later; M11 merged into M6.
 ### Removed
+### Fixed
+- A value with a number JSON cannot hold (such as `1e999`) is refused instead of stored as null.
 
 ## [0.2.0] - 2026-12-04
 ### Added

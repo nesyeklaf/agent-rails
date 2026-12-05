@@ -95,7 +95,8 @@ export function inside(cwd: string, path: string): boolean {
 	return rel === "" || (!rel.startsWith("..") && !isAbsolute(rel));
 }
 
-export function installSession(pi: Pi, isJourneyActive: () => boolean) {
+/** toolStation: the station whose tool steps run in the open rail_step call, if one is open. */
+export function installSession(pi: Pi, isJourneyActive: () => boolean, toolStation: () => string | undefined = () => undefined) {
 	let step: Step | undefined;
 	let lastText = "";
 	let lastError = "";
@@ -126,9 +127,10 @@ export function installSession(pi: Pi, isJourneyActive: () => boolean) {
 		if (step && name !== "codemode" && !step.allowed.has(name))
 			return { block: true, reason: `Station ${step.station} does not allow ${event.toolName}. Allowed: ${[...step.allowed].join(", ") || "none"}.` };
 		// A station writes into the project the rail runs for, also when the code it reads lives elsewhere.
+		const station = step?.station ?? toolStation();
 		const target = event.input?.path;
-		if (step && ctx?.cwd && (name === "write" || name === "edit") && typeof target === "string" && !inside(ctx.cwd, target))
-			return { block: true, reason: `Station ${step.station} writes only inside the working directory ${ctx.cwd}; ${target} is outside it. Use a path relative to it.` };
+		if (station && ctx?.cwd && (name === "write" || name === "edit") && typeof target === "string" && !inside(ctx.cwd, target))
+			return { block: true, reason: `Station ${station} writes only inside the working directory ${ctx.cwd}; ${target} is outside it. Use a path relative to it.` };
 		return undefined;
 	});
 

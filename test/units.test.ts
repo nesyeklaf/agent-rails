@@ -378,7 +378,7 @@ test("with thinking on, a think step does not force the answer tool and still ch
  * pi with one rail of tool, think, ask, tool and drive. The fake agent calls rail_step when a message tells it to,
  * and its executeTool runs every tool_call handler first, as pi's does.
  */
-async function leaseHarness(railCode: string, tools = ["grep", "read"], active = tools) {
+async function leaseHarness(railCode: string, tools = ["grep", "read"], active = tools, options: { hold?: boolean; inactive?: string[] } = {}) {
 	const { default: rails } = await import("../src/index.ts");
 	const root = mkdtempSync(join(tmpdir(), "rail-lease-"));
 	const agent = join(root, "agent");
@@ -392,6 +392,9 @@ async function leaseHarness(railCode: string, tools = ["grep", "read"], active =
 	const notices: string[] = [];
 	const entries: { type: string; customType: string; data: unknown }[] = [];
 	let idle = true;
+	/** With options.hold, the agent's first turn asked for rail_step does not call it and lasts until ctx.abort(). */
+	let held = options.hold ?? false;
+	let abortTurn: (() => void) | undefined;
 	const emit = (name: string, event: any, ctx?: any) => (handlers.get(name) ?? []).map((handler) => handler(event, ctx));
 	const toolCtx = {
 		async executeTool(name: string, args: any) {
@@ -403,6 +406,15 @@ async function leaseHarness(railCode: string, tools = ["grep", "read"], active =
 	};
 	const agentTurn = async (text: string) => {
 		idle = false;
+		emit("agent_start", { type: "agent_start" }, ctx);
+		if (held && text.includes("rail_step")) {
+			held = false;
+			events.push("carrier pending");
+			await new Promise<void>((resolve) => (abortTurn = resolve));
+			idle = true;
+			emit("agent_settled", { aborted: true }, ctx);
+			return;
+		}
 		if (text.includes("rail_step")) {
 			events.push("rail_step called");
 			const result = await toolsByName.get("rail_step").execute("step-1", {}, new AbortController().signal, undefined, { ...ctx, ...toolCtx });
@@ -420,7 +432,7 @@ async function leaseHarness(railCode: string, tools = ["grep", "read"], active =
 		appendEntry: (customType: string, data: unknown) => entries.push({ type: "custom", customType, data }),
 		exec: async () => ({ stdout: "", stderr: "", code: 0 }),
 		getAllTools: () => [...tools, ...toolsByName.keys()].map((name) => ({ name })),
-		getActiveTools: () => [...active, ...toolsByName.keys()],
+		getActiveTools: () => [...active, ...[...toolsByName.keys()].filter((name) => !options.inactive?.includes(name))],
 		getThinkingLevel: () => "off",
 	};
 	const { registry } = fakeRegistry([{ labels: ["bug"] }]);
@@ -435,7 +447,7 @@ async function leaseHarness(railCode: string, tools = ["grep", "read"], active =
 		hasUI: true,
 		mode: "rpc",
 		ui,
-		abort() {},
+		abort: () => abortTurn?.(),
 		isIdle: () => idle,
 		hasPendingMessages: () => false,
 		isProjectTrusted: () => true,
@@ -543,4 +555,116 @@ test("a rail whose tool the session lacks is listed by /rail check with the miss
 	} finally {
 		h.restore();
 	}
+});
+
+test("a tool station's write outside the working directory is refused with the reason, like a drive station's", async () => {
+	const h = await leaseHarness(
+		`export default rail({ description: "Writes.", stations: { put: tool("write") }, async run(j) { return { put: await j.tool("put", { path: "/tmp/rails-outside.txt", content: "x" }) }; } });`,
+		["write"],
+	);
+	try {
+		await h.command("trace");
+		await h.until(() => h.events.some((e) => e.startsWith("message: [rail trace")));
+		const call = h.entries.map((e) => e.data as JournalRecord).find((r) => r.t === "call");
+		assert.ok(call && "value" in call);
+		const value = call.value as { ok: boolean; text: string };
+		assert.equal(value.ok, false);
+		assert.match(value.text, /Station put writes only inside the working directory .*; \/tmp\/rails-outside\.txt is outside it/);
+		assert.ok(!h.events.includes("executeTool write"));
+	} finally {
+		h.restore();
+	}
+});
+
+test("/rail abort while the rail waits for rail_step stops the journey and no tool runs afterwards", async () => {
+	const h = await leaseHarness(TRACE, ["grep", "read"], ["grep", "read"], { hold: true });
+	try {
+		await h.command("trace");
+		await h.until(() => h.events.includes("carrier pending"));
+		await h.command("abort");
+		await h.until(() => h.events.some((e) => e.startsWith("message: [rail trace")));
+		await new Promise((r) => setTimeout(r, 50));
+		assert.deepEqual(h.events.filter((e) => e.startsWith("executeTool") || e === "rail_step called"), []);
+		assert.match(h.events.find((e) => e.startsWith("message: [rail trace")) ?? "", /aborted/);
+	} finally {
+		h.restore();
+	}
+});
+
+test("a rail with tool stations is listed by /rail check and does not start when rail_step is not active", async () => {
+	const h = await leaseHarness(TRACE, ["grep", "read"], ["grep", "read"], { inactive: ["rail_step"] });
+	try {
+		await h.command("check trace");
+		assert.match(h.notices.at(-1) ?? "", /cannot start here:\n- tool stations need rail_step, which is not active in this session/);
+		await h.command("trace");
+		assert.match(h.notices.at(-1) ?? "", /cannot start:\n- tool stations need rail_step/);
+		assert.deepEqual(h.entries, [], "no journey starts");
+	} finally {
+		h.restore();
+	}
+});
+
+test("/rail check of a rail without tool or think stations shows only its stations, as before tool stations existed", async () => {
+	const h = await leaseHarness(`export default rail({ description: "Plain.", stations: { fix: drive(["fix"], { tools: ["nope"] }) }, async run(j) { return await j.drive("fix", { first: "a" }); } });`);
+	try {
+		await h.command("check trace");
+		assert.equal(h.notices.at(-1), "trace (" + (h.notices.at(-1) ?? "").split("(")[1].split(")")[0] + "): Plain.\n  fix: drive tools=nope");
+	} finally {
+		h.restore();
+	}
+});
+
+/** installLease alone, on a fake pi whose agent does what onPrompt says with each message. */
+async function leaseAlone(onPrompt: (fire: (name: string, event?: unknown) => void, callStep: () => Promise<unknown>) => void, startWithinMs = 50) {
+	const { installLease } = await import("../src/lease.ts");
+	const handlers = new Map<string, ((event: any) => unknown)[]>();
+	const fire = (name: string, event: unknown = {}) => (handlers.get(name) ?? []).forEach((handler) => handler(event));
+	let step: any;
+	const sent: string[] = [];
+	const ctx = { executeTool: async () => ({ result: {}, isError: false }) };
+	const pi = {
+		on: (name: string, handler: (event: any) => unknown) => handlers.set(name, [...(handlers.get(name) ?? []), handler]),
+		registerTool: (tool: any) => (step = tool),
+		sendUserMessage: (text: string) => {
+			sent.push(text);
+			setTimeout(() => onPrompt(fire, () => step.execute("s", {}, new AbortController().signal, undefined, ctx)), 0);
+		},
+	};
+	const lease = installLease(pi as any, async () => {}, { startWithinMs });
+	return { lease, sent, ctx: { isIdle: () => true, hasPendingMessages: () => false } as any };
+}
+
+test("acquiring rail_step fails fast with a reason when pi refuses the prompt before any turn starts", async () => {
+	const { lease, ctx } = await leaseAlone(() => {});
+	const hung = new Promise<never>((_, no) => setTimeout(() => no(new Error("hung")), 1000));
+	await assert.rejects(Promise.race([lease.acquire(ctx, "Run."), hung]), /pi started no turn for the rail_step request/);
+});
+
+test("acquiring rail_step stops with the model's error when the turn's model call fails", async () => {
+	const { lease, sent, ctx } = await leaseAlone((fire) => {
+		fire("agent_start");
+		fire("message_end", { message: { role: "assistant", content: [], stopReason: "error", errorMessage: "429 rate limited" } });
+		fire("agent_settled", {});
+	});
+	await assert.rejects(lease.acquire(ctx, "Run."), /the model call failed: 429 rate limited/);
+	assert.equal(sent.length, 1, "no second request after a failed model call");
+});
+
+test("two tool steps acquiring rail_step at once share one request and one carrier", async () => {
+	const { lease, sent, ctx } = await leaseAlone((fire, callStep) => {
+		fire("agent_start");
+		void callStep().then(() => fire("agent_settled", {}));
+	});
+	const both = Promise.all([lease.acquire(ctx, "One."), lease.acquire(ctx, "Two.")]);
+	const [a, b] = await Promise.race([both, new Promise<never>((_, no) => setTimeout(() => no(new Error("hung")), 1000))]);
+	assert.equal(a.ctx, b.ctx);
+	assert.equal(sent.length, 1);
+	lease.release();
+});
+
+test("a value with a non-finite number is refused, not stored as null", () => {
+	const schema = toSchema({ n: "number" });
+	assert.equal(check(JSON.parse('{"n": 1e999}'), schema), "value.n must be a finite number");
+	assert.equal(check(coerce('{"n": -1e999}', schema), schema), "value.n must be a finite number");
+	assert.equal(check({ n: 2 }, schema), undefined);
 });
