@@ -144,7 +144,7 @@ The check (`$check`) passes: $passed
 
 1. Update the docs the change makes wrong or incomplete (README, docs/, comments that describe behaviour). Nothing else.
 2. Commit what is not committed yet on `$branch`, with a message that says what and why.
-3. Push `$branch` and open a pull request against `$defaultBranch` with `gh pr create`; when one exists for the branch, update its description with `gh pr edit`. The description says what changed and why, how it was checked, and what is open (from the notes). Do not merge it.
+3. Push `$branch` and open a pull request against `$defaultBranch` with `gh pr create`; when one exists for the branch, update its description with `gh pr edit`. The description says what changed and why, how it was checked, and what is open (from the notes). Write it to `$notes/pr-body.md` and pass that file with `--body-file`: files outside the project are blocked, and the body stays with the notes. Do not merge it.
 
 Write your note to `$path` with these sections:
 

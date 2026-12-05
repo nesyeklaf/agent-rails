@@ -11,6 +11,8 @@ import { agents, answer, type Env, type HookEvent, type HookInput, type HookOutp
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 process.env.RAILS_SANDBOX = "off";
+// Inside a rail's subagent (claude -p) this is set and would silence every hook.ts these tests spawn.
+delete process.env.RAILS_CLAUDE_CHILD;
 
 const PROTO = `export default rail({
   description: "Test rail with every station kind.",
