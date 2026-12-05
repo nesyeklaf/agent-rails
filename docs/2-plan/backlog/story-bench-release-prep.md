@@ -3,7 +3,7 @@
 - Milestone: [M13 Autopilot release](../../../ROADMAP.md#m13-autopilot-release), the go/kill decision
 - Epic: [Autopilot tracer](epic-autopilot-tracer.md)
 
-Status: ready 2026-12-05
+Status: done 2026-12-05, commits cd9e287, a998441 and the one with this line, checked by `scripts/check.sh`, by `check.mjs` passing on known-correct and failing on known-wrong and the untouched fixture (rerun by the supervisor), by totals rebuilt from the session files, and by a cross-family review (gpt-6.2-sol): its run-order and token-count findings are fixed by the rerun in the [bench README](../../../bench/autopilot/README.md#rerun-after-the-plain-baseline-and-the-agreed-token-count), the rest is item 6 of the [harden epic](epic-harden-autopilot.md)
 
 As the owner, I want the tracer measured on a routine task with ten steps instead of three, so that the go/kill decision does not rest on a task too small to show what code-made steps save ([decision](../../../ROADMAP.md#m13-autopilot-release), [reason](../hypothesis.md#kill-criteria)).
 

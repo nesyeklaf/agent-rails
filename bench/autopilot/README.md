@@ -149,6 +149,25 @@ removed helper or the tie order); the tracer's review found none in any run.
 Against the [kill criteria](../../docs/2-plan/hypothesis.md#kill-criteria), review counted in both: the tracer saves
 66 % of the tokens, between 50 % and 70 %.
 
+### Rerun after the plain baseline, and the agreed token count
+
+A cross-family review (2026-12-05) found two gaps in the numbers above: the rails ran in parallel, and the hypothesis
+counts tokens as input + output + cache reads, subagents included, without cache writes
+([hypothesis](../../docs/2-plan/hypothesis.md#hypothesis)), while the table above adds cache writes. So the tracer ran
+three more times at 13:05, after all plain runs, with both rails unchanged since cd9e287; all three ended done and passed
+the check. Medians from the result files' `usage`:
+
+| count | plain | tracer, parallel (12:53) | saving | tracer, after plain (13:05) | saving |
+| --- | --- | --- | --- | --- | --- |
+| input + output + cache read (agreed) | 342335 | 101588 | 70.3 % | 93003 | **72.8 %** |
+| plus cache write | 365952 | 124119 | 66.1 % | 117056 | 68.0 % |
+
+Per run, agreed count: plain 342653, 342335, 335944; tracer after plain 93003, 108146, 86521.
+The runs after the plain baseline decide; the parallel runs stay for the record. On todo-fix the agreed count gives
+25194 → 24559, a saving of 2.5 %. The output tokens alone fall about 11 % on release-prep: the saving is turns that
+re-read a growing context, not shorter answers. Open findings of that review are in the
+[harden epic](../../docs/2-plan/backlog/epic-harden-autopilot.md), item 6.
+
 Holdouts at the same model and thinking, rail and check unchanged (`pnpm bench:autopilot table`, medians of three
 runs, all 3/3 passed):
 
