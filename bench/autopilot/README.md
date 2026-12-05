@@ -67,10 +67,14 @@ The [epic's rules](../../docs/2-plan/backlog/epic-sdlc-bench.md#rules-for-every-
   name is excluded too (see the next rule). The first table shows them, marked `(excluded)` and counted apart in `passed`, and lists each
   reason under it; they stay out of the medians and the savings. The three release-prep autopilot runs that ran in
   parallel with the plain rail are excluded: the [runs after the plain baseline](#rerun-after-the-plain-baseline-and-the-agreed-token-count) decide.
-- **One run, one count.** A run's identity is what it recorded itself: host, task, rail, `startedAt` (to the
-  millisecond) and `sessionIds`. A result file from before `sessionIds` has none, so its start time tells it apart.
-  Copies of one result file share the identity and count once, as the copy whose path sorts first; `table` lists the
-  others under the first table as copies.
+- **One run, one count.** A run's identity is what it recorded itself: host, task, rail and `sessionIds`, whatever
+  its `startedAt`. A result file from before `sessionIds` takes the session id from the log named in its
+  `thinkingObservedFrom` (`<time>_<session id>.jsonl`), so it and a copy carrying that id are one run; without either,
+  its `startedAt` (to the millisecond) tells it apart. Copies of one run that recorded the same result (apart from the
+  file name, `startedAt` and `sessionIds`) count once, as the copy whose path sorts first; `table` lists the others
+  under the first table as copies. Copies of one run that disagree, such as one check passing and one failing, count
+  nowhere: `table` lists their files as conflicting copies, and their task shows `conflicting copies` instead of a
+  saving.
 - **From committed files only.** `table` reads nothing but `suite.json` and the result files. Its first table has one row per task, rail,
   model and thinking: the passing runs out of those not excluded, each run's agreed count (input + output + cache read,
   subagents included; a failed or excluded run marked), and the medians of the passing runs: agreed count, with cache
@@ -89,6 +93,12 @@ The [epic's rules](../../docs/2-plan/backlog/epic-sdlc-bench.md#rules-for-every-
   their own under the same rules, outside the suite median. release-prep gives 71.8 %
   (340311 → 95890), the mean of each rail's runs as the epic's claim counts it; the 72.8 % below is the medians'
   (342335 → 93003), from the same files.
+
+### What the table guards against
+
+Honest mistakes: copies of a result file, stray fixture folders, runs on another model or thinking level, runs on the
+wrong fixture, failed checks. Not forged files: anyone who edits a result file can change its token counts, and the
+table cannot tell. The git history of `results/` is the audit trail.
 
 ## Autopilot rails
 

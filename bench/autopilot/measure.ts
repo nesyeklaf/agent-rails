@@ -176,21 +176,59 @@ function median(values: number[]): number {
 	return sorted.length % 2 ? sorted[middle] : (sorted[middle - 1] + sorted[middle]) / 2;
 }
 
-/** A run's identity, from what the run itself recorded: host, task, rail, start time (to the millisecond) and pi's session
- * ids; a result file from before `sessionIds` is told apart by its start time. Copies of one result file share it. */
-export const runIdentity = (run: RunResult) => JSON.stringify([run.host, run.task, run.rail, run.startedAt, run.sessionIds ?? []]);
+/** The session id of the log a backfilled result file names in `thinkingObservedFrom`: pi names a session log
+ * `<time>_<session id>.jsonl`. */
+const loggedSessionId = (run: RunResult) => run.thinkingObservedFrom?.match(/_([^\s_]+)\.jsonl/)?.[1];
 
-/** One result per run identity, the copy whose file sorts first, in the order first seen; and each other copy's file with
- * the file kept. */
-function distinctRuns(results: readonly ReadResult[]): { runs: ReadResult[]; copies: [copy: string, kept: string][] } {
-	const kept = new Map<string, ReadResult>();
-	for (const run of results) {
-		const id = runIdentity(run);
-		const before = kept.get(id);
-		if (!before || (run.file ?? "") < (before.file ?? "")) kept.set(id, run);
+/** A run's identity, from what the run itself recorded: host, task, rail and pi's session ids. A result file from before
+ * `sessionIds` takes the session id of the log in its `thinkingObservedFrom`, else its start time (to the millisecond).
+ * Copies of one result file share it, whatever their start time. */
+export function runIdentity(run: RunResult): string {
+	const logged = loggedSessionId(run);
+	const sessions = run.sessionIds?.length ? run.sessionIds : logged ? [logged] : undefined;
+	return JSON.stringify([run.host, run.task, run.rail, sessions ?? run.startedAt]);
+}
+
+/** JSON with every object's keys sorted, so two results that are deep-equal give one string. */
+function canonical(value: unknown): string {
+	if (Array.isArray(value)) return `[${value.map(canonical).join(",")}]`;
+	if (value && typeof value === "object") {
+		const entries = Object.entries(value).filter(([, field]) => field !== undefined);
+		return `{${entries
+			.sort(([a], [b]) => (a < b ? -1 : 1))
+			.map(([key, field]) => `${JSON.stringify(key)}:${canonical(field)}`)
+			.join(",")}}`;
 	}
-	const copies = results.filter((run) => !Object.is(kept.get(runIdentity(run)), run)).map((run): [string, string] => [run.file ?? "", kept.get(runIdentity(run))?.file ?? ""]);
-	return { runs: [...kept.values()], copies: copies.sort(([a], [b]) => a.localeCompare(b)) };
+	return JSON.stringify(value);
+}
+
+/** What a run recorded, but its file name and the fields its identity may come from (start time, session ids): copies of
+ * one run agree on it. */
+function recorded(run: ReadResult): string {
+	const { file: _file, startedAt: _startedAt, sessionIds: _sessionIds, ...rest } = run;
+	return canonical(rest);
+}
+
+const byFile = (a: ReadResult, b: ReadResult) => ((a.file ?? "") < (b.file ?? "") ? -1 : (a.file ?? "") > (b.file ?? "") ? 1 : 0);
+
+/** One result per run identity, the copy whose file sorts first, in the order first seen, and each other copy's file with
+ * the file kept; when the copies of one run disagree on what they recorded, none of them (conflicts, each one's files). */
+function distinctRuns(results: readonly ReadResult[]): { runs: ReadResult[]; copies: [copy: string, kept: string][]; conflicts: ReadResult[][] } {
+	const byRun = new Map<string, ReadResult[]>();
+	for (const run of results) byRun.set(runIdentity(run), [...(byRun.get(runIdentity(run)) ?? []), run]);
+	const runs: ReadResult[] = [];
+	const copies: [string, string][] = [];
+	const conflicts: ReadResult[][] = [];
+	for (const group of byRun.values()) {
+		const [kept, ...others] = [...group].sort(byFile);
+		if (others.some((copy) => recorded(copy) !== recorded(kept))) {
+			conflicts.push([kept, ...others]);
+			continue;
+		}
+		runs.push(kept);
+		for (const copy of others) copies.push([copy.file ?? "", kept.file ?? ""]);
+	}
+	return { runs, copies: copies.sort(([a], [b]) => a.localeCompare(b)), conflicts };
 }
 
 /** suite.json's exclusions by run identity: a run is excluded when `excluded` names any copy of it; `file` is the copy named. */
@@ -251,12 +289,13 @@ function stationSum(run: RunResult, where: StationUsage["where"], pick: (station
 /** Every registered task, then any other task in the results: one row per rail, model, thinking, fixture and observed
  * thinking, marked when not the suite's or not counted, "not run" for a registered task without results. Each run's agreed count, excluded runs marked, and the medians
  * of the passing runs that are not excluded; then the excluded runs' reasons, then the savings. Copies of one run (runIdentity)
- * count once, listed after the excluded runs; an exclusion holds for every copy. */
+ * count once, listed after the excluded runs; an exclusion holds for every copy. Copies of one run that recorded different
+ * results count nowhere: they are listed, and their task shows conflicting copies instead of a saving. */
 export function table(found: readonly ReadResult[], suite: Suite): string {
 	const lines = [row(COLUMNS), row(COLUMNS.map(() => "---"))];
 	const exclusionOf = exclusions(found, suite);
 	const exclusion = (run: RunResult) => exclusionOf.get(runIdentity(run));
-	const { runs: results, copies } = distinctRuns(found);
+	const { runs: results, copies, conflicts } = distinctRuns(found);
 	const excluded = new Map<string, string>();
 	const others = [...new Set(results.map((result) => result.task))].filter((task) => !suite.tasks.some((entry) => entry.name === task)).sort();
 	for (const task of [...suite.tasks.map((entry) => entry.name), ...others]) {
@@ -309,14 +348,20 @@ export function table(found: readonly ReadResult[], suite: Suite): string {
 		lines.push("", "Copies of one run (the same host, task, rail, start time and pi session ids), counted once:", "");
 		for (const [copy, kept] of copies) lines.push(`- \`${copy}\`: a copy of \`${kept}\``);
 	}
-	return `${lines.join("\n")}\n\n${savings(results, suite, exclusionOf)}`;
+	if (conflicts.length) {
+		lines.push("", "Conflicting copies: files of one run that recorded different results, in neither the table nor the savings; their task shows conflicting copies:", "");
+		for (const group of conflicts) lines.push(`- ${group.map((run) => `\`${run.file ?? run.startedAt}\``).join(", ")}`);
+	}
+	const conflicted = new Set(conflicts.map(([run]) => run.task));
+	return `${lines.join("\n")}\n\n${savings(results, suite, exclusionOf, conflicted)}`;
 }
 
 /** The claim (owner, 2026-12-05): a task's saving is 1 − the mean count of its autopilot rail's runs over the mean of its
  * plain rail's. A task is shown only with at least two runs per rail that count (counts) and every one of them passed its
  * check. A category's number and the suite's are the medians over their shown tasks, by the agreed count and with cache
- * writes; the suite is judged only when all its tasks are shown. `results` holds one result per run (distinctRuns). Holdouts are left out; earlier tasks get a table of their own. */
-function savings(results: readonly RunResult[], suite: Suite, excluded: Map<string, ExcludedRun>): string {
+ * writes; the suite is judged only when all its tasks are shown. `results` holds one result per run (distinctRuns); a task
+ * in `conflicted` has copies of one run that disagree and is not shown. Holdouts are left out; earlier tasks get a table of their own. */
+function savings(results: readonly RunResult[], suite: Suite, excluded: Map<string, ExcludedRun>, conflicted: ReadonlySet<string>): string {
 	const claimed = suite.tasks.filter((task) => !task.holdout && !task.earlier);
 	const earlier = suite.tasks.filter((task) => !task.holdout && task.earlier);
 	const counted = results.filter((run) => counts(suite, excluded, run));
@@ -331,7 +376,8 @@ function savings(results: readonly RunResult[], suite: Suite, excluded: Map<stri
 		const count = (runs: RunResult[]) => (runs.length ? String(Math.round(meanOf(runs, agreed))) : "–");
 		const fewest = Math.min(plainRan.length, autopilotRan.length);
 		let cell: string | undefined;
-		if (!fewest) cell = "not run";
+		if (conflicted.has(task.name)) cell = "conflicting copies";
+		else if (!fewest) cell = "not run";
 		else if (plain.length < plainRan.length || autopilot.length < autopilotRan.length) cell = "failed check";
 		else if (fewest < RUNS_PER_RAIL) cell = `not run (${fewest} of ${RUNS_PER_RAIL} runs)`;
 		let cells: string[];

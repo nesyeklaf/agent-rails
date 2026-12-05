@@ -502,6 +502,45 @@ test("an excluded run copied under another name stays excluded: release-prep sti
 	assert.ok(lines.includes(`| release-prep | ${RELEASE} | 340311 | 95890 | 71.8 % | 67.8 % |`), out);
 });
 
+test("a copy with the run's identity but other content is a conflict: plain [1000, 1000], autopilot [200, 1200 failed] and a copy of the failed run that passed, sorting first, is conflicting copies, not a saving (reviewer's repro)", () => {
+	const dir = mkdtempSync(join(tmpdir(), "bench-results-"));
+	mkdirSync(join(dir, "pi", "todo-fix"), { recursive: true });
+	const file = (name: string, run: RunResult) => writeFileSync(join(dir, "pi", "todo-fix", name), JSON.stringify(run));
+	const [plain1, plain2] = twice(counted("todo-fix", "todo-fix", 1000, 0));
+	file("b-1.json", plain1);
+	file("b-2.json", plain2);
+	file("b-3-autopilot.json", counted("todo-fix", "autopilot", 200, 0));
+	const failed = counted("todo-fix", "autopilot", 1200, 0, 1);
+	file("b-4-autopilot.json", failed);
+	file("a-copy-autopilot.json", { ...failed, check: { exitCode: 0, output: "" } });
+	const out = table(readResults(dir), SUITE);
+	const lines = out.split("\n");
+	assert.ok(lines.includes(`| todo-fix | ${CODE} | 1000 | 200 | conflicting copies | conflicting copies |`), out);
+	assert.ok(lines.includes(`| ${CODE} | not shown | not shown |`), out);
+	assert.ok(lines.includes("- `pi/todo-fix/a-copy-autopilot.json`, `pi/todo-fix/b-4-autopilot.json`"), out);
+});
+
+test("a copy with only startedAt changed is the same run when it has pi's session ids: one passing run per rail, each copied so, is still not run (1 of 2 runs) (reviewer's repro)", () => {
+	const plain = { ...counted("todo-fix", "todo-fix", 1000, 0), sessionIds: ["s-plain"] };
+	const autopilot = { ...counted("todo-fix", "autopilot", 200, 0), sessionIds: ["s-autopilot"] };
+	const out = table([plain, { ...plain, startedAt: nextStart() }, autopilot, { ...autopilot, startedAt: nextStart() }], SUITE);
+	assert.ok(out.split("\n").includes(`| todo-fix | ${CODE} | 1000 | 200 | not run (1 of 2 runs) | not run (1 of 2 runs) |`), out);
+});
+
+test("an excluded run without sessionIds and its copy carrying the session id from its thinkingObservedFrom are one run: it stays excluded, release-prep still saves 71.8 % (reviewer's repro)", () => {
+	const dir = committedCopy();
+	const release = join(dir, "results", "pi", "release-prep");
+	const excluded = JSON.parse(readFileSync(join(release, "2026-12-05T12-53-46-439Z-autopilot.json"), "utf8"));
+	assert.equal(excluded.sessionIds, undefined);
+	const copy = { ...excluded, sessionIds: ["01a24644-8c0c-740f-a2ae-a38a56f9c318"] };
+	writeFileSync(join(release, "2026-12-05T99-copy-autopilot.json"), JSON.stringify(copy));
+	const out = table(readResults(join(dir, "results")), loadSuite(join(dir, "suite.json")));
+	const lines = out.split("\n");
+	assert.ok(lines.some((l) => l.startsWith(`| release-prep | ${RELEASE} (earlier) | autopilot | anthropic/claude-haiku-5-5 | 3/3, 3 excluded |`)), out);
+	assert.ok(lines.includes(`| release-prep | ${RELEASE} | 340311 | 95890 | 71.8 % | 67.8 % |`), out);
+	assert.ok(lines.includes("- `pi/release-prep/2026-12-05T99-copy-autopilot.json`: a copy of `pi/release-prep/2026-12-05T12-53-46-439Z-autopilot.json`"), out);
+});
+
 test("the committed results: the ten SDLC tasks are not run and the suite is not judged (0 of 10); release-prep, an earlier task, saves 71.8 % (mean of the runs after the plain baseline)", () => {
 	const suite = loadSuite(join(BENCH, "suite.json"));
 	assert.equal(suite.model, "anthropic/claude-haiku-5-5");
