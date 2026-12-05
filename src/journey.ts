@@ -1,5 +1,5 @@
 import type { AskStation, DriveStation, Rail, RunStation, SpawnStation, Station } from "./define.ts";
-import type { CallRecord, JournalRecord } from "./journal.ts";
+import type { CallRecord, JournalRecord, Usage } from "./journal.ts";
 
 export type RunResult = { ok: boolean; code: number; stdout: string; stderr: string };
 export type AskQuestion = { text?: string; choices: (string | { label: string; description?: string })[]; comment?: boolean };
@@ -15,6 +15,16 @@ export type Executors = {
 	today(): string;
 	now(): string;
 };
+
+/** An executor's value with what it cost: the logbook keeps both, the rail gets only the value. */
+export class Metered {
+	readonly value: unknown;
+	readonly usage: Usage;
+	constructor(value: unknown, usage: Usage) {
+		this.value = value;
+		this.usage = usage;
+	}
+}
 
 export class Paused extends Error {
 	constructor(reason: string) {
@@ -81,8 +91,10 @@ export function createJourney(options: JourneyOptions) {
 		try {
 			await options.beforeStation?.(info);
 			options.onStation?.(info, "start");
-			const value = plain(await perform(info)) as T;
-			options.record({ t: "call", journey: id, seq: mine, kind, station, value, at: executors.now() });
+			const done = await perform(info);
+			const usage = done instanceof Metered ? done.usage : undefined;
+			const value = plain(done instanceof Metered ? done.value : done) as T;
+			options.record({ t: "call", journey: id, seq: mine, kind, station, value, ...(usage ? { usage } : {}), at: executors.now() });
 			options.onStation?.(info, "done", value);
 			return value;
 		} catch (error) {

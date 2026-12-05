@@ -1,8 +1,14 @@
 import { spawn as spawnProcess } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import type { AgentEvent } from "./progress.ts";
 import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, delimiter, join } from "node:path";
+import type { Usage } from "./journal.ts";
+import type { JsonSchema } from "./schema.ts";
+import type { EventBus } from "./session.ts";
+
+const SUBAGENT_TIMEOUT_MS = 15 * 60_000;
 
 export type ChildOptions = {
 	cwd: string;
@@ -101,7 +107,7 @@ export async function runChild(options: ChildOptions): Promise<string> {
 			child.stderr.on("data", (data: Buffer) => {
 				stderr = (stderr + data.toString()).slice(-4000);
 			});
-			const timer = setTimeout(() => child.kill("SIGTERM"), options.timeoutMs ?? 15 * 60_000);
+			const timer = setTimeout(() => child.kill("SIGTERM"), options.timeoutMs ?? SUBAGENT_TIMEOUT_MS);
 			const abort = () => child.kill("SIGTERM");
 			options.signal?.addEventListener("abort", abort, { once: true });
 			child.on("error", (error) => reject(error));
@@ -118,4 +124,142 @@ export async function runChild(options: ChildOptions): Promise<string> {
 	} finally {
 		rmSync(dir, { recursive: true, force: true });
 	}
+}
+
+// pi-subagents' event API (its docs/extension-api.md). The names carry its versions, so a new version is a change here.
+const REGISTER_AGENT = "pi-subagents:runtime-agent-register:v1";
+const DELEGATION_REQUEST = "prompt-template:subagent:request";
+const DELEGATION_UPDATE = "prompt-template:subagent:update";
+const DELEGATION_RESPONSE = "prompt-template:subagent:response";
+const DELEGATION_CANCEL = "prompt-template:subagent:cancel";
+const AGENT_SYSTEM_PROMPT = "You run one station of a rail. The task is the station's brief: do it with your tools, then answer as it says.";
+
+/** The runtime agent a spawn station runs as through pi-subagents: rail-tracer-review. */
+export function stationAgent(rail: string, station: string): string {
+	return `rail-${rail}-${station}`;
+}
+
+/** pi-subagents hands errors over as an Error or a string, depending on the path. */
+function errorText(error: unknown): string {
+	return error instanceof Error ? error.message : String(error);
+}
+
+/** The runtime agents registered with pi-subagents, and why the others were refused. */
+export type StationAgents = { names: Set<string>; refused: string[]; dispose(): void };
+
+type RegisterAgent = {
+	version: 1;
+	name: string;
+	definition: { description: string; systemPrompt: string; tools: string[] };
+	result?: { ok: true; registration: { dispose(): void } } | { ok: false; error: unknown };
+};
+
+/**
+ * Registers one runtime agent per spawn station with pi-subagents, with exactly the tools given. Undefined when nobody
+ * answers the register event: pi-subagents is not loaded, so spawn stations run as a child pi.
+ */
+export function registerStationAgents(events: EventBus | undefined, agents: { name: string; tools: string[] }[]): StationAgents | undefined {
+	if (!events) return undefined;
+	const names = new Set<string>();
+	const refused: string[] = [];
+	const registrations: { dispose(): void }[] = [];
+	const dispose = () => {
+		for (const registration of registrations) registration.dispose();
+	};
+	for (const agent of agents) {
+		const request: RegisterAgent = {
+			version: 1,
+			name: agent.name,
+			definition: { description: `agent-rails spawn station ${agent.name}`, systemPrompt: AGENT_SYSTEM_PROMPT, tools: agent.tools },
+		};
+		events.emit(REGISTER_AGENT, request);
+		if (!request.result) {
+			dispose();
+			return undefined;
+		}
+		if (request.result.ok) {
+			names.add(agent.name);
+			registrations.push(request.result.registration);
+		} else refused.push(`${agent.name}: ${errorText(request.result.error)}`);
+	}
+	return { names, refused, dispose };
+}
+
+export type Delegation = {
+	events: EventBus;
+	agent: string;
+	ownerRunId: string;
+	nodeId: string;
+	cwd: string;
+	task: string;
+	model?: string;
+	thinking?: string;
+	/** The station's output schema; without one the subagent answers in text. */
+	schema?: JsonSchema;
+	signal?: AbortSignal;
+	onEvent?: (event: ChildEvent) => void;
+};
+
+type DelegationResponse = {
+	requestId: string;
+	status: string;
+	error?: unknown;
+	result?: { kind: "text"; text: string } | { kind: "structured"; value: unknown };
+	usage?: Partial<Usage>;
+};
+
+function usageOf(reported: Partial<Usage>): Usage {
+	const count = (value: unknown) => (typeof value === "number" && Number.isFinite(value) ? value : 0);
+	return {
+		input: count(reported.input),
+		output: count(reported.output),
+		cacheRead: count(reported.cacheRead),
+		cacheWrite: count(reported.cacheWrite),
+		cost: count(reported.cost),
+		turns: count(reported.turns),
+		toolCalls: count(reported.toolCalls),
+		durationMs: count(reported.durationMs),
+	};
+}
+
+/** Runs one spawn step through pi-subagents' structured delegation. An abort cancels it. */
+export function delegate(options: Delegation): Promise<{ value: unknown; usage?: Usage }> {
+	const identity = { requestId: randomUUID(), ownerRunId: options.ownerRunId, nodeId: options.nodeId };
+	const mine = (data: unknown) => (data as { requestId?: unknown } | undefined)?.requestId === identity.requestId;
+	return new Promise((resolve, reject) => {
+		if (options.signal?.aborted) return reject(new Error("the subagent was stopped"));
+		const cancel = () => options.events.emit(DELEGATION_CANCEL, identity);
+		let toolCount = 0;
+		const stopUpdates = options.events.on(DELEGATION_UPDATE, (data) => {
+			if (!mine(data)) return;
+			// Updates repeat while a tool runs; a new call shows as a higher toolCount.
+			const update = data as { currentTool?: unknown; toolCount?: unknown };
+			const called = typeof update.toolCount === "number" && update.toolCount > toolCount;
+			if (called) toolCount = update.toolCount as number;
+			options.onEvent?.(called && typeof update.currentTool === "string" ? { type: "tool_execution_start", toolName: update.currentTool } : {});
+		});
+		const stopResponses = options.events.on(DELEGATION_RESPONSE, (data) => {
+			if (!mine(data)) return;
+			stopUpdates();
+			stopResponses();
+			options.signal?.removeEventListener("abort", cancel);
+			const response = data as DelegationResponse;
+			if (options.signal?.aborted) return reject(new Error("the subagent was stopped"));
+			if (response.status !== "completed") return reject(new Error(`the subagent ended ${response.status}${response.error ? `: ${errorText(response.error)}` : ""}`));
+			const value = response.result?.kind === "structured" ? response.result.value : (response.result?.text ?? "");
+			resolve({ value, usage: response.usage ? usageOf(response.usage) : undefined });
+		});
+		options.signal?.addEventListener("abort", cancel, { once: true });
+		options.events.emit(DELEGATION_REQUEST, {
+			...identity,
+			agent: options.agent,
+			task: options.task,
+			context: "fresh",
+			cwd: options.cwd,
+			...(options.model ? { model: options.model } : {}),
+			...(options.thinking ? { thinking: options.thinking } : {}),
+			timeoutMs: SUBAGENT_TIMEOUT_MS,
+			result: options.schema ? { kind: "structured", schema: options.schema } : { kind: "text" },
+		});
+	});
 }

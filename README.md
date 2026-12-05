@@ -125,7 +125,7 @@ Using rails never breaks the prompt cache. Everything agent-rails adds to the pr
 
 - The `vm` context keeps a rail deterministic, but it is not a security boundary: a rail runs with the agent's permissions. Install rails you trust; in pi, project rails need a project pi trusts.
 - `run` stations use bubblewrap when `bwrap` is on the PATH (root read-only, project writable, network only with `net: true`). Without it they run unsandboxed. Force it with `RAILS_SANDBOX=bwrap`, turn it off with `RAILS_SANDBOX=off`.
-- `spawn` stations in pi start pi with no extensions. One the model call needs comes back through `RAILS_SPAWN_EXTENSIONS`, paths separated like `PATH`: for an Anthropic subscription, `RAILS_SPAWN_EXTENSIONS=/path/to/pi-claude-code-use`.
+- `spawn` stations in pi run through pi-subagents when it is loaded, as runtime agents `rail-<rail>-<station>`; `RAILS_SPAWN_VIA=child` turns that off. Otherwise they start pi with no extensions. One the model call needs comes back through `RAILS_SPAWN_EXTENSIONS`, paths separated like `PATH`: for an Anthropic subscription, `RAILS_SPAWN_EXTENSIONS=/path/to/pi-claude-code-use`.
 - `ask` needs a person: it works in the TUI and over RPC. In pi's print mode the journey pauses there.
 
 ## Development

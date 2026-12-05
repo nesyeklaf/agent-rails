@@ -23,7 +23,8 @@ export function stationPrompt(
 	station: DriveStation | SpawnStation,
 	info: StationInfo,
 	vars: Record<string, unknown>,
-	options: { skills: Map<string, SkillRef>; note?: string; answerBy: "tool" | "text"; cwd?: string },
+	/** With answerBy "tool", submitTool names the tool that takes the answer: rail_submit unless set. */
+	options: { skills: Map<string, SkillRef>; note?: string; answerBy: "tool" | "text"; submitTool?: string; cwd?: string },
 ): string {
 	const parts = [header(info)];
 	if (rail.principles) parts.push(`<principles>\n${rail.principles}\n</principles>`);
@@ -44,7 +45,7 @@ export function stationPrompt(
 		const schema = JSON.stringify(station.output);
 		parts.push(
 			options.answerBy === "tool"
-				? `When you are done, call ${SUBMIT} once with \`value\` matching this JSON schema. The station ends with that call.\n${schema}`
+				? `When you are done, call ${options.submitTool ?? SUBMIT} once with \`value\` matching this JSON schema. The station ends with that call.\n${schema}`
 				: `When you are done, end your turn with a \`\`\`json block holding a value that matches this JSON schema.\n${schema}`,
 		);
 	} else {

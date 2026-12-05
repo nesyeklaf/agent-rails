@@ -34,7 +34,14 @@ export type Ctx = {
 	getSystemPromptOptions?(): { skills?: { name: string; filePath: string; baseDir: string }[] };
 };
 
+/** pi.events: the bus extensions talk to each other on. */
+export type EventBus = {
+	on(event: string, handler: (data: unknown) => void): () => void;
+	emit(event: string, data: unknown): void;
+};
+
 export type Pi = {
+	events?: EventBus;
 	on(event: string, handler: (event: any, ctx: Ctx) => unknown): void;
 	registerTool(tool: Record<string, unknown>): void;
 	registerCommand(

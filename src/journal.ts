@@ -1,7 +1,9 @@
 export const ENTRY = "rail";
 
 export type StartRecord = { t: "start"; journey: string; rail: string; hash: string; input: unknown; at: string };
-export type CallRecord = { t: "call"; journey: string; seq: number; kind: string; station: string; value: unknown; at: string };
+/** What a step's model work cost: tokens, dollars, turns, tool calls and time. A count nobody reported is 0. */
+export type Usage = { input: number; output: number; cacheRead: number; cacheWrite: number; cost: number; turns: number; toolCalls: number; durationMs: number };
+export type CallRecord = { t: "call"; journey: string; seq: number; kind: string; station: string; value: unknown; usage?: Usage; at: string };
 export type PauseRecord = { t: "pause"; journey: string; reason: string; at: string };
 export type EndRecord = { t: "end"; journey: string; outcome: "done" | "failed" | "aborted"; result?: unknown; error?: string; at: string };
 export type JournalRecord = StartRecord | CallRecord | PauseRecord | EndRecord;

@@ -6,14 +6,17 @@ import { askDialog, type AskReply, choicesOf, selectLabels } from "./ask-dialog.
 import type { AskStation, DriveStation, Rail, RunStation, SpawnStation } from "./define.ts";
 import { describeRail, parseRailInput, preflight } from "./define.ts";
 import { expandArgv, sandboxed, sandboxMode } from "./exec.ts";
-import { ENTRY, type JournalRecord, type JourneyState, journeys, latestOpen } from "./journal.ts";
-import { Aborted, type AskAnswer, type AskQuestion, createJourney, type Executors, handoffOf, Paused, type StationInfo } from "./journey.ts";
+import { ENTRY, type JournalRecord, type JourneyState, journeys, latestOpen, type Usage } from "./journal.ts";
+import { Aborted, type AskAnswer, type AskQuestion, createJourney, type Executors, handoffOf, Metered, Paused, type StationInfo } from "./journey.ts";
 import { type SkillRef, stationPrompt } from "./prompt.ts";
 import { findRail, listRails } from "./registry.ts";
 import { check, coerce, parseAnswer } from "./schema.ts";
 import { type AgentEvent, brief, clock, follow, Progress } from "./progress.ts";
 import { type Ctx, installSession, type Pi } from "./session.ts";
-import { type ChildEvent, runChild } from "./spawn.ts";
+import { type ChildEvent, delegate, registerStationAgents, runChild, stationAgent, type StationAgents } from "./spawn.ts";
+
+/** pi's tool that runs other tools from code; with it, pi-subagents lets a subagent call tools only through it. */
+const CODEMODE = "codemode";
 
 type Active = { id: string; rail: Rail; abort: AbortController; station?: string; boarded: boolean; progress: Progress };
 
@@ -81,6 +84,8 @@ export default function rails(pi: Pi) {
 	/** The widget shows the last journey's receipt rather than a running journey. */
 	let receipt = false;
 	let agentRails: AgentRail[] = [];
+	/** Set at session start when pi-subagents is loaded: spawn stations with an agent here run through it. */
+	let stationAgents: StationAgents | undefined;
 	const skills = new Map<string, SkillRef>();
 
 	const session = installSession(pi, () => Boolean(active));
@@ -93,7 +98,9 @@ export default function rails(pi: Pi) {
 
 	pi.on("session_start", (_event, ctx) => {
 		remember(ctx);
-		agentRails = registerRailCommands(ctx);
+		const known = knownRails(ctx);
+		agentRails = registerRailCommands(known);
+		registerSpawnAgents(ctx, known);
 		const open = latestOpen(ctx.sessionManager.getBranch());
 		if (open && ctx.hasUI) ctx.ui.notify(`Rail ${open.start.rail}: journey ${open.start.journey} is unfinished. /rail resume continues it.`, "info");
 	});
@@ -215,6 +222,16 @@ export default function rails(pi: Pi) {
 
 		async function spawnStation(station: SpawnStation, info: StationInfo, vars: Record<string, unknown>, onEvent: (event: ChildEvent) => void) {
 			const model = ctx.model ? `${ctx.model.provider}/${ctx.model.id}` : undefined;
+			const agent = stationAgent(rail.name, info.station);
+			if (pi.events && stationAgents?.names.has(agent)) {
+				const task = stationPrompt(rail, station, info, vars, { skills, answerBy: "tool", submitTool: "structured_output", cwd: ctx.cwd });
+				const nodeId = `${info.station}#${info.seq}`;
+				const done = await delegate({ events: pi.events, agent, ownerRunId: info.journey, nodeId, cwd: ctx.cwd, task, model, thinking: pi.getThinkingLevel(), schema: station.output, signal, onEvent });
+				const value = station.output ? done.value : { said: done.value };
+				const problem = station.output && check(value, station.output);
+				if (problem) throw new Error(`subagent of station ${info.station} gave no valid value: ${problem}`);
+				return done.usage ? new Metered(value, done.usage) : value;
+			}
 			let problem = "";
 			for (let attempt = 0; attempt < 2; attempt++) {
 				const prompt =
@@ -339,14 +356,14 @@ export default function rails(pi: Pi) {
 	const tell = (ctx: Ctx, text: string, level: "info" | "warning" | "error" = "info") => (ctx.hasUI ? ctx.ui.notify(text, level) : console.log(text));
 
 	/** The rails this session may run: project rails only in a trusted project. Loading errors keep a rail visible, with the error. */
-	function knownRails(ctx: Ctx): (AgentRail & { modelInvocation: boolean })[] {
+	function knownRails(ctx: Ctx): (AgentRail & { modelInvocation: boolean; rail?: Rail })[] {
 		const open = trusted(ctx);
 		return listRails(ctx.cwd)
 			.filter((place) => place.scope === "user" || open)
 			.map((place) => {
 				try {
 					const rail = findRail(ctx.cwd, place.name, open);
-					return { name: rail.name, description: rail.description, modelInvocation: rail.modelInvocation };
+					return { name: rail.name, description: rail.description, modelInvocation: rail.modelInvocation, rail };
 				} catch (error) {
 					return { name: place.name, description: `does not load: ${(error as Error).message}`, modelInvocation: false };
 				}
@@ -354,8 +371,7 @@ export default function rails(pi: Pi) {
 	}
 
 	/** One /rail:<name> command per rail, like pi's /skill:<name>. Returns the rails the agent may start. */
-	function registerRailCommands(ctx: Ctx): AgentRail[] {
-		const rails = knownRails(ctx);
+	function registerRailCommands(rails: ReturnType<typeof knownRails>): AgentRail[] {
 		for (const known of rails) {
 			pi.registerCommand(`rail:${known.name}`, {
 				description: `Rail · ${known.description}`,
@@ -374,13 +390,29 @@ export default function rails(pi: Pi) {
 		return rails.filter((rail) => rail.modelInvocation).map(({ name, description }) => ({ name, description }));
 	}
 
+	/**
+	 * One pi-subagents runtime agent per spawn station of the known rails, replacing those of the last session start. When
+	 * this session has codemode, subagents may call tools only through it, so each agent also gets codemode.
+	 * RAILS_SPAWN_VIA=child registers none, so every spawn station runs as a child pi.
+	 */
+	function registerSpawnAgents(ctx: Ctx, rails: ReturnType<typeof knownRails>) {
+		stationAgents?.dispose();
+		stationAgents = undefined;
+		if (process.env.RAILS_SPAWN_VIA === "child") return;
+		const extra = pi.getAllTools().some((tool) => tool.name === CODEMODE) ? [CODEMODE] : [];
+		const agents = rails.flatMap(({ rail }) =>
+			Object.entries(rail?.stations ?? {}).flatMap(([name, station]) => (station.kind === "spawn" ? [{ name: stationAgent(rail!.name, name), tools: [...station.tools, ...extra] }] : [])),
+		);
+		stationAgents = registerStationAgents(pi.events, agents);
+		if (stationAgents?.refused.length && ctx.hasUI) ctx.ui.notify(`pi-subagents refused these spawn stations, so they run as a child pi:\n- ${stationAgents.refused.join("\n- ")}`, "warning");
+	}
 
 	function logbook(state: JourneyState): string {
 		const lines = [
 			`journey ${state.start.journey} · rail ${state.start.rail} (${state.start.hash}) · input ${JSON.stringify(state.start.input).slice(0, 200)}`,
 		];
 		for (const call of [...state.calls.values()].sort((a, b) => a.seq - b.seq))
-			lines.push(`  #${call.seq} ${call.kind} ${call.station} → ${JSON.stringify(call.value).slice(0, 160)}`);
+			lines.push(`  #${call.seq} ${call.kind} ${call.station} → ${JSON.stringify(call.value).slice(0, 160)}${call.usage ? ` · ${usageText(call.usage)}` : ""}`);
 		for (const pause of state.pauses) lines.push(`  paused: ${pause.reason}`);
 		lines.push(state.end ? `  ${state.end.outcome}${state.end.error ? `: ${state.end.error}` : ""}` : "  open");
 		return lines.join("\n");
@@ -496,6 +528,12 @@ function docsNote(): string {
 		`- online: ${DOCS_URL}`,
 		"Read the guide before writing or changing a rail. Check a rail with /rail check <name> before running it.",
 	].join("\n");
+}
+
+/** A step's usage on its logbook line: 1200 in, 40 out, 800 cache read, 0 cache write · 2 turns, 1 tool calls · $0.0012 · 3.8 s. */
+function usageText(usage: Usage): string {
+	const tokens = `${usage.input} in, ${usage.output} out, ${usage.cacheRead} cache read, ${usage.cacheWrite} cache write`;
+	return `${tokens} · ${usage.turns} turns, ${usage.toolCalls} tool calls · $${usage.cost.toFixed(4)} · ${(usage.durationMs / 1000).toFixed(1)} s`;
 }
 
 export function scaffold(dir: string, name: string): void {

@@ -7,6 +7,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Each entry nam
 - Claude Code: a station its tool limit blocks pauses the journey with the denied tools in the reason, instead of failing (#13).
 - Claude Code: the owner's own turns during a rail are asides, without the station's tool limit (#14).
 - Claude Code: spawn stations run as native background subagents (#15).
+- pi: with pi-subagents loaded, spawn stations run through its structured delegation as runtime agents `rail-<rail>-<station>` with the station's tools (plus `codemode` when the session has it), and `/rail log` shows each step's usage (ADR-0004). Toggle and rollback: `RAILS_SPAWN_VIA=child` runs every spawn station as a child pi as before, removed one release later; without pi-subagents loaded they run as a child pi anyway.
 - The `implement-this` rail: an idea to a pull request in one round (#16).
 - `scripts/check.sh`, the one command CI and agents run; a test that every relative Markdown link and anchor resolves; `pnpm north-star` counts journeys per week and host.
 - `scripts/version.ts` sets the version in `package.json` and `.claude-plugin/plugin.json` together.

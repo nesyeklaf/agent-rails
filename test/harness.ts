@@ -40,6 +40,8 @@ export type Options = {
 	skills?: string[];
 	/** Journal entries of an earlier pi run in the same session. */
 	entries?: { type: string; customType: string; data: unknown }[];
+	/** pi.events, the bus other extensions such as pi-subagents listen on. */
+	events?: { on(event: string, handler: (data: any) => void): () => void; emit(event: string, data: unknown): void };
 };
 
 const TOOLS = ["read", "write", "edit", "bash", "grep", "find", "ls", "rail_submit", "rail_board"];
@@ -162,6 +164,7 @@ export async function harness(options: Options = {}) {
 		getAllTools: () => (options.allTools ?? TOOLS).map((name) => ({ name })),
 		getActiveTools: () => options.activeTools ?? options.allTools ?? TOOLS,
 		getThinkingLevel: () => "off",
+		events: options.events,
 	};
 	const mode = options.mode ?? "tui";
 	const ui = {
