@@ -345,7 +345,7 @@ export function table(found: readonly ReadResult[], suite: Suite): string {
 		for (const [file, reason] of excluded) lines.push(`- \`${file}\`: ${reason}`);
 	}
 	if (copies.length) {
-		lines.push("", "Copies of one run (the same host, task, rail, start time and pi session ids), counted once:", "");
+		lines.push("", "Copies of one run (the same host, task, rail and pi session ids; start time only when a file has no session id), counted once:", "");
 		for (const [copy, kept] of copies) lines.push(`- \`${copy}\`: a copy of \`${kept}\``);
 	}
 	if (conflicts.length) {
