@@ -232,6 +232,8 @@ test("with native subagents, the stop leaves a spawn station to the module, whic
 	assert.match(reasonOf(await hook("prompt", { prompt: "Next station: proto › approve" })), /End your turn now/);
 	assert.equal(await hook("stop"), undefined, "the module asks the question");
 	assert.match(reasonOf(await hook("prompt", { prompt: "/rails:rail log" })), /#3 spawn review → \{"ok":true,"why":"three lines"\}/);
+	const book = readFileSync(join(env.dataDir, "journeys", "s1.jsonl"), "utf8");
+	assert.doesNotMatch(book, /"t":"begin"/, "the replays that reach the waiting spawn step add nothing to the logbook");
 });
 
 test("with native subagents, resume starts a station's subagent again, and the old one's answer no longer counts", async () => {

@@ -144,8 +144,25 @@ function errorText(error: unknown): string {
 	return error instanceof Error ? error.message : String(error);
 }
 
-/** The runtime agents registered with pi-subagents, and why the others were refused. */
-export type StationAgents = { names: Set<string>; refused: string[]; dispose(): void };
+/** A spawn station's runtime agent: the rail and station it runs and the tools it was registered with. */
+export type StationAgent = { name: string; rail: string; station: string; tools: string[] };
+
+/**
+ * The runtime agents registered with pi-subagents by name, why pi-subagents refused others, and the names two stations
+ * share, so neither was registered.
+ */
+export type StationAgents = { agents: Map<string, StationAgent>; refused: string[]; colliding: string[]; dispose(): void };
+
+/** Whether a station may run as this registered agent: the same rail and station, with exactly the same tools. */
+export function runsAs(registered: StationAgent | undefined, wanted: StationAgent): boolean {
+	return (
+		registered !== undefined &&
+		registered.rail === wanted.rail &&
+		registered.station === wanted.station &&
+		registered.tools.length === wanted.tools.length &&
+		registered.tools.every((tool, at) => tool === wanted.tools[at])
+	);
+}
 
 type RegisterAgent = {
 	version: 1;
@@ -155,18 +172,26 @@ type RegisterAgent = {
 };
 
 /**
- * Registers one runtime agent per spawn station with pi-subagents, with exactly the tools given. Undefined when nobody
- * answers the register event: pi-subagents is not loaded, so spawn stations run as a child pi.
+ * Registers one runtime agent per spawn station with pi-subagents, with exactly the tools given. A name two stations
+ * share is registered for neither. Undefined when nobody answers the register event: pi-subagents is not loaded, so
+ * spawn stations run as a child pi.
  */
-export function registerStationAgents(events: EventBus | undefined, agents: { name: string; tools: string[] }[]): StationAgents | undefined {
+export function registerStationAgents(events: EventBus | undefined, wanted: StationAgent[]): StationAgents | undefined {
 	if (!events) return undefined;
-	const names = new Set<string>();
+	const byName = new Map<string, StationAgent[]>();
+	for (const agent of wanted) byName.set(agent.name, [...(byName.get(agent.name) ?? []), agent]);
+	const colliding = [...byName.entries()]
+		.filter(([, same]) => same.length > 1)
+		.map(([name, same]) => `${name}: ${same.map((agent) => `${agent.rail}/${agent.station}`).join(" and ")}`);
+	const agents = new Map<string, StationAgent>();
 	const refused: string[] = [];
 	const registrations: { dispose(): void }[] = [];
 	const dispose = () => {
 		for (const registration of registrations) registration.dispose();
 	};
-	for (const agent of agents) {
+	for (const [, same] of byName) {
+		if (same.length > 1) continue;
+		const [agent] = same;
 		const request: RegisterAgent = {
 			version: 1,
 			name: agent.name,
@@ -178,11 +203,11 @@ export function registerStationAgents(events: EventBus | undefined, agents: { na
 			return undefined;
 		}
 		if (request.result.ok) {
-			names.add(agent.name);
+			agents.set(agent.name, agent);
 			registrations.push(request.result.registration);
 		} else refused.push(`${agent.name}: ${errorText(request.result.error)}`);
 	}
-	return { names, refused, dispose };
+	return { agents, refused, colliding, dispose };
 }
 
 export type Delegation = {
@@ -255,6 +280,8 @@ export function delegate(options: Delegation): Promise<{ value: unknown; usage?:
 			agent: options.agent,
 			task: options.task,
 			context: "fresh",
+			// The journey is the subagent's only supervisor and it answers no questions, so no contact_supervisor tool.
+			intercomBridge: { mode: "off" },
 			cwd: options.cwd,
 			...(options.model ? { model: options.model } : {}),
 			...(options.thinking ? { thinking: options.thinking } : {}),

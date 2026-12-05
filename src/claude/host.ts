@@ -302,7 +302,8 @@ export function createHost(input: HookInput, env: Env) {
 			replay,
 			executors,
 			record: (r) => {
-				if (r.t === "pause") return;
+				// Claude Code replays to a waiting step on every hook and keeps its own records of a step in progress.
+				if (r.t === "pause" || r.t === "begin") return;
 				if (write) add(r);
 				if (r.t === "end") end = r;
 			},

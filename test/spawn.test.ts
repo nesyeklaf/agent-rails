@@ -2,7 +2,7 @@
 // station runs through its structured delegation instead (ADR-0004).
 import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import { test } from "node:test";
@@ -169,6 +169,7 @@ test("a spawn step delegates with the journey id and station#seq, returns the ch
 		assert.equal(request.nodeId, "review#0");
 		assert.equal(request.agent, "rail-tracer-review");
 		assert.equal(request.context, "fresh");
+		assert.deepEqual(request.intercomBridge, { mode: "off" }, "no supervisor answers the subagent, so it gets no contact_supervisor tool");
 		assert.equal(request.cwd, h.cwd);
 		assert.deepEqual(request.result, { kind: "structured", schema: { type: "object", properties: { word: { type: "string" } }, required: ["word"] } });
 		assert.match(request.task, /REPLY<<WORD:from-child-pi>>/);
@@ -288,4 +289,108 @@ test("/rail abort during a delegated spawn cancels the delegation", async () => 
 	} finally {
 		h.restore();
 	}
+});
+
+test("a spawn step records its start before it delegates", async () => {
+	const bus = subagentsBus();
+	const h = await harness({ rails: TRACER, events: bus.events });
+	try {
+		await h.type("/rail tracer go");
+		await h.ended();
+		assert.deepEqual(
+			h.journal().filter((record) => record.seq === 0).map((record) => record.t),
+			["begin", "call"],
+		);
+	} finally {
+		h.restore();
+	}
+});
+
+test("pi stopped between a delegation and its result: resume does not delegate again until the owner chooses to", async () => {
+	const first = subagentsBus({ answer: () => "hang" });
+	const crashed = await harness({ rails: TRACER, events: first.events });
+	await crashed.type("/rail tracer go");
+	await crashed.until(() => first.requests.length === 1, "the delegation");
+	// pi stops here: the logbook is all the next pi run gets.
+	const entries = crashed.entries.slice();
+	crashed.restore();
+	for (const [choice, delegations, outcome] of [
+		["Pause the journey", 0, /paused after .*review.*started and never finished/],
+		["Run it again", 1, /done in .*word: delegated/],
+	] as const) {
+		const bus = subagentsBus();
+		const h = await harness({ rails: TRACER, events: bus.events, entries, select: (title) => (/never finished/.test(title) ? choice : undefined) });
+		try {
+			await h.type("/rail resume");
+			assert.match((await h.ended()).content, outcome);
+			assert.ok(h.selects.some((select) => /Step review \(spawn\) started and never finished/.test(select.title)), "the owner is asked");
+			assert.equal(bus.requests.length, delegations);
+		} finally {
+			h.restore();
+		}
+	}
+	await crashed.type("/rail abort");
+});
+
+test("two spawn stations whose agent names collide register neither; both run as a child pi, with a warning naming both", async () => {
+	const bus = subagentsBus();
+	const station = (name: string) => `export default rail({
+  description: "Collides.",
+  input: { reply: "text" },
+  stations: { "${name}": spawn("s", { tools: ${name === "review" ? '["read"]' : '["read", "bash"]'}, output: { word: "text" } }), other: spawn("s") },
+  async run(j) { return await j.spawn("${name}"); },
+});`;
+	const rails: Rails = {
+		alpha: { rail: station("beta-review"), briefs: "## s\n\nREPLY<<WORD:from-child-pi>>\n" },
+		"alpha-beta": { rail: station("review"), briefs: "## s\n\nREPLY<<WORD:from-child-pi>>\n" },
+	};
+	const h = await harness({ rails, events: bus.events });
+	try {
+		assert.deepEqual(bus.agents.map((agent) => agent.name).sort(), ["rail-alpha-beta-other", "rail-alpha-other"]);
+		assert.match(h.notices.map((notice) => notice.text).join("\n"), /both run as a child pi.*\n- rail-alpha-beta-review: alpha\/beta-review and alpha-beta\/review/);
+		for (const rail of ["alpha", "alpha-beta"]) {
+			h.messages.length = 0;
+			await h.type(`/rail ${rail} go`);
+			assert.match((await h.ended()).content, /done in .*word: from-child-pi/);
+		}
+		assert.equal(bus.requests.length, 0);
+	} finally {
+		h.restore();
+	}
+});
+
+test("a spawn station whose tools changed since session start runs as a child pi, and says so", async () => {
+	const bus = subagentsBus();
+	const h = await harness({ rails: TRACER, events: bus.events });
+	try {
+		const file = join(h.root, "agent", "rails", "tracer", "rail.js");
+		writeFileSync(file, readFileSync(file, "utf8").replace('tools: ["read", "grep"]', 'tools: ["read", "grep", "bash"]'));
+		await h.type("/rail tracer go");
+		assert.match((await h.ended()).content, /done in .*word: from-child-pi/);
+		assert.equal(bus.requests.length, 0, "the agent registered with read, grep is not used for read, grep, bash");
+		assert.match(h.notices.map((notice) => notice.text).join("\n"), /review.*tools changed since this session started.*child pi/);
+	} finally {
+		h.restore();
+	}
+});
+
+test("without a UI, the reason pi-subagents refused a station is still told", async () => {
+	const bus = subagentsBus();
+	const events = {
+		on: bus.events.on,
+		emit(event: string, data: any) {
+			if (event === "pi-subagents:runtime-agent-register:v1" && data.name === "rail-tracer-review") data.result = { ok: false, error: "conflicts" };
+			if (!data.result) bus.events.emit(event, data);
+		},
+	};
+	const logged: string[] = [];
+	const log = console.log;
+	console.log = (...args: unknown[]) => void logged.push(args.join(" "));
+	try {
+		const h = await harness({ rails: TRACER, events, mode: "none" });
+		h.restore();
+	} finally {
+		console.log = log;
+	}
+	assert.match(logged.join("\n"), /pi-subagents refused these spawn stations, so they run as a child pi:\n- rail-tracer-review: conflicts/);
 });

@@ -117,7 +117,7 @@ export function createJourney(options: JourneyOptions) {
 
 	const j = {
 		drive: (station: string, vars: Record<string, unknown> = {}) => call("drive", station, (info) => executors.drive(expect(station, "drive"), info, vars)),
-		spawn: (station: string, vars: Record<string, unknown> = {}) => call("spawn", station, (info) => executors.spawn(expect(station, "spawn"), info, vars)),
+		spawn: (station: string, vars: Record<string, unknown> = {}) => call("spawn", station, (info) => executors.spawn(expect(station, "spawn"), info, vars), true),
 		run: (station: string, args: string[] = []) => {
 			if (!Array.isArray(args) || args.some((arg) => typeof arg !== "string")) throw new Error(`j.run("${station}", args): args must be a list of text`);
 			return call("run", station, (info) => executors.run(expect(station, "run"), info, args));

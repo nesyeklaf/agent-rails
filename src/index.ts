@@ -14,7 +14,7 @@ import { findRail, listRails } from "./registry.ts";
 import { check, coerce, parseAnswer } from "./schema.ts";
 import { type AgentEvent, brief, clock, follow, Progress } from "./progress.ts";
 import { type Ctx, installSession, type Pi } from "./session.ts";
-import { type ChildEvent, delegate, registerStationAgents, runChild, stationAgent, type StationAgents } from "./spawn.ts";
+import { type ChildEvent, delegate, registerStationAgents, runChild, runsAs, stationAgent, type StationAgent, type StationAgents } from "./spawn.ts";
 import { think } from "./think.ts";
 
 /** pi's tool that runs other tools from code; with it, pi-subagents lets a subagent call tools only through it. */
@@ -243,8 +243,12 @@ export default function rails(pi: Pi) {
 
 		async function spawnStation(station: SpawnStation, info: StationInfo, vars: Record<string, unknown>, onEvent: (event: ChildEvent) => void) {
 			const model = ctx.model ? `${ctx.model.provider}/${ctx.model.id}` : undefined;
-			const agent = stationAgent(rail.name, info.station);
-			if (pi.events && stationAgents?.names.has(agent)) {
+			const wanted = spawnAgent(rail.name, info.station, station);
+			const registered = stationAgents?.agents.get(wanted.name);
+			const agent = wanted.name;
+			if (registered && !runsAs(registered, wanted))
+				tell(ctx, `Rail ${rail.name}: station ${info.station}'s tools changed since this session started (${registered.tools.join(", ") || "none"} → ${wanted.tools.join(", ") || "none"}), so it runs as a child pi. /reload registers it again.`, "warning");
+			if (pi.events && runsAs(registered, wanted)) {
 				const task = stationPrompt(rail, station, info, vars, { skills, answerBy: "tool", submitTool: "structured_output", cwd: ctx.cwd });
 				const nodeId = `${info.station}#${info.seq}`;
 				const done = await delegate({ events: pi.events, agent, ownerRunId: info.journey, nodeId, cwd: ctx.cwd, task, model, thinking: pi.getThinkingLevel(), schema: station.output, signal, onEvent });
@@ -445,12 +449,19 @@ export default function rails(pi: Pi) {
 		stationAgents?.dispose();
 		stationAgents = undefined;
 		if (process.env.RAILS_SPAWN_VIA === "child") return;
-		const extra = pi.getAllTools().some((tool) => tool.name === CODEMODE) ? [CODEMODE] : [];
 		const agents = rails.flatMap(({ rail }) =>
-			Object.entries(rail?.stations ?? {}).flatMap(([name, station]) => (station.kind === "spawn" ? [{ name: stationAgent(rail!.name, name), tools: [...station.tools, ...extra] }] : [])),
+			Object.entries(rail?.stations ?? {}).flatMap(([name, station]) => (station.kind === "spawn" ? [spawnAgent(rail!.name, name, station)] : [])),
 		);
 		stationAgents = registerStationAgents(pi.events, agents);
-		if (stationAgents?.refused.length && ctx.hasUI) ctx.ui.notify(`pi-subagents refused these spawn stations, so they run as a child pi:\n- ${stationAgents.refused.join("\n- ")}`, "warning");
+		if (stationAgents?.refused.length) tell(ctx, `pi-subagents refused these spawn stations, so they run as a child pi:\n- ${stationAgents.refused.join("\n- ")}`, "warning");
+		if (stationAgents?.colliding.length)
+			tell(ctx, `These spawn stations share a runtime agent name, so neither is registered with pi-subagents and both run as a child pi; rename one:\n- ${stationAgents.colliding.join("\n- ")}`, "warning");
+	}
+
+	/** The runtime agent a spawn station runs as: its tools, plus codemode when this session has it. */
+	function spawnAgent(rail: string, station: string, definition: SpawnStation): StationAgent {
+		const extra = pi.getAllTools().some((tool) => tool.name === CODEMODE) ? [CODEMODE] : [];
+		return { name: stationAgent(rail, station), rail, station, tools: [...definition.tools, ...extra] };
 	}
 
 	function logbook(state: JourneyState): string {
