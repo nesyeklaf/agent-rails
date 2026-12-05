@@ -336,6 +336,29 @@ test("a step that started under another station of an edited rail is not offered
 	assert.deepEqual(calls, []);
 });
 
+test("a rail that catches the changed-rail error cannot run further steps or finish done", async () => {
+	const rail = toolRail();
+	const calls: string[] = [];
+	const caught = { ...rail, run: async (j: any) => {
+		try {
+			await j.tool("find", { pattern: "x" });
+		} catch {}
+		return await j.tool("find", { pattern: "y" });
+	} };
+	const outcome = await createJourney({
+		id: "j-t6",
+		rail: caught,
+		input: {},
+		replay: new Map(),
+		begun: new Map([[0, { kind: "spawn", station: "review" }]]),
+		executors: toolExecutors(calls),
+		record: () => {},
+	}).start();
+	assert.equal(outcome.outcome, "failed");
+	assert.match((outcome as { error: string }).error, /the rail changed since this journey started/);
+	assert.deepEqual(calls, []);
+});
+
 test("a tool step records its start before it runs, and a logbook without such records still reads", async () => {
 	const rail = toolRail();
 	const recorded: JournalRecord[] = [];

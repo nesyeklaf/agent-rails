@@ -173,10 +173,10 @@ type RegisterAgent = {
 
 /**
  * Registers one runtime agent per spawn station with pi-subagents, with exactly the tools given. A name two stations
- * share is registered for neither. Undefined when nobody answers the register event: pi-subagents is not loaded, so
- * spawn stations run as a child pi.
+ * share is registered for neither. Undefined when pi-subagents is not loaded, so spawn stations run as a child pi: nobody
+ * answered the register event, or there was nothing to register and loaded() says so.
  */
-export function registerStationAgents(events: EventBus | undefined, wanted: StationAgent[]): StationAgents | undefined {
+export function registerStationAgents(events: EventBus | undefined, wanted: StationAgent[], loaded: () => boolean): StationAgents | undefined {
 	if (!events) return undefined;
 	const byName = new Map<string, StationAgent[]>();
 	for (const agent of wanted) byName.set(agent.name, [...(byName.get(agent.name) ?? []), agent]);
@@ -189,8 +189,10 @@ export function registerStationAgents(events: EventBus | undefined, wanted: Stat
 	const dispose = () => {
 		for (const registration of registrations) registration.dispose();
 	};
+	let asked = false;
 	for (const [, same] of byName) {
 		if (same.length > 1) continue;
+		asked = true;
 		const [agent] = same;
 		const request: RegisterAgent = {
 			version: 1,
@@ -207,6 +209,7 @@ export function registerStationAgents(events: EventBus | undefined, wanted: Stat
 			registrations.push(request.result.registration);
 		} else refused.push(`${agent.name}: ${errorText(request.result.error)}`);
 	}
+	if (!asked && !loaded()) return undefined;
 	return { agents, refused, colliding, dispose };
 }
 

@@ -371,6 +371,26 @@ test("two spawn stations whose agent names collide register neither; both pause 
 	}
 });
 
+test("without pi-subagents, stations whose agent names all collide still run as a child pi", async () => {
+	const station = (name: string) => `export default rail({
+  description: "Collides.",
+  input: { reply: "text" },
+  stations: { "${name}": spawn("s", { output: { word: "text" } }) },
+  async run(j) { return await j.spawn("${name}"); },
+});`;
+	const rails: Rails = {
+		alpha: { rail: station("beta-review"), briefs: "## s\n\nREPLY<<WORD:from-child-pi>>\n" },
+		"alpha-beta": { rail: station("review"), briefs: "## s\n\nREPLY<<WORD:from-child-pi>>\n" },
+	};
+	const h = await harness({ rails, events: { on: () => () => {}, emit: () => {} } });
+	try {
+		await h.type("/rail alpha go");
+		assert.match((await h.ended()).content, /done in .*from-child-pi/);
+	} finally {
+		h.restore();
+	}
+});
+
 test("a spawn station whose tools changed since session start pauses the journey and says so; after /reload, resume delegates without asking to run it again", async () => {
 	const bus = subagentsBus();
 	const h = await harness({ rails: TRACER, events: bus.events });

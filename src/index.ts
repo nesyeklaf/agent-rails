@@ -457,7 +457,8 @@ export default function rails(pi: Pi) {
 		const agents = rails.flatMap(({ rail }) =>
 			Object.entries(rail?.stations ?? {}).flatMap(([name, station]) => (station.kind === "spawn" ? [spawnAgent(rail!.name, name, station)] : [])),
 		);
-		stationAgents = registerStationAgents(pi.events, agents);
+		// pi-subagents always has its subagent tool; that tells when no register event was sent to answer.
+		stationAgents = registerStationAgents(pi.events, agents, () => pi.getAllTools().some((tool) => tool.name === "subagent"));
 		if (stationAgents?.refused.length)
 			tell(ctx, `pi-subagents refused these spawn stations:\n- ${stationAgents.refused.join("\n- ")}\nA journey pauses at them; RAILS_SPAWN_VIA=child runs spawn stations as a child pi.`, "warning");
 		if (stationAgents?.colliding.length)

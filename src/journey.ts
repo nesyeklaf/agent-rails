@@ -92,8 +92,11 @@ export function createJourney(options: JourneyOptions) {
 		const logged = replay.get(mine);
 		const begun = options.begun?.get(mine);
 		const before = logged ?? begun;
-		if (before && (before.kind !== kind || before.station !== station))
-			throw new Error(`the rail changed since this journey started: step ${mine} was ${before.kind} ${before.station}, now ${kind} ${station}`);
+		// A rail that catches this error still ends failed: it would otherwise run steps out of step with the logbook.
+		if (before && (before.kind !== kind || before.station !== station)) {
+			stopped = new Error(`the rail changed since this journey started: step ${mine} was ${before.kind} ${before.station}, now ${kind} ${station}`);
+			throw stopped;
+		}
 		if (logged) {
 			options.onStation?.(info, "replayed");
 			return logged.value as T;
