@@ -310,6 +310,32 @@ test("a journey cut off after a tool step started pauses on resume and asks the 
 	assert.deepEqual(asked, ["tool find", "tool find"]);
 });
 
+test("a step that started under another station of an edited rail is not offered to run again: the journey fails as for a changed rail", async () => {
+	const rail = toolRail();
+	const cutOff: JournalRecord[] = [
+		{ t: "start", journey: "j-t5", rail: rail.name, hash: "older", input: {}, at: "" },
+		{ t: "begin", journey: "j-t5", seq: 0, kind: "spawn", station: "review", at: "" },
+	];
+	const state = journeys(entries(cutOff)).get("j-t5");
+	assert.deepEqual(state && { ...state.begun.get(0) }, { kind: "spawn", station: "review" });
+	const asked: string[] = [];
+	const calls: string[] = [];
+	const outcome = await createJourney({
+		id: "j-t5",
+		rail,
+		input: {},
+		replay: state!.calls,
+		begun: state!.begun,
+		rerun: async (info) => (asked.push(`${info.kind} ${info.station}`), true),
+		executors: toolExecutors(calls),
+		record: () => {},
+	}).start();
+	assert.equal(outcome.outcome, "failed");
+	assert.match((outcome as { error: string }).error, /the rail changed since this journey started: step 0 was spawn review, now tool find/);
+	assert.deepEqual(asked, [], "the owner is not asked about a step the rail no longer has there");
+	assert.deepEqual(calls, []);
+});
+
 test("a tool step records its start before it runs, and a logbook without such records still reads", async () => {
 	const rail = toolRail();
 	const recorded: JournalRecord[] = [];

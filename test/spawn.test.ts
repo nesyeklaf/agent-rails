@@ -252,7 +252,17 @@ test("RAILS_SPAWN_VIA=child keeps spawn steps on the child pi even with pi-subag
 	}
 });
 
-test("a station pi-subagents refuses to register runs as a child pi, and the warning carries pi-subagents' Error message", async () => {
+/** A spawn step that cannot run as its registered agent pauses before it starts: no delegation, no child pi, no begin record. */
+function assertPausedBeforeStart(h: Awaited<ReturnType<typeof harness>>, bus: ReturnType<typeof subagentsBus>, content: string, cause: RegExp) {
+	assert.match(content, /paused after .*station review .*cannot run as its pi-subagents agent/);
+	assert.match(content, cause);
+	assert.match(content, /\/reload, then \/rail resume.*RAILS_SPAWN_VIA=child/);
+	assert.doesNotMatch(content, /from-child-pi/, "no child pi runs in its place");
+	assert.equal(bus.requests.length, 0);
+	assert.deepEqual(h.journal().filter((record) => record.t === "begin"), [], "the step never started");
+}
+
+test("a station pi-subagents refuses to register pauses the journey instead of running as a child pi, and the warning carries pi-subagents' Error message", async () => {
 	const bus = subagentsBus();
 	const refuse = (request: any) => {
 		if (request.name === "rail-tracer-review") request.result = { ok: false, error: new Error("Runtime agent 'rail-tracer-review' conflicts") };
@@ -266,10 +276,9 @@ test("a station pi-subagents refuses to register runs as a child pi, and the war
 	};
 	const h = await harness({ rails: TRACER, events });
 	try {
-		assert.match(h.notices.map((notice) => notice.text).join("\n"), /pi-subagents refused these spawn stations, so they run as a child pi:\n- rail-tracer-review: Runtime agent 'rail-tracer-review' conflicts/);
+		assert.match(h.notices.map((notice) => notice.text).join("\n"), /pi-subagents refused these spawn stations:\n- rail-tracer-review: Runtime agent 'rail-tracer-review' conflicts/);
 		await h.type("/rail tracer go");
-		assert.match((await h.ended()).content, /done in .*word: from-child-pi/);
-		assert.equal(bus.requests.length, 0);
+		assertPausedBeforeStart(h, bus, (await h.ended()).content, /pi-subagents refused it: Runtime agent 'rail-tracer-review' conflicts/);
 	} finally {
 		h.restore();
 	}
@@ -332,7 +341,7 @@ test("pi stopped between a delegation and its result: resume does not delegate a
 	await crashed.type("/rail abort");
 });
 
-test("two spawn stations whose agent names collide register neither; both run as a child pi, with a warning naming both", async () => {
+test("two spawn stations whose agent names collide register neither; both pause the journey, with a warning naming both", async () => {
 	const bus = subagentsBus();
 	const station = (name: string) => `export default rail({
   description: "Collides.",
@@ -347,28 +356,36 @@ test("two spawn stations whose agent names collide register neither; both run as
 	const h = await harness({ rails, events: bus.events });
 	try {
 		assert.deepEqual(bus.agents.map((agent) => agent.name).sort(), ["rail-alpha-beta-other", "rail-alpha-other"]);
-		assert.match(h.notices.map((notice) => notice.text).join("\n"), /both run as a child pi.*\n- rail-alpha-beta-review: alpha\/beta-review and alpha-beta\/review/);
-		for (const rail of ["alpha", "alpha-beta"]) {
+		assert.match(h.notices.map((notice) => notice.text).join("\n"), /share a runtime agent name.*rename one:\n- rail-alpha-beta-review: alpha\/beta-review and alpha-beta\/review/);
+		for (const [rail, station] of [["alpha", "beta-review"], ["alpha-beta", "review"]]) {
 			h.messages.length = 0;
 			await h.type(`/rail ${rail} go`);
-			assert.match((await h.ended()).content, /done in .*word: from-child-pi/);
+			const content = (await h.ended()).content;
+			assert.match(content, new RegExp(`paused after .*station ${station} .*shares its agent name rail-alpha-beta-review with another station.*RAILS_SPAWN_VIA=child`));
+			assert.doesNotMatch(content, /from-child-pi/);
 		}
 		assert.equal(bus.requests.length, 0);
+		assert.deepEqual(h.journal().filter((record) => record.t === "begin"), []);
 	} finally {
 		h.restore();
 	}
 });
 
-test("a spawn station whose tools changed since session start runs as a child pi, and says so", async () => {
+test("a spawn station whose tools changed since session start pauses the journey and says so; after /reload, resume delegates without asking to run it again", async () => {
 	const bus = subagentsBus();
 	const h = await harness({ rails: TRACER, events: bus.events });
 	try {
 		const file = join(h.root, "agent", "rails", "tracer", "rail.js");
 		writeFileSync(file, readFileSync(file, "utf8").replace('tools: ["read", "grep"]', 'tools: ["read", "grep", "bash"]'));
 		await h.type("/rail tracer go");
-		assert.match((await h.ended()).content, /done in .*word: from-child-pi/);
-		assert.equal(bus.requests.length, 0, "the agent registered with read, grep is not used for read, grep, bash");
-		assert.match(h.notices.map((notice) => notice.text).join("\n"), /review.*tools changed since this session started.*child pi/);
+		assertPausedBeforeStart(h, bus, (await h.ended()).content, /its tools changed since this session started \(read, grep → read, grep, bash\)/);
+		h.emit("session_start", { type: "session_start" });
+		h.messages.length = 0;
+		await h.type("/rail resume");
+		assert.match((await h.ended()).content, /done in .*word: delegated/);
+		assert.deepEqual(bus.requests.map((request) => request.agent), ["rail-tracer-review"]);
+		assert.deepEqual(bus.agents.at(-2)?.definition.tools, ["read", "grep", "bash"], "/reload registered the new tools");
+		assert.ok(!h.selects.some((select) => /never finished/.test(select.title)), "a step that never started is not offered to run again");
 	} finally {
 		h.restore();
 	}
@@ -392,5 +409,5 @@ test("without a UI, the reason pi-subagents refused a station is still told", as
 	} finally {
 		console.log = log;
 	}
-	assert.match(logged.join("\n"), /pi-subagents refused these spawn stations, so they run as a child pi:\n- rail-tracer-review: conflicts/);
+	assert.match(logged.join("\n"), /pi-subagents refused these spawn stations:\n- rail-tracer-review: conflicts/);
 });

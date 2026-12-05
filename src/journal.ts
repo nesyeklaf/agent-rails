@@ -10,11 +10,14 @@ export type PauseRecord = { t: "pause"; journey: string; reason: string; at: str
 export type EndRecord = { t: "end"; journey: string; outcome: "done" | "failed" | "aborted"; result?: unknown; error?: string; at: string };
 export type JournalRecord = StartRecord | BeginRecord | CallRecord | PauseRecord | EndRecord;
 
+/** Which step a begin record was for, so resume offers to run again only that step. */
+export type BegunStep = { kind: string; station: string };
+
 export type JourneyState = {
 	start: StartRecord;
 	calls: Map<number, CallRecord>;
-	/** Steps that started; those without a call never finished. */
-	begun: Set<number>;
+	/** Steps that started, by sequence number, with the step each was; those without a call never finished. */
+	begun: Map<number, BegunStep>;
 	pauses: PauseRecord[];
 	end?: EndRecord;
 };
@@ -31,13 +34,13 @@ export function journeys(entries: readonly EntryLike[]): Map<string, JourneyStat
 	const result = new Map<string, JourneyState>();
 	for (const record of records(entries)) {
 		if (record.t === "start") {
-			result.set(record.journey, { start: record, calls: new Map(), begun: new Set(), pauses: [] });
+			result.set(record.journey, { start: record, calls: new Map(), begun: new Map(), pauses: [] });
 			continue;
 		}
 		const state = result.get(record.journey);
 		if (!state) continue;
 		if (record.t === "call") state.calls.set(record.seq, record);
-		else if (record.t === "begin") state.begun.add(record.seq);
+		else if (record.t === "begin") state.begun.set(record.seq, { kind: record.kind, station: record.station });
 		else if (record.t === "pause") state.pauses.push(record);
 		else if (record.t === "end") state.end = record;
 	}

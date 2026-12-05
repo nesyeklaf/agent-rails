@@ -244,12 +244,10 @@ export default function rails(pi: Pi) {
 
 		async function spawnStation(station: SpawnStation, info: StationInfo, vars: Record<string, unknown>, onEvent: (event: ChildEvent) => void) {
 			const model = ctx.model ? `${ctx.model.provider}/${ctx.model.id}` : undefined;
-			const wanted = spawnAgent(rail.name, info.station, station);
-			const registered = stationAgents?.agents.get(wanted.name);
-			const agent = wanted.name;
-			if (registered && !runsAs(registered, wanted))
-				tell(ctx, `Rail ${rail.name}: station ${info.station}'s tools changed since this session started (${registered.tools.join(", ") || "none"} → ${wanted.tools.join(", ") || "none"}), so it runs as a child pi. /reload registers it again.`, "warning");
-			if (pi.events && runsAs(registered, wanted)) {
+			const agent = stationAgent(rail.name, info.station);
+			const blocked = spawnBlocked(rail.name, info.station, station);
+			if (blocked) throw new Paused(blocked);
+			if (pi.events && stationAgents) {
 				const task = stationPrompt(rail, station, info, vars, { skills, answerBy: "tool", submitTool: "structured_output", cwd: ctx.cwd });
 				const nodeId = `${info.station}#${info.seq}`;
 				const done = await delegate({ events: pi.events, agent, ownerRunId: info.journey, nodeId, cwd: ctx.cwd, task, model, thinking: pi.getThinkingLevel(), schema: station.output, signal, onEvent });
@@ -345,7 +343,13 @@ export default function rails(pi: Pi) {
 				rerun: (info) => rerun(ctx, info),
 				executors: executors(ctx, rail, current.abort.signal, activeTools),
 				record,
-				beforeStation: () => boundary(ctx),
+				beforeStation: async (info) => {
+					await boundary(ctx);
+					// Before the step records its start, so a resume after /reload does not ask whether to run it again.
+					const station = rail.stations[info.station];
+					const blocked = station?.kind === "spawn" && spawnBlocked(rail.name, info.station, station);
+					if (blocked) throw new Paused(blocked);
+				},
 				onStation: (info, phase, value) => {
 					if (phase === "start") {
 						current.station = info.station;
@@ -454,9 +458,33 @@ export default function rails(pi: Pi) {
 			Object.entries(rail?.stations ?? {}).flatMap(([name, station]) => (station.kind === "spawn" ? [spawnAgent(rail!.name, name, station)] : [])),
 		);
 		stationAgents = registerStationAgents(pi.events, agents);
-		if (stationAgents?.refused.length) tell(ctx, `pi-subagents refused these spawn stations, so they run as a child pi:\n- ${stationAgents.refused.join("\n- ")}`, "warning");
+		if (stationAgents?.refused.length)
+			tell(ctx, `pi-subagents refused these spawn stations:\n- ${stationAgents.refused.join("\n- ")}\nA journey pauses at them; RAILS_SPAWN_VIA=child runs spawn stations as a child pi.`, "warning");
 		if (stationAgents?.colliding.length)
-			tell(ctx, `These spawn stations share a runtime agent name, so neither is registered with pi-subagents and both run as a child pi; rename one:\n- ${stationAgents.colliding.join("\n- ")}`, "warning");
+			tell(ctx, `These spawn stations share a runtime agent name, so neither is registered with pi-subagents and a journey pauses at them; rename one:\n- ${stationAgents.colliding.join("\n- ")}`, "warning");
+	}
+
+	/**
+	 * Why a spawn station cannot run as its pi-subagents agent, when pi-subagents is loaded. Such a step pauses rather than
+	 * run as a child pi, which would start without the extensions pi-subagents gives every child.
+	 */
+	function spawnBlocked(rail: string, station: string, definition: SpawnStation): string | undefined {
+		if (!stationAgents) return undefined;
+		const wanted = spawnAgent(rail, station, definition);
+		const registered = stationAgents.agents.get(wanted.name);
+		if (runsAs(registered, wanted)) return undefined;
+		const named = (entries: string[]) => entries.find((entry) => entry.startsWith(`${wanted.name}: `))?.slice(wanted.name.length + 2);
+		const tools = (list: string[]) => list.join(", ") || "none";
+		const refused = named(stationAgents.refused);
+		const colliding = named(stationAgents.colliding);
+		const cause = registered
+			? `its tools changed since this session started (${tools(registered.tools)} → ${tools(wanted.tools)})`
+			: refused !== undefined
+				? `pi-subagents refused it: ${refused}`
+				: colliding !== undefined
+					? `it shares its agent name ${wanted.name} with another station (${colliding}), so neither was registered; rename one`
+					: "it was not registered when this session started";
+		return `station ${station} of rail ${rail} cannot run as its pi-subagents agent ${wanted.name}: ${cause}. /reload, then /rail resume; or set RAILS_SPAWN_VIA=child to run spawn stations as a child pi`;
 	}
 
 	/** The runtime agent a spawn station runs as: its tools, plus codemode when this session has it. */

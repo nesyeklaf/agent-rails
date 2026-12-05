@@ -1,5 +1,5 @@
 import type { AskStation, DriveStation, Rail, RunStation, SpawnStation, Station, ThinkStation, ToolStation } from "./define.ts";
-import type { CallRecord, JournalRecord, Usage } from "./journal.ts";
+import type { BegunStep, CallRecord, JournalRecord, Usage } from "./journal.ts";
 
 export type RunResult = { ok: boolean; code: number; stdout: string; stderr: string };
 export type AskQuestion = { text?: string; choices: (string | { label: string; description?: string })[]; comment?: boolean };
@@ -49,8 +49,8 @@ export type JourneyOptions = {
 	rail: Rail;
 	input: unknown;
 	replay: Map<number, CallRecord>;
-	/** Steps whose start is in the logbook. */
-	begun?: Set<number>;
+	/** Steps whose start is in the logbook, by sequence number. */
+	begun?: Map<number, BegunStep>;
 	/** Whether to run again a step that started and never finished; without an answer of yes the journey pauses. */
 	rerun?(info: StationInfo): Promise<boolean>;
 	executors: Executors;
@@ -90,15 +90,16 @@ export function createJourney(options: JourneyOptions) {
 		const mine = seq++;
 		const info: StationInfo = { journey: id, rail: rail.name, station, kind, seq: mine };
 		const logged = replay.get(mine);
+		const begun = options.begun?.get(mine);
+		const before = logged ?? begun;
+		if (before && (before.kind !== kind || before.station !== station))
+			throw new Error(`the rail changed since this journey started: step ${mine} was ${before.kind} ${before.station}, now ${kind} ${station}`);
 		if (logged) {
-			if (logged.kind !== kind || logged.station !== station) {
-				throw new Error(`the rail changed since this journey started: step ${mine} was ${logged.kind} ${logged.station}, now ${kind} ${station}`);
-			}
 			options.onStation?.(info, "replayed");
 			return logged.value as T;
 		}
 		try {
-			if (options.begun?.has(mine) && !(await options.rerun?.(info)))
+			if (begun && !(await options.rerun?.(info)))
 				throw new Paused(`step ${mine} (${kind} ${station}) started and never finished; resume to choose whether to run it again`);
 			await options.beforeStation?.(info);
 			options.onStation?.(info, "start");
