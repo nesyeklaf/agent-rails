@@ -57,10 +57,16 @@ export function installLease(pi: Pi, untilIdle: (ctx: Ctx) => Promise<void>, opt
 		for (const resolve of ready) resolve();
 	});
 
-	/** The open rail_step call, or a new one; steps asking at once share one request. The signal stops the wait. */
+	/** The open rail_step call, or a new one; steps asking at once share one request. The signal stops the wait.
+	 * An aborted request drops its waiter at once, so a rail_step call that comes later returns instead of holding a turn nobody releases. */
 	function acquire(ctx: Ctx, why: string, signal?: AbortSignal): Promise<Lease> {
 		if (held && !held.signal.aborted) return Promise.resolve(held);
-		pending ??= request(ctx, why, signal).finally(() => (pending = undefined));
+		if (!pending) {
+			const asked: Promise<Lease> = request(ctx, why, signal).finally(() => {
+				if (pending === asked) pending = undefined;
+			});
+			pending = asked;
+		}
 		if (!signal) return pending;
 		const stopped = stoppedBy(signal);
 		return Promise.race([pending, stopped.promise]).finally(stopped.dispose);
@@ -68,11 +74,15 @@ export function installLease(pi: Pi, untilIdle: (ctx: Ctx) => Promise<void>, opt
 
 	/** Asks the agent to call rail_step, once more if its turn ends without the call. */
 	async function request(ctx: Ctx, why: string, signal?: AbortSignal): Promise<Lease> {
+		let grant: ((lease: Lease) => void) | undefined;
+		const stopped = signal ? stoppedBy(signal) : undefined;
+		stopped?.promise.catch(() => {});
+		const stop = stopped ? [stopped.promise] : [];
 		try {
 			for (let attempt = 0; attempt < 2; attempt++) {
 				await untilIdle(ctx);
 				if (signal?.aborted) throw new Error("aborted");
-				const granted = new Promise<Lease>((resolve) => (waiting = resolve));
+				const granted = new Promise<Lease>((resolve) => (waiting = grant = resolve));
 				const ended = new Promise<"ended">((resolve) => settled.push(() => resolve("ended")));
 				let timer: ReturnType<typeof setTimeout> | undefined;
 				const unstarted = new Promise<"unstarted">((resolve) => {
@@ -81,9 +91,9 @@ export function installLease(pi: Pi, untilIdle: (ctx: Ctx) => Promise<void>, opt
 				});
 				lastError = "";
 				pi.sendUserMessage(`${why} Call ${STEP} now, with no arguments; the rail runs its next steps inside that call. End your turn when it returns.`);
-				const outcome = await Promise.race([granted, ended, unstarted]).finally(() => clearTimeout(timer));
+				const outcome = await Promise.race([granted, ended, unstarted, ...stop]).finally(() => clearTimeout(timer));
 				// A busy session started the turn after all; only an idle one dropped the prompt.
-				const settledOutcome = outcome === "unstarted" && !ctx.isIdle() ? await Promise.race([granted, ended]) : outcome;
+				const settledOutcome = outcome === "unstarted" && !ctx.isIdle() ? await Promise.race([granted, ended, ...stop]) : outcome;
 				if (settledOutcome === "unstarted")
 					throw new Paused(`pi started no turn for the ${STEP} request within ${startWithinMs / 1000}s; it refused the prompt (pi shows why: no model or no auth); /rail resume runs the step again`);
 				if (settledOutcome !== "ended") return settledOutcome;
@@ -92,7 +102,8 @@ export function installLease(pi: Pi, untilIdle: (ctx: Ctx) => Promise<void>, opt
 			}
 			throw new Error(`the agent did not call ${STEP}`);
 		} finally {
-			waiting = undefined;
+			if (waiting === grant) waiting = undefined;
+			stopped?.dispose();
 		}
 	}
 

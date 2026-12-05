@@ -378,7 +378,7 @@ test("with thinking on, a think step does not force the answer tool and still ch
  * pi with one rail of tool, think, ask, tool and drive. The fake agent calls rail_step when a message tells it to,
  * and its executeTool runs every tool_call handler first, as pi's does.
  */
-async function leaseHarness(railCode: string, tools = ["grep", "read"], active = tools, options: { hold?: boolean; inactive?: string[] } = {}) {
+async function leaseHarness(railCode: string, tools = ["grep", "read"], active = tools, options: { hold?: boolean; inactive?: string[]; lateFirstTurn?: boolean } = {}) {
 	const { default: rails } = await import("../src/index.ts");
 	const root = mkdtempSync(join(tmpdir(), "rail-lease-"));
 	const agent = join(root, "agent");
@@ -395,6 +395,9 @@ async function leaseHarness(railCode: string, tools = ["grep", "read"], active =
 	/** With options.hold, the agent's first turn asked for rail_step does not call it and lasts until ctx.abort(). */
 	let held = options.hold ?? false;
 	let abortTurn: (() => void) | undefined;
+	/** With options.lateFirstTurn, pi starts the first turn only when the test calls startLateTurn, as while it still validates the prompt. */
+	let late: string | undefined;
+	let deferFirst = options.lateFirstTurn ?? false;
 	const emit = (name: string, event: any, ctx?: any) => (handlers.get(name) ?? []).map((handler) => handler(event, ctx));
 	const toolCtx = {
 		async executeTool(name: string, args: any) {
@@ -418,7 +421,7 @@ async function leaseHarness(railCode: string, tools = ["grep", "read"], active =
 		if (text.includes("rail_step")) {
 			events.push("rail_step called");
 			const result = await toolsByName.get("rail_step").execute("step-1", {}, new AbortController().signal, undefined, { ...ctx, ...toolCtx });
-			events.push(`rail_step returned${result.terminate ? " (terminate)" : ""}`);
+			events.push(`rail_step returned${result.terminate ? " (terminate)" : ""}${result.isError ? ` (error: ${result.content[0].text})` : ""}`);
 		} else events.push(`brief: ${text.split("\n")[0]}`);
 		idle = true;
 		emit("agent_settled", {}, ctx);
@@ -427,7 +430,12 @@ async function leaseHarness(railCode: string, tools = ["grep", "read"], active =
 		on: (event: string, handler: (event: any, ctx: any) => unknown) => handlers.set(event, [...(handlers.get(event) ?? []), handler]),
 		registerTool: (tool: any) => toolsByName.set(tool.name, tool),
 		registerCommand: (name: string, options: any) => commands.set(name, options),
-		sendUserMessage: (text: string) => setTimeout(() => void agentTurn(text), 0),
+		sendUserMessage: (text: string) => {
+			if (deferFirst) {
+				deferFirst = false;
+				late = text;
+			} else setTimeout(() => void agentTurn(text), 0);
+		},
 		sendMessage: (message: { content: string }) => events.push(`message: ${message.content}`),
 		appendEntry: (customType: string, data: unknown) => entries.push({ type: "custom", customType, data }),
 		exec: async () => ({ stdout: "", stderr: "", code: 0 }),
@@ -464,7 +472,8 @@ async function leaseHarness(railCode: string, tools = ["grep", "read"], active =
 		for (let i = 0; i < 200 && !done(); i++) await new Promise((r) => setTimeout(r, 10));
 		assert.ok(done(), `timed out; events: ${events.join(" | ")}`);
 	};
-	return { command: (args: string) => commands.get("rail").handler(args, ctx), on: pi.on, events, notices, entries, restore, until };
+	const startLateTurn = () => late !== undefined && agentTurn(late);
+	return { command: (args: string) => commands.get("rail").handler(args, ctx), on: pi.on, events, notices, entries, restore, until, startLateTurn, hasLateTurn: () => late !== undefined };
 }
 
 const TRACE = `export default rail({ description: "Trace.", stations: {
@@ -586,6 +595,46 @@ test("/rail abort while the rail waits for rail_step stops the journey and no to
 		await new Promise((r) => setTimeout(r, 50));
 		assert.deepEqual(h.events.filter((e) => e.startsWith("executeTool") || e === "rail_step called"), []);
 		assert.match(h.events.find((e) => e.startsWith("message: [rail trace")) ?? "", /aborted/);
+	} finally {
+		h.restore();
+	}
+});
+
+/** /rail abort before pi starts the turn that asks for rail_step, so ctx.abort() has no turn to abort; then the turn starts. */
+async function abortBeforeTurn(h: Awaited<ReturnType<typeof leaseHarness>>) {
+	await h.command("trace");
+	await h.until(h.hasLateTurn);
+	await h.command("abort");
+	await h.until(() => h.events.some((e) => e.startsWith("message: [rail trace")));
+	const turn = h.startLateTurn();
+	const hung = new Promise<"hung">((resolve) => setTimeout(() => resolve("hung"), 500));
+	assert.notEqual(await Promise.race([turn, hung]), "hung", `rail_step held the turn open; events: ${h.events.join(" | ")}`);
+}
+
+test("/rail abort before the rail_step turn starts makes the late rail_step call return at once with no rail step waiting, and no tool runs", async () => {
+	const h = await leaseHarness(TRACE, ["grep", "read"], ["grep", "read"], { lateFirstTurn: true });
+	try {
+		await abortBeforeTurn(h);
+		assert.ok(h.events.includes("rail_step returned (error: No rail step waits for rail_step now.)"), h.events.join(" | "));
+		assert.deepEqual(h.events.filter((e) => e.startsWith("executeTool")), []);
+		assert.match(h.events.find((e) => e.startsWith("message: [rail trace")) ?? "", /aborted/);
+	} finally {
+		h.restore();
+	}
+});
+
+test("after /rail abort before the rail_step turn started, a new journey's tool step gets a fresh rail_step call and runs", async () => {
+	const h = await leaseHarness(TRACE, ["grep", "read"], ["grep", "read"], { lateFirstTurn: true });
+	try {
+		await abortBeforeTurn(h);
+		const before = h.events.length;
+		await h.command("trace");
+		await h.until(() => h.events.slice(before).some((e) => e.startsWith("message: [rail trace")));
+		assert.deepEqual(
+			h.events.slice(before).filter((e) => e.startsWith("rail_step") || e.startsWith("executeTool")),
+			["rail_step called", "executeTool grep", "executeTool read", "rail_step returned (terminate)"],
+		);
+		assert.match(h.events.slice(before).find((e) => e.startsWith("message: [rail trace")) ?? "", /done/);
 	} finally {
 		h.restore();
 	}
