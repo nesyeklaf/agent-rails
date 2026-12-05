@@ -20,7 +20,7 @@ import { type SkillRef, stationPrompt, SUBMIT } from "../prompt.ts";
 import { findRail, listRails, type RailRoot } from "../registry.ts";
 import { check, coerce, type JsonSchema, parseAnswer } from "../schema.ts";
 import { baseName, inside } from "../session.ts";
-import type { Answer, CheckedRail, JourneyLog, View, ViewActivity } from "./view.ts";
+import type { Answer, CheckedRail, JourneyLog, SpawnBrief, SpawnDone, View, ViewActivity } from "./view.ts";
 
 export type HookEvent = "pre" | "stop" | "prompt" | "session";
 
@@ -34,6 +34,8 @@ export type HookInput = {
 	source?: string;
 	tool_name?: string;
 	tool_input?: Record<string, unknown>;
+	/** PreToolUse inside a subagent: its id. */
+	agent_id?: string;
 	last_assistant_message?: string;
 	/** `hook.ts answer`: what followed /rails:rail, such as `check rfc`. */
 	args?: string;
@@ -135,9 +137,15 @@ type ResumeRecord = { t: "resume"; journey: string; seq: number; at: string };
  * prompt, not /rails:rail): until the step goes on, the turns are the owner's, so no tool limit, nudge or failure.
  */
 type AsideRecord = { t: "aside"; journey: string; seq: number; at: string };
+/**
+ * A spawn station's subagent runs as a native Claude Code subagent, which the rails-ui module started: `agent` is
+ * its id, `attempt` 1 or 2. A retry follows a value the station's schema refused, with the reason.
+ */
+type AgentRecord = { t: "agent"; journey: string; seq: number; agent: string; attempt: number; tools: string[]; at: string };
+type RetryRecord = { t: "retry"; journey: string; seq: number; problem: string; at: string };
 /** The end of a journey left to the rails-ui module's prompt, and that prompt's arrival. */
 type HeldRecord = { t: "held" | "told"; journey: string; at: string };
-type LogRecord = JournalRecord | ShownRecord | NudgeRecord | GiveUpRecord | HeldRecord | DeniedRecord | StallRecord | ResumeRecord | AsideRecord;
+type LogRecord = JournalRecord | ShownRecord | NudgeRecord | GiveUpRecord | HeldRecord | DeniedRecord | StallRecord | ResumeRecord | AsideRecord | AgentRecord | RetryRecord;
 
 /**
  * A station whose tool limit blocked this many calls and that ends without its value pauses instead of failing: the
@@ -149,7 +157,7 @@ export const STALL_AFTER = 3;
 type Waiting =
 	| { kind: "drive"; journey: string; station: string; seq: number; prompt: string; tools: string[]; output?: JsonSchema; shown: boolean; nudged: boolean; denied: string[]; stalled?: string; aside: boolean; asides: number }
 	| { kind: "ask"; journey: string; station: string; seq: number; title: string; question: AskQuestion; shown: boolean; aside: boolean; asides: number }
-	| { kind: "run" | "spawn"; journey: string; station: string; seq: number; aside: boolean; asides: number };
+	| { kind: "run" | "spawn"; journey: string; station: string; seq: number; aside: boolean; asides: number; spawns?: SpawnBrief[] };
 type State = { kind: "none" } | { kind: "ended"; rail: Rail; end: EndRecord } | Waiting;
 
 type PreOutput = { hookSpecificOutput: { hookEventName: "PreToolUse"; permissionDecision: "allow" | "deny"; permissionDecisionReason: string } };
@@ -171,6 +179,9 @@ export function createHost(input: HookInput, env: Env) {
 	const asking = book.replace(/\.jsonl$/, ".asking");
 	/** The running subagent's output, one JSON event per line (claude -p --output-format stream-json), for `view`. */
 	const spawning = book.replace(/\.jsonl$/, ".spawn.jsonl");
+	/** Present when the rails-ui module runs spawn stations as native background subagents; else the stop runs claude -p. */
+	const nativeMark = book.replace(/\.jsonl$/, ".native");
+	const native = () => existsSync(nativeMark);
 	const roots = claudeRoots(env);
 	let skillCache: Map<string, SkillRef> | undefined;
 	const installed = () => (skillCache ??= env.skills ?? claudeSkills(env));
@@ -226,6 +237,18 @@ export function createHost(input: HookInput, env: Env) {
 			throw new Paused(`station ${w.station} waits`);
 		};
 		const skills = installed();
+		const spawns: SpawnBrief[] = [];
+		/** What the module needs to start the station's subagent, the attempt it is at, and its agent once started. */
+		const spawnBrief = (rail: Rail, station: SpawnStation, info: StationInfo, vars: Record<string, unknown>, skills: Map<string, SkillRef>): SpawnBrief => {
+			const retries = mine.filter((r): r is RetryRecord => r.t === "retry" && r.seq === info.seq);
+			const attempt = retries.length + 1;
+			const own = mine.filter((r) => "seq" in r && r.seq === info.seq);
+			const since = own.slice(own.findLastIndex((r) => r.t === "resume") + 1);
+			const agent = since.findLast((r): r is AgentRecord => r.t === "agent" && r.attempt === attempt)?.agent;
+			const problem = retries.at(-1)?.problem;
+			const prompt = stationPrompt(rail, station, info, vars, { skills, answerBy: "text", cwd: env.project }) + (problem ? `\n\nYour last answer was rejected: ${problem}. Answer again.` : "");
+			return { seq: info.seq, rail: rail.name, station: info.station, prompt, tools: claudeTools(station.tools), attempt, ...(agent ? { agent } : {}) };
+		};
 		const executors: Executors = {
 			async drive(station: DriveStation, info: StationInfo, vars) {
 				const failed = gaveUp(info.seq);
@@ -237,6 +260,13 @@ export function createHost(input: HookInput, env: Env) {
 				return wait({ kind: "drive", journey: info.journey, station: info.station, seq: info.seq, prompt, tools: station.tools, output: station.output, shown: has("shown", info.seq), nudged: has("nudge", info.seq), denied, ...(stalled ? { stalled } : {}), ...asideOf(info.seq) });
 			},
 			async spawn(station: SpawnStation, info, vars) {
+				const failed = gaveUp(info.seq);
+				if (failed) throw new Error(failed.error);
+				if (native()) {
+					// Parallel spawns (Promise.all) all reach here before the journey stops: each joins the list.
+					spawns.push(spawnBrief(rail, station, info, vars, skills));
+					return wait({ kind: "spawn", journey: info.journey, station: info.station, seq: info.seq, ...asideOf(info.seq), spawns });
+				}
 				if (!execute) return wait({ kind: "spawn", journey: info.journey, station: info.station, seq: info.seq, ...asideOf(info.seq) });
 				return spawnStation(rail, station, info, vars, skills);
 			},
@@ -553,6 +583,8 @@ export function createHost(input: HookInput, env: Env) {
 					if (!state.shown) add({ t: "shown", journey: state.journey, seq: state.seq, at: now() });
 					return context(`${resumed} Show the owner this question unchanged, then end your turn; their next message answers it:\n\n${askText(state)}`);
 				}
+				// Native subagents start again: one of the session before may be gone, a late answer of it no longer counts.
+				for (const spawn of state.kind === "spawn" ? (state.spawns ?? []) : []) if (spawn.agent) add({ t: "resume", journey: state.journey, seq: spawn.seq, at: now() });
 				return context(`${resumed} End your turn now; the rail continues.`);
 			}
 			if (open()) return show(`A journey is running in this session (${open()?.start.journey}); it has to end before another starts.`);
@@ -582,6 +614,15 @@ export function createHost(input: HookInput, env: Env) {
 		const name = baseName(input.tool_name ?? "");
 		const args = input.tool_input ?? {};
 		if (name === "rail_board") return board(args);
+		// A native spawn station's subagent keeps to its station's tools, and writes stay in the project.
+		const ours = input.agent_id ? agentRecord(input.agent_id) : undefined;
+		if (ours) {
+			if (!ALWAYS.has(name) && !ours.tools.includes(name)) return deny(`This subagent's station does not allow ${input.tool_name}. Allowed: ${ours.tools.join(", ") || "none"}.`);
+			const target = args.file_path ?? args.notebook_path;
+			if (WRITERS.has(name) && typeof target === "string" && !inside(env.project, target))
+				return deny(`This subagent writes only inside the working directory ${env.project}; ${target} is outside it. Use a path inside it.`);
+			return undefined;
+		}
 		const state = await advance(false);
 		if (name === SUBMIT) {
 			if (state.kind !== "drive" || !state.shown || !state.output) return deny("No rail station expects a value now.");
@@ -697,6 +738,8 @@ export function createHost(input: HookInput, env: Env) {
 				if (existsSync(drawn)) return undefined;
 				return { systemMessage: `${askText(state)}\nAnswer with your next message.` };
 			}
+			// The module runs native spawns in the background; the turn may end meanwhile.
+			if (state.kind === "spawn" && native()) return undefined;
 			throw new Error(`station ${state.station} did not run`);
 		}
 		return { systemMessage: "rails: the journey took more than 200 steps in one stop" };
@@ -724,8 +767,8 @@ export function createHost(input: HookInput, env: Env) {
 		const number = /^(\d+)\b/.exec(said)?.[1];
 		const choice = (number ? labels[Number(number) - 1] : undefined) ?? labels.find((label) => said.toLowerCase().startsWith(label.toLowerCase()));
 		if (state.kind !== "ask" || !state.shown || !choice) {
-			// The module's own prompt between steps is not the owner talking.
-			if (MODULE_PROMPT.test(said)) return undefined;
+			// The module's own prompt between steps is not the owner talking: it only lets the stop move the rail on.
+			if (MODULE_PROMPT.test(said)) return { hookSpecificOutput: { hookEventName: "UserPromptSubmit", additionalContext: "The rail continues when your turn ends. End your turn now." } };
 			add({ t: "aside", journey: state.journey, seq: state.seq, at: now() });
 			trace(`aside at ${state.station}`);
 			return { hookSpecificOutput: { hookEventName: "UserPromptSubmit", additionalContext: asideText(state, open()?.start.rail ?? "") } };
@@ -780,6 +823,7 @@ export function createHost(input: HookInput, env: Env) {
 		const place = { index: order.indexOf(state.station) + 1, total: order.length };
 		const at = { kind: state.kind, ...base, station: state.station, seq: state.seq, since, place, ...(state.asides ? { asides: state.asides } : {}), ...(state.aside ? { aside: true as const } : {}) };
 		if (state.kind === "spawn") {
+			if (state.spawns?.length) return { ...at, background: state.spawns.length };
 			const activity = spawnActivity();
 			return activity ? { ...at, activity } : at;
 		}
@@ -821,7 +865,71 @@ export function createHost(input: HookInput, env: Env) {
 		return view();
 	}
 
-	return { pre, stop, prompt, session, view, attach, ask, answer, book };
+	/** The open journey's record of a native subagent this module started, by agent id. */
+	function agentRecord(agent: string): AgentRecord | undefined {
+		return open()?.mine.findLast((r): r is AgentRecord => r.t === "agent" && r.agent === agent);
+	}
+
+	/** The spawn stations that wait for a native subagent: each with its brief, its attempt, and its agent once started. */
+	async function pendingSpawns(): Promise<SpawnBrief[]> {
+		if (!native()) return [];
+		const state = await advance(false, false);
+		return state.kind === "spawn" ? (state.spawns ?? []) : [];
+	}
+
+	/** The module started a station's subagent. */
+	async function started(args: { seq: number; agent: string; attempt: number }) {
+		const current = open();
+		const brief = (await pendingSpawns()).find((b) => b.seq === args.seq);
+		if (!current || !brief) return;
+		add({ t: "agent", journey: current.start.journey, seq: args.seq, agent: args.agent, attempt: args.attempt, tools: brief.tools, at: now() });
+		trace(`agent ${args.agent} for #${args.seq}`);
+	}
+
+	/**
+	 * A native subagent's run ended with its answer: the station's value, a retry with the reason, or the station gives up
+	 * after the second attempt. When the journey ends with it, the end is held for the module's prompt.
+	 */
+	async function spawnDone(args: { agent: string; answer: string; failed?: boolean }): Promise<SpawnDone> {
+		const record = agentRecord(args.agent);
+		if (!record) return { kind: "ignored" };
+		const brief = (await pendingSpawns()).find((b) => b.seq === record.seq);
+		if (!brief || brief.agent !== args.agent) return { kind: "ignored" };
+		const rail = findRail(env.project, brief.rail, true, roots);
+		const station = rail.stations[brief.station] as SpawnStation;
+		let problem = args.failed ? "its run ended without an answer" : "";
+		let value: unknown;
+		if (!problem && !station.output) value = { said: args.answer };
+		else if (!problem && station.output) {
+			const parsed = parseAnswer(args.answer);
+			value = parsed === undefined ? undefined : coerce(parsed, station.output);
+			problem = value === undefined ? "it held no JSON value" : (check(value, station.output) ?? "");
+		}
+		if (!problem) {
+			add({ t: "call", journey: record.journey, seq: record.seq, kind: "spawn", station: brief.station, value, at: now() });
+			trace(`spawn ${brief.station} done (native)`);
+			const next = await advance(false);
+			if (next.kind === "ended" && "decision" in endText(next)) add({ t: "held", journey: record.journey, at: now() });
+			return { kind: "done" };
+		}
+		if (brief.attempt < 2) {
+			add({ t: "retry", journey: record.journey, seq: record.seq, problem, at: now() });
+			return { kind: "retry", problem };
+		}
+		add({ t: "giveup", journey: record.journey, seq: record.seq, error: `subagent of station ${brief.station} gave no valid value: ${problem}`, at: now() });
+		await advance(false);
+		return { kind: "failed", problem };
+	}
+
+	/** The module can run spawn stations as native subagents (`on`), or no longer can (`off`): the stop runs them again. */
+	function nativeSwitch(on: boolean) {
+		mkdirSync(join(env.dataDir, "journeys"), { recursive: true });
+		if (on) writeFileSync(nativeMark, now());
+		else rmSync(nativeMark, { force: true });
+		trace(`native spawns ${on ? "on" : "off"}`);
+	}
+
+	return { pre, stop, prompt, session, view, attach, ask, answer, book, pendingSpawns, started, spawnDone, nativeSwitch };
 }
 
 /** Denied tool names with their counts, most frequent first: `REPL ×3, Bash`. */
@@ -857,6 +965,16 @@ export type { View } from "./view.ts";
 export async function view(input: HookInput, env: Env, command: "view" | "attach" | "asking" = "view"): Promise<View> {
 	const host = createHost(input, env);
 	return command === "attach" ? host.attach() : command === "asking" ? host.ask() : host.view();
+}
+
+/** `hook.ts spawns|spawned|spawn-done|native`: the rails-ui module runs spawn stations as native subagents (input.args: JSON). */
+export async function agents(input: HookInput, env: Env, command: "spawns" | "spawned" | "spawn-done" | "native"): Promise<unknown> {
+	const host = createHost(input, env);
+	const args = input.args ? JSON.parse(input.args) : {};
+	if (command === "spawns") return host.pendingSpawns();
+	if (command === "spawned") return await host.started(args), {};
+	if (command === "spawn-done") return host.spawnDone(args);
+	return host.nativeSwitch(args.on !== false), {};
 }
 
 /** `hook.ts answer`: `/rails:rail list|check|log|abort` as data for the rails-ui module (input.args). */

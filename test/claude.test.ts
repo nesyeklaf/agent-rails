@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { answer, type Env, type HookEvent, type HookInput, type HookOutput, handle, view } from "../src/claude/host.ts";
+import { agents, answer, type Env, type HookEvent, type HookInput, type HookOutput, handle, view } from "../src/claude/host.ts";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 process.env.RAILS_SANDBOX = "off";
@@ -185,6 +185,114 @@ test("rejected values and a few blocked calls do not pause a station", async () 
 	await tool("Wrapper");
 	await tool("Wrapper");
 	assert.match(reasonOf(await hook("stop", { last_assistant_message: "seven" })), /without its value\. Call rail_submit now/, "below the threshold the nudge comes as before");
+});
+
+test("with native subagents, the stop leaves a spawn station to the module, which starts, retries and finishes it", async () => {
+	const { base, env, hook, tool, project } = setup();
+	const input = { session_id: "s1", cwd: project };
+	const call = (command: "spawns" | "spawned" | "spawn-done" | "native", args: unknown = {}) => agents({ ...input, args: JSON.stringify(args) }, env, command);
+	await view(input, env, "attach");
+	await call("native", { on: true });
+	await tool(BOARD, { rail: "proto", input: { topic: "tea" } });
+	await hook("stop");
+	await hook("prompt", { prompt: "Next station: proto › plan" });
+	await tool(SUBMIT, { value: { steps: ["boil"] } });
+	await hook("stop");
+	await hook("prompt", { prompt: "Next station: proto › write" });
+	await tool(SUBMIT, { value: { path: "NOTES.md" } });
+	assert.equal(await hook("stop"), undefined, "the command runs, then the turn ends while the subagent is the module's");
+	assert.throws(() => readFileSync(join(base, "child-args")), "no claude -p");
+	const waiting = await view(input, env);
+	assert.deepEqual(waiting.kind === "spawn" && { station: waiting.station, background: waiting.background }, { station: "review", background: 1 });
+
+	const [brief] = (await call("spawns")) as { seq: number; prompt: string; tools: string[]; attempt: number; agent?: string }[];
+	assert.deepEqual({ seq: brief?.seq, tools: brief?.tools, attempt: brief?.attempt, agent: brief?.agent }, { seq: 3, tools: ["Read"], attempt: 1, agent: undefined });
+	assert.match(brief?.prompt ?? "", /Review NOTES\.md\./);
+	await call("spawned", { seq: 3, agent: "a1", attempt: 1 });
+	assert.equal(((await call("spawns")) as { agent?: string }[])[0]?.agent, "a1");
+
+	const sub = (name: string, args: Record<string, unknown> = {}) => hook("pre", { tool_name: name, tool_input: args, agent_id: "a1" });
+	assert.equal(await sub("Read", { file_path: join(project, "NOTES.md") }), undefined, "the subagent's own calls pass the main station's gate");
+	assert.match(reasonOf(await sub("Bash", { command: "ls" })), /does not allow Bash\. Allowed: Read/);
+	assert.equal(await sub("REPL", { code: "1" }), undefined);
+	assert.match(reasonOf(await hook("pre", { tool_name: "Read", tool_input: {}, agent_id: "other" })), /continues when your turn ends/, "an agent the rail did not start is not the station's");
+
+	assert.deepEqual(await call("spawn-done", { agent: "zz", answer: "{}" }), { kind: "ignored" });
+	assert.deepEqual(await call("spawn-done", { agent: "a1", answer: "Looks fine." }), { kind: "retry", problem: "it held no JSON value" });
+	const [again] = (await call("spawns")) as { attempt: number; prompt: string; agent?: string }[];
+	assert.deepEqual({ attempt: again?.attempt, agent: again?.agent }, { attempt: 2, agent: undefined });
+	assert.match(again?.prompt ?? "", /Your last answer was rejected: it held no JSON value\. Answer again\./);
+	await call("spawned", { seq: 3, agent: "a2", attempt: 2 });
+	assert.deepEqual(await call("spawn-done", { agent: "a1", answer: '{"ok": true, "why": "late"}' }), { kind: "ignored" }, "the first attempt's late answer does not count");
+	assert.deepEqual(await call("spawn-done", { agent: "a2", answer: 'Fine.\n{"ok": true, "why": "three lines"}' }), { kind: "done" });
+
+	assert.equal((await view(input, env)).kind, "ask");
+	assert.match(reasonOf(await hook("prompt", { prompt: "Next station: proto › approve" })), /End your turn now/);
+	assert.equal(await hook("stop"), undefined, "the module asks the question");
+	assert.match(reasonOf(await hook("prompt", { prompt: "/rails:rail log" })), /#3 spawn review → \{"ok":true,"why":"three lines"\}/);
+});
+
+test("with native subagents, resume starts a station's subagent again, and the old one's answer no longer counts", async () => {
+	const { env, hook, tool, project } = setup();
+	const input = { session_id: "s1", cwd: project };
+	const call = (command: "spawns" | "spawned" | "spawn-done" | "native", args: unknown = {}) => agents({ ...input, args: JSON.stringify(args) }, env, command);
+	await view(input, env, "attach");
+	await call("native", { on: true });
+	await tool(BOARD, { rail: "proto", input: { topic: "tea" } });
+	await hook("stop");
+	await hook("prompt", { prompt: "Next station: proto › plan" });
+	await tool(SUBMIT, { value: { steps: ["boil"] } });
+	await hook("stop");
+	await hook("prompt", { prompt: "Next station: proto › write" });
+	await tool(SUBMIT, { value: { path: "NOTES.md" } });
+	await hook("stop");
+	await call("spawned", { seq: 3, agent: "a1", attempt: 1 });
+	assert.match(reasonOf(await hook("prompt", { prompt: "/rails:rail resume" })), /End your turn now/);
+	assert.equal(((await call("spawns")) as { agent?: string }[])[0]?.agent, undefined);
+	assert.deepEqual(await call("spawn-done", { agent: "a1", answer: '{"ok": true, "why": "old"}' }), { kind: "ignored" });
+	await call("spawned", { seq: 3, agent: "b1", attempt: 1 });
+	assert.deepEqual(await call("spawn-done", { agent: "b1", answer: '{"ok": true, "why": "new"}' }), { kind: "done" });
+});
+
+test("with native subagents, parallel spawns start together, and a second bad answer fails the station", async () => {
+	const { env, hook, tool, project } = setup();
+	const input = { session_id: "s1", cwd: project };
+	const call = (command: "spawns" | "spawned" | "spawn-done" | "native", args: unknown = {}) => agents({ ...input, args: JSON.stringify(args) }, env, command);
+	mkdirSync(join(project, ".claude", "rails", "pair"), { recursive: true });
+	writeFileSync(
+		join(project, ".claude", "rails", "pair", "rail.js"),
+		`export default rail({ description: "Two lenses.", modelInvocation: true, input: {}, stations: { a: spawn("a", { tools: ["read"], output: { ok: "bool" } }), b: spawn("b", { tools: ["read", "grep"] }) }, async run(j) { const [a, b] = await Promise.all([j.spawn("a"), j.spawn("b")]); return { a, b }; } });\n`,
+	);
+	writeFileSync(join(project, ".claude", "rails", "pair", "briefs.md"), "## a\n\nLens a.\n\n## b\n\nLens b.\n");
+	await view(input, env, "attach");
+	await call("native", { on: true });
+	await tool(BOARD, { rail: "pair", input: {} });
+	assert.equal(await hook("stop"), undefined);
+	const briefs = (await call("spawns")) as { seq: number; station: string; tools: string[] }[];
+	assert.deepEqual(briefs.map((b) => [b.seq, b.station, b.tools]), [[0, "a", ["Read"]], [1, "b", ["Read", "Grep"]]]);
+	await call("spawned", { seq: 0, agent: "x", attempt: 1 });
+	await call("spawned", { seq: 1, agent: "y", attempt: 1 });
+	assert.deepEqual(await call("spawn-done", { agent: "y", answer: "b says hi" }), { kind: "done" });
+	assert.deepEqual(((await call("spawns")) as { station: string }[]).map((b) => b.station), ["a"], "b is done, a still runs");
+	assert.equal((await call("spawn-done", { agent: "x", answer: "no" }) as { kind: string }).kind, "retry");
+	await call("spawned", { seq: 0, agent: "x2", attempt: 2 });
+	assert.deepEqual(await call("spawn-done", { agent: "x2", answer: "still no", failed: false }), { kind: "failed", problem: "it held no JSON value" });
+	const ended = await view(input, env);
+	assert.deepEqual(ended.kind === "ended" && { outcome: ended.outcome, error: ended.error }, { outcome: "failed", error: "subagent of station a gave no valid value: it held no JSON value" });
+});
+
+test("with native subagents off again, the stop runs the subagent itself", async () => {
+	const { base, env, hook, tool, project } = setup();
+	const input = { session_id: "s1", cwd: project };
+	await agents({ ...input, args: JSON.stringify({ on: true }) }, env, "native");
+	await agents({ ...input, args: JSON.stringify({ on: false }) }, env, "native");
+	await tool(BOARD, { rail: "proto", input: { topic: "tea" } });
+	await hook("stop");
+	await tool(SUBMIT, { value: { steps: ["boil"] } });
+	await hook("stop");
+	await tool(SUBMIT, { value: { path: "NOTES.md" } });
+	assert.match(reasonOf(await hook("stop")), /Review: three lines/);
+	assert.match(readFileSync(join(base, "child-args"), "utf8"), /--tools Read/);
 });
 
 test("view says where the journey stands for the rails-ui module, and writes nothing", async () => {
