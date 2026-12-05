@@ -4,6 +4,8 @@
 - Epic: [SDLC rails](epic-sdlc-rails.md)
 - Decision: [ADR-0006](../decisions/0006-a-rail-carries-its-skills.md)
 
+Status: done 2026-12-05, commits `bb4c7c5`, `a8f7245`, `1277593`, checked by two gpt-6.2-sol review rounds (round 1: 2 P0 and 4 P1, all fixed; round 2: 1 P0 and 2 P1 fixed, one finding dismissed: a known-empty skill list in pi now reports a missing skill in `/rail check`, which is correct) and by the lead rerunning the repros. AC1 to AC6 in tests (243/243). AC7 observed in a real pi session: `/rail check rfc` shows all 14 skills bundled with the owner's skills switched off, and `/rail rfc` ran its first station. AC8 observed twice in a real Claude Code session: a drive and a native spawn both answered with a word that exists only in the rail's bundled skill. Open: in Claude Code a spawn station that has not started still gets an edited `briefs.md` or skill mid-journey (drive stations pause); a `skills` entry that is itself a link bundles nothing instead of failing.
+
 As someone who runs a rail, I want it to bring the skills its stations name, so that it starts and behaves the same whatever skills my session has loaded.
 
 Found 2026-12-05: the rfc rail did not start in the owner's pi session because 9 of its 14 skills were not loaded, although all were on disk.
