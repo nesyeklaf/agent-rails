@@ -102,6 +102,61 @@ A throwaway extension, run in real pi 1.8.0 with `anthropic/claude-haiku-5-5` (D
 - Without pi-subagents, the register request comes back without `result`: nobody owns the event, and the child pi stays the fallback.
 - Foreground children load no ambient extensions. They get MCP servers only from Pi's `mcp.json` or from required child extensions; a station that needs another extension's MCP server has to run as a background child.
 
+## Tool map: what the spike found
+
+A throwaway probe for the [tool-map spike](2-plan/backlog/story-tool-map-spike.md), run outside the repo in December 2026: pi 1.8.0, pi-subagents 0.90.0 (`bee7e4b9`), pi's example `subagent` extension from the pi 1.8.0 package, `anthropic/claude-haiku-5-5` with thinking off. The extension `probe.ts` dumped `pi.getAllTools()` and `pi.getActiveTools()` from a command. A 20-line stdio MCP server offered one tool, `echo_upper(text, times?)`, twice: from the project's `.pi/mcp.json` as server `echo`, and registered by the probe with `pi.registerMcpServer("echo-ext", …)`.
+
+```bash
+pi --no-session --no-extensions -e builtin:mcp -e builtin:codemode -e <pi-subagents>/index.ts -e probe.ts -p /probe-dump   # 14 tools
+pi --no-session -e probe.ts -p /probe-dump                                                                                 # the full user setup: 45 tools
+```
+
+**What `getAllTools()` returns.** It returns every registered tool, active or not, hidden ones included. Each tool has `name`, `description`, `parameters` (JSON Schema), `promptGuidelines`, `exposure` (`direct`, `model-only`, `deferred`, `codemode`, `hidden`) and `sourceInfo`. MCP tools also have `namespace` and `annotations`. `getActiveTools()` gives names only. Trimmed:
+
+```
+read                       active  direct      builtin:read
+powershell                 -       direct      builtin:powershell
+subagent                   active  direct      git:github.com/nicobailon/pi-subagents  …/pi-subagents/index.ts
+subagent_launch            -       deferred    git:github.com/nicobailon/pi-subagents
+mcp__echo__echo_upper      -       deferred    builtin:mcp  namespace mcp__echo, aliases [echo], "echo server from the project mcp.json"
+mcp__echo_ext__echo_upper  -       deferred    builtin:mcp  namespace mcp__echo_ext
+codemode                   active  model-only  builtin:codemode
+```
+
+- MCP tools are in the list as `mcp__<server>__<tool>`; a `-` in a server name becomes `_`. `parameters` is the server's `inputSchema`, and `readOnlyHint` shows up in `annotations`. MCP tools are `deferred` and inactive by default. They appear only after their server connects; the probe waited for them (under a second here).
+- Telling the source: `sourceInfo.source` names the package (`git:…`, `npm:…` or a local path) and `sourceInfo.path` names the file. Built-in tools say `builtin:<tool>`. Every MCP tool says `builtin:mcp`, so the server comes from `namespace` (name, aliases, description, instructions). `pi.getMcpServers()` names the extension that registered a server.
+- A name can mislead: in the full setup, pi-claude-code-use adds `mcp__subagents__subagent`, `mcp__rails__rail_board` and 18 more. These are proxies sourced from that package, not MCP tools.
+- A schema can be opaque: pi-subagents' `subagent` declares only `{ args: object }` with `additionalProperties: true`. Its real fields are documented only in its guide and docs. The example extension and the MCP tools declare full schemas.
+- Two extensions cannot both register `subagent`. Loading pi-subagents and the example extension together stops pi with `Tool "subagent" conflicts with …`, in either order.
+- Reading leaves the prompt alone. In a two-turn haiku run, the probe called `getAllTools()` 20 times at each `turn_start`. Compared with a run without those calls, the system prompt and tool list sent to the provider hashed the same (`f7ec066a6640`, `cd113a996fe8`), and the second turn read 14,025 cached tokens in both.
+- `pi.getSettings()` returns unknown keys too. A `railsToolMap` key in the project's `.pi/settings.json` came back merged with the user's settings (project wins), but nothing says which file a value came from. Project settings load only in trusted projects (pi's `docs/configuration.md`).
+- A tool's `execute()` ran the deferred MCP tool with `ctx.executeTool("mcp__echo__echo_upper", { text: "hi", times: 2 })`. It returned `HIHI` with `details: { server, tool }` and passed the probe's `tool_call` handler, which blocked a second call (`isError`, "probe guard"). pi refused wrong arguments before the call: "text: missing; times: expected integer, got string".
+
+**Subagent tools compared.** Each ran once from `pi -p` with haiku and the task "Reply with the word pong and nothing else.". The agent was `echo-haiku` in the project's `.pi/agents/echo-haiku.md`, with `tools: read` and `model: anthropic/claude-haiku-5-5`.
+
+| | pi-subagents `subagent` | pi's example `subagent` | plain child `pi` |
+|---|---|---|---|
+| Parameters | declares `{ args }`; reads `agent, task, cwd, context, model, async, output, label, worktree, workflow, action, id, message` at top level or in `args`, the rest (`outputSchema`, `skill`, `acceptance`, `timeoutMs`, …) under `options` | `agent, task`; `tasks[]` (parallel); `chain[]` (sequential, `{previous}`); `agentScope` (`user` by default); `confirmProjectAgents`; `cwd` | flags: `-p`, `--mode json`, `--model`, `--thinking`, `--tools`, `--append-system-prompt`, `--no-session`, `--no-extensions` |
+| Task | `task` | `task`, sent as "Task: …" | the prompt argument |
+| Model | per call `model: "provider/id[:thinking]"`, else the agent file, else settings | only the agent file's `model`, else the parent's model and thinking | `--model`, `--thinking` |
+| Tools | only the agent file or `subagents.agentOverrides`; no per-call field | only the agent file's `tools`, passed as `--tools` | `--tools` |
+| cwd | `cwd` | `cwd`, relative to the session's | the process's |
+| Agents | builtin < package < `~/.pi/agent/agents` < `.pi/agents`; project wins and is ignored in an untrusted project | `~/.pi/agent/agents` and the nearest `.pi/agents`, by `agentScope`; asks before project agents when there is a UI | none; the system prompt comes by flag |
+| Sync or async | background by default; with `async: false` the call returned the answer | blocks until the child ends | the caller waits for the process |
+| First call | returns the guide and holds the launch: "Not launched yet: this is the session's first subagent call…"; the same call again ran it | runs at once | - |
+| Answer | `content`: "Run fan-out: 1/64 used…\npong\nMission: … (completed)" and a resume hint; `details.results[0]`: `finalOutput: "pong"`, `exitCode`, `usage`, `model`, artifact paths, `acceptance` | `content: [{ text: "pong" }]`; `details: { mode, results: [{ agent, agentSource, status, exitCode, messages, usage, model, stopReason }], isError }` | JSONL events; the answer is the last assistant `message_end`: `[{ text: "pong" }]`, `stopReason`, `usage` |
+| Structured answer | `options.outputSchema`; the event API's `result: { kind: "structured" }` is what `src/spawn.ts` uses | none, text only | none, text only |
+| The caller maps | fields into `args`; the held first call; the answer from `details.results[0].finalOutput`, not `content` | model and tools only through an agent file; the answer from `content[0].text` | argv, JSONL parsing, timeout and cancellation |
+| This run | child $0.00048, 9 s including the guide turn; also wrote a mission file under `~/.pi/agent/missions` | child $0.0015, 4.6 s; the child ran with the user's default thinking (`high`) because the agent pins a model | $0.0014, 1.9 s |
+| Claude Code native agents | see the Claude Code probes section | | |
+
+**The RFC's open questions.**
+- **File format and place: works with a limit.** pi has no per-extension config file. A key in `settings.json` is readable through `getSettings()`, but it comes back merged, so `/rail check` could not say which map a binding came from. Rails are already found in `.pi/rails/` and `~/.pi/agent/rails/`, with project rails refused in untrusted projects (`src/registry.ts`), so map files there can be read with their origin.
+- **Role names: works.** Tool names are free strings, and pi refuses a second tool with the same name. A role cannot be a tool name: `subagent` names two different tools with different arguments and answers, and an MCP tool's name depends on the server name each user chooses.
+- **Argument and answer mapping: works with a limit.** MCP and most extension tools have full JSON Schemas, pi validates arguments before the call, and `ctx.executeTool` keeps the guards. pi-subagents' schema is opaque, so its arguments cannot be checked from the catalog. The answers differ in place and shape (`details.results[0].finalOutput`, `content[0].text`, JSONL), and pi-subagents' first call returns a guide. A subagent binding needs adapter code, not only a field map.
+- **Precedence, rail over repository over user: works with a limit.** pi and pi-subagents both put project over user and drop project config in an untrusted project. The rail level is pi-rails' own. pi's merged settings hide where a value came from, so pi-rails has to read the map files itself.
+- **What the catalog can show: works.** It can show the name, description, parameter schema, whether the tool is active, its exposure, and its package or MCP server. Reading changes neither the prompt nor the tool list. The limits: MCP tools exist only once their server is connected; a schema can be opaque; a `mcp__` name can be a proxy; and "inactive" does not mean "uncallable", because `deferred` and `codemode` tools still run through `ctx.executeTool`.
+
 ## UX checks
 
 Tests prove the code; they do not show what the owner sees. `ux/` records the screen instead:
