@@ -2,7 +2,7 @@
 // and every task's check against its known-correct and known-wrong results.
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { chmodSync, existsSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -220,6 +220,42 @@ test("--rail autopilot runs the task's rail-autopilot as the task's rail, declar
 	assert.match(shown, /^\| todo-fix \| todo-fix \| anthropic\/claude-haiku-5-5 \| 1\/1 \|/m);
 });
 
+test("--thinking sets the run's thinking level and every result file records it; without it, the owner's level", () => {
+	const dir = mkdtempSync(join(tmpdir(), "bench-test-"));
+	const pi = join(dir, "pi.cjs");
+	writeFileSync(pi, FAKE_PI);
+	chmodSync(pi, 0o755);
+	const log = join(dir, "pi.log");
+	writeFileSync(log, "");
+	const owner = join(dir, "owner");
+	mkdirSync(owner);
+	writeFileSync(join(owner, "settings.json"), JSON.stringify({ defaultThinkingLevel: "low" }));
+	const results = join(dir, "results");
+	const bench = (...thinking: string[]) =>
+		spawnSync(
+			process.execPath,
+			["--experimental-strip-types", "--no-warnings", join(BENCH, "run.ts"), "--host", "pi", "--task", "todo-fix", ...thinking, "--model", "anthropic/claude-haiku-5-5", "--results", results],
+			{ encoding: "utf8", env: { ...process.env, PI_CLI: pi, PI_CODING_AGENT_DIR: owner, FAKE_PI_LOG: log, FAKE_PI_FIX: join(TASKS, "todo-fix", "known-correct", "src") }, timeout: 60_000 },
+		);
+	for (const run of [bench("--thinking", "high"), bench()]) assert.equal(run.status, 0, run.stderr + run.stdout);
+	const bad = bench("--thinking", "loud");
+	assert.notEqual(bad.status, 0, "an unknown level is refused");
+	assert.match(bad.stderr, /--thinking loud/);
+
+	const [high, ownerLevel] = readFileSync(log, "utf8")
+		.trim()
+		.split("\n")
+		.map((line) => JSON.parse(line))
+		.filter((entry) => entry.cwd);
+	const settings = (start: { agent: string }) => JSON.parse(readFileSync(join(start.agent, "settings.json"), "utf8"));
+	assert.equal(settings(high).defaultThinkingLevel, "high", "the flag wins over the owner's level");
+	assert.equal(settings(ownerLevel).defaultThinkingLevel, "low", "without the flag, the owner's level");
+	const recorded = readdirSync(join(results, "pi", "todo-fix"))
+		.sort()
+		.map((file) => (JSON.parse(readFileSync(join(results, "pi", "todo-fix", file), "utf8")) as RunResult).thinking);
+	assert.deepEqual(recorded, ["high", "low"]);
+});
+
 test("todo-fix's rail-autopilot uses tool, think, ask, drive and spawn, its review with read-only tools", () => {
 	const rail = loadRail(join(TASKS, "todo-fix", "rail-autopilot"), "todo-fix");
 	assert.deepEqual(
@@ -233,9 +269,45 @@ test("todo-fix's rail-autopilot uses tool, think, ask, drive and spawn, its revi
 	assert.deepEqual(JSON.parse(readFileSync(join(TASKS, "todo-fix", "task.json"), "utf8")).input, { path: "src" }, "the same input as the plain rail");
 });
 
-const TASK_NAMES = ["review", "rfc-discovery", "slug-tests", "timeout-ms", "todo-fix"];
+test("release-prep's two rails have the same stations in the same order; the tracer adds writeChangelog, a tool edit", () => {
+	const plain = loadRail(join(TASKS, "release-prep", "rail"), "release-prep");
+	const tracer = loadRail(join(TASKS, "release-prep", "rail-autopilot"), "release-prep");
+	const kinds = (rail: typeof plain) => Object.entries(rail.stations).map(([id, station]) => `${id}:${station.kind}`);
+	assert.deepEqual(kinds(plain), ["test:drive", "fixTests:drive", "todos:drive", "classify:drive", "confirm:ask", "fixTodos:drive", "retest:drive", "bump:drive", "changelog:drive", "review:drive"]);
+	assert.deepEqual(kinds(tracer), [
+		"test:tool",
+		"fixTests:drive",
+		"todos:tool",
+		"classify:think",
+		"confirm:ask",
+		"fixTodos:drive",
+		"retest:tool",
+		"bump:tool",
+		"changelog:think",
+		"writeChangelog:tool",
+		"review:spawn",
+	]);
+	assert.deepEqual(tracer.stations.writeChangelog, { kind: "tool", tool: "edit" });
+	const readOnly = ["read", "grep", "find", "ls"];
+	for (const review of [plain.stations.review, tracer.stations.review]) {
+		assert.ok((review.kind === "drive" || review.kind === "spawn") && review.tools.every((tool) => readOnly.includes(tool)), "review only reads");
+	}
+	const brief = (variant: string, name: string) => readFileSync(join(TASKS, "release-prep", variant, "briefs.md"), "utf8").split(/^## /m).find((part) => part.startsWith(`${name}\n`));
+	for (const name of ["fixTests", "fixTodos"]) {
+		// Stations come out of the rail's sandbox, so they are compared as JSON.
+		assert.equal(JSON.stringify(tracer.stations[name]), JSON.stringify(plain.stations[name]), `the same ${name} station`);
+		assert.equal(brief("rail-autopilot", name), brief("rail", name), `the same ${name} brief`);
+	}
+	assert.equal(brief("rail-autopilot", "review"), brief("rail", "review"), "the same review brief");
+	assert.deepEqual(JSON.parse(readFileSync(join(TASKS, "release-prep", "task.json"), "utf8")), {
+		input: { version: "1.5.0" },
+		answers: [{ question: "Release 1.5.0?", choice: "Release" }],
+	});
+});
 
-test("bench/autopilot/tasks holds five tasks, each with a fixture, a plain drive rail and a check", () => {
+const TASK_NAMES = ["release-prep", "review", "rfc-discovery", "slug-tests", "timeout-ms", "todo-fix"];
+
+test("bench/autopilot/tasks holds six tasks, each with a fixture, a plain drive rail and a check", () => {
 	assert.deepEqual(readdirSync(TASKS).sort(), TASK_NAMES);
 	for (const name of TASK_NAMES) {
 		const dir = join(TASKS, name);

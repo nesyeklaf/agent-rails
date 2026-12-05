@@ -13,6 +13,8 @@ export type RunResult = {
 	/** Tools added to pi's default tools for the rail's tool stations; the rail pays for declaring them. */
 	addedTools?: string[];
 	model: string;
+	/** The thinking level the run's pi used: --thinking, else the owner's default level, else "pi default"; older result files lack it. */
+	thinking?: string;
 	piVersion: string;
 	startedAt: string;
 	seconds: number;

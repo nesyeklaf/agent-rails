@@ -22,7 +22,7 @@ Both rails have these stations, in this order, with the same names:
 9. `changelog`: a `## 1.5.0` section with one line per fix
 10. `review`: read the changes with read-only tools and list findings
 
-The plain rail uses `drive` for every step but `confirm` (`ask`). The tracer uses code where code can do it: `tool` for `test`, `todos`, `retest` and `bump`; `think` for `classify` and the changelog text (written by a `tool` edit); `drive` for the two fixes; `spawn` for `review`.
+The plain rail uses `drive` for every step but `confirm` (`ask`). The tracer uses code where code can do it: `tool` for `test`, `todos`, `retest` and `bump` (`bash`: a fixed `sed` built from the input's version, so it needs no old version); `think` for `classify` and the changelog text; `drive` for the two fixes; `spawn` for `review`. The tracer has these ten stations plus one, `writeChangelog`, after `changelog`: the `tool` edit that puts the changelog text in place. It costs no model tokens, and the logbook names what ran.
 
 ## Acceptance criteria
 1. Given the fixture, when `check.mjs` runs against `known-correct/`, it passes, and against `known-wrong/` and the untouched fixture, it fails. The check requires: `node --test` green, the test files unchanged, no TODO in `src/`, the two TODO behaviours and the two bug fixes, version 1.5.0 in both places, and a `## 1.5.0` changelog section with at least three lines.

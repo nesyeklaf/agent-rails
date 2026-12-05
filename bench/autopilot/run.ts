@@ -1,6 +1,6 @@
 // The autopilot bench: runs a task's rail in pi over RPC, in a fresh copy of the task's fixture, and records tokens,
 // time and the task's check per run.
-//   pnpm bench:autopilot --host pi --task <task> [--rail autopilot] [--runs 3] [--model provider/id] [--results DIR]
+//   pnpm bench:autopilot --host pi --task <task> [--rail autopilot] [--runs 3] [--model provider/id] [--thinking level] [--results DIR]
 //   pnpm bench:autopilot table [--results DIR]
 import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
@@ -17,6 +17,8 @@ const OWNER_AGENT = process.env.PI_CODING_AGENT_DIR ?? join(homedir(), ".pi", "a
 const RUN_TIMEOUT_MS = 20 * 60_000;
 /** The tools pi activates when settings name no defaultTools. */
 const PI_DEFAULT_TOOLS = ["read", "bash", "edit", "write"];
+/** pi's thinking levels, for --thinking. */
+const THINKING_LEVELS = ["off", "minimal", "low", "medium", "high", "xhigh"];
 
 /** A scripted answer: the rail question whose title contains `question` gets the option labelled `choice`. */
 type Answer = { question: string; choice: string };
@@ -172,6 +174,7 @@ async function runOnce(task: Task, rail: RailChoice, model: string, thinking: st
 		rail: rail.label,
 		...(rail.addedTools.length ? { addedTools: rail.addedTools } : {}),
 		model,
+		thinking: thinking ?? "pi default",
 		piVersion,
 		startedAt: startedAt.toISOString(),
 		seconds,
@@ -205,9 +208,11 @@ async function main(args: string[]) {
 	const owner = ownerSettings();
 	const model = flag(args, "model") ?? owner.model;
 	if (!model) throw new Error("no --model and no default model in the owner's pi settings");
+	const thinking = flag(args, "thinking") ?? owner.thinking;
+	if (thinking !== undefined && !THINKING_LEVELS.includes(thinking)) throw new Error(`--thinking ${thinking}: not one of ${THINKING_LEVELS.join(", ")}`);
 	const piVersion = execFileSync(process.execPath, [PI_CLI, "--version"], { encoding: "utf8" }).trim();
 	const runs = Number(flag(args, "runs") ?? "1");
-	for (let i = 0; i < runs; i++) await runOnce(task, rail, model, owner.thinking, piVersion, results);
+	for (let i = 0; i < runs; i++) await runOnce(task, rail, model, thinking, piVersion, results);
 }
 
 main(process.argv.slice(2)).catch((error: Error) => {
